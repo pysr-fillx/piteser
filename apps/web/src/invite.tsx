@@ -6,27 +6,14 @@ import type { Dispatch } from './tools.tsx'
 import { Orb } from './welcome.tsx'
 import { ModelPicker } from './model-picker.tsx'
 
-const profiles = [
-  ['Planner', 'Propose a practical plan and explain the reasoning behind the first step.'],
-  [
-    'Reviewer',
-    'Consider the earlier proposals. Identify the most important assumption and suggest a way to test it.',
-  ],
-  ['Builder', 'Turn the discussion into something concrete and feasible, with an example.'],
-  [
-    'Editor',
-    'Reconcile the strongest points, make a clear recommendation and name any open question.',
-  ],
-] as const
+// Board replies keep a snapshot of the role and model, even if the owner
+// later changes or removes the bot from the team.
+function snapshot({ name, role, provider, model }: Participant): Participant {
+  return { name, role, provider, model }
+}
 
-function defaults(state: Workspace): Participant[] {
-  const providers = state.providers
-    .filter((p) => p.available)
-    .toSorted((a, b) => Number(a.id === 'codeo') - Number(b.id === 'codeo'))
-  return profiles.flatMap(([name, role], i) => {
-    const route = providers[i % providers.length]
-    return route ? [{ name, role, provider: route.id, model: route.defaultModel }] : []
-  })
+function matches(a: Participant, b: Participant) {
+  return a.name === b.name && a.role === b.role && a.provider === b.provider && a.model === b.model
 }
 
 export function Person({ name, size = 'size-7' }: { name: string; size?: string }) {
@@ -52,17 +39,19 @@ export function Invite({
   parentId: string | undefined
   close: () => void
 }) {
-  const suggestions = defaults(state)
+  const team = state.bots.toSorted((a, b) => Number(a.coordinator) - Number(b.coordinator))
+  const available = (p: Participant) =>
+    state.providers.some((r) => r.available && r.id === p.provider && r.models.includes(p.model))
+  const suggestions = team.filter(available)
+  const route = state.providers.find((r) => r.available)
   const target = post.comments.find((comment) => comment.id === parentId)
   const [people, set] = useState<Participant[]>(
-    () => post.run?.participants ?? suggestions.slice(0, 2),
+    () => post.run?.participants ?? suggestions.slice(0, 2).map(snapshot),
   )
   const [rounds, setRounds] = useState<1 | 2>(post.run?.rounds ?? 1)
   const [edit, setEdit] = useState(-1)
   const [picker, setPicker] = useState(-1)
   const [busy, setBusy] = useState(false)
-  const available = (p: Participant) =>
-    state.providers.some((r) => r.available && r.id === p.provider && r.models.includes(p.model))
   const invalid =
     post.running ||
     !people.length ||
@@ -73,10 +62,15 @@ export function Invite({
     set((previous) => previous.map((p, index) => (index === i ? { ...p, ...change } : p)))
   }
   function add() {
-    const next = suggestions.find((s) => people.every((p) => p.name !== s.name)) ?? suggestions[0]
-    if (!next) return
+    if (!route) return
+    const next = suggestions.find((s) =>
+      people.every((p) => p.name.trim().toLowerCase() !== s.name.toLowerCase()),
+    )
     setEdit(people.length)
-    set([...people, next])
+    set([
+      ...people,
+      next ? snapshot(next) : { name: '', role: '', provider: route.id, model: route.defaultModel },
+    ])
   }
   async function start() {
     setBusy(true)
@@ -173,6 +167,27 @@ export function Invite({
             {edit === i && (
               <div className="mt-3 grid gap-3 border-t pt-3">
                 <label className="section-label">
+                  Team bot
+                  <select
+                    className="field mt-1 h-11 font-normal text-foreground"
+                    value={team.find((bot) => matches(bot, person))?.id ?? ''}
+                    onChange={(e) => {
+                      const bot = team.find((b) => b.id === e.target.value)
+                      patch(i, bot ? snapshot(bot) : { name: '', role: '' })
+                    }}
+                  >
+                    <option value="">Custom agent</option>
+                    {team.map((bot) => (
+                      <option key={bot.id} value={bot.id}>
+                        {bot.name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <p className="text-xs text-muted-foreground">
+                  Edits apply only to this discussion.
+                </p>
+                <label className="section-label">
                   Name
                   <input
                     className="field mt-1 h-11 font-normal text-foreground"
@@ -204,13 +219,13 @@ export function Invite({
           </section>
         ))}
       </div>
-      {!suggestions.length && (
+      {!route && (
         <p className="text-sm text-muted-foreground">
           Configure a model on the server to invite agents.
         </p>
       )}
       <div className="my-3 flex flex-wrap items-center gap-2">
-        {people.length < 4 && suggestions.length > 0 && (
+        {people.length < 4 && route && (
           <Button variant="ghost" className="h-11 px-1.5 has-[>svg]:px-1.5" onClick={add}>
             <Plus />
             Add agent

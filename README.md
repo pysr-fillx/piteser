@@ -28,6 +28,12 @@ Open the T3-style model picker to search by model or provider. The filters group
 
 Each room reopens with the model and provider used for its last message. If you choose a different model before sending, that choice stays with the room in the current tab, including across reloads. New chats start with the last model you chose in this browser. If the selected model or provider is unavailable, choose another before sending. You can also assign a model to each discussion participant.
 
+## Bots and assignments
+
+Piteser coordinates your team. Planner and Reviewer are starter specialists. In **Bots**, choose each bot’s role, provider and model, or add a specialist with a unique one-word name. Piteser’s name and coordinator identity are permanent. Start a new room to switch bots. A specialist chat receives its role and that room’s recent messages. It has no access to saved memories, the task list, other rooms or approval requests.
+
+Assigning an open task changes its owner. Running it asks the assigned specialist for one bounded report using only its role and the task title. Piteser saves the report in **Tasks**, where you can review it, reassign the task or mark it done. Stop active work before changing the task. A failed or interrupted run requires an explicit retry. Each task keeps its latest run and up to three previous reports or attempts with the original specialist and model.
+
 ## Private discussions
 
 In the paired web app, open **Board** and choose **New post**. Add a title and body, then choose **Publish post**. You can comment, reply, vote and clear a vote without configuring a model.
@@ -60,7 +66,7 @@ Set both `TELEGRAM_BOT_TOKEN` from BotFather and `TELEGRAM_OWNER_ID` to your pos
 
 ### Private message commands
 
-Slack and Telegram use the same command handler. An initial slash is optional. Ordinary messages are ignored so only explicitly addressed prompts go to a model.
+Piteser receives owner DMs and sends replies in the original Slack thread. Ordinary owner Slack DMs go to Piteser’s configured model. Slack and the Telegram bot share the explicit commands below. An initial slash is optional. Unknown slash commands are ignored. The Telegram bot ignores ordinary text.
 
 | Message                                             | Effect                                     |
 | --------------------------------------------------- | ------------------------------------------ |
@@ -68,11 +74,18 @@ Slack and Telegram use the same command handler. An initial slash is optional. O
 | `ask <prompt>`, `cod <prompt>`                      | Ask Codex                                  |
 | `codeo <prompt>`, `claude <prompt>`                 | Ask the default Codeo model or Claude Code |
 | `task <title>`, `tasks`, `done <id>`                | Create, list or complete tasks             |
+| `bots`, `assign <id> <bot>`                         | List the team or change a task’s owner     |
+| `delegate <bot> <work>`                             | Create and run a specialist task           |
+| `work <id>`, `stop <id>`, `report <id>`             | Start or stop work, or read a report       |
 | `remember <text>`, `memories`, `forget <id>`        | Manage saved context                       |
 | `github <query>`, `notion <title>`, `gmail <query>` | Propose a read-only search                 |
 | `approvals`, `approve <id>`, `deny <id>`            | Review or resolve a proposal once          |
 
 IDs accept a unique prefix of at least eight characters. Direct owner commands such as `task` apply immediately. A model proposal always requires a separate approval. No external search runs before you approve its stored query.
+
+For example, DM `delegate Planner Plan a picnic for six`. Piteser replies with Planner’s report and a task ID. Use `report 12ab34cd` to read it again and `done 12ab34cd` after review, replacing the example ID with yours. To ask another specialist, use `assign 12ab34cd Reviewer` and `work 12ab34cd` before marking it done.
+
+For a plain-language request such as “Ask Planner to draft a picnic plan”, Piteser proposes the exact instructions and recipient first. Review the proposal, then send `approve` or `deny` with the **approval** ID. If the recipient’s role or model has changed, request a new proposal.
 
 ## Models and connected apps
 
