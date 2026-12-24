@@ -47,6 +47,140 @@ async function download(page: Page, file: typeof note, link = false) {
   expect(await readFile(await data.path())).toEqual(file.buffer)
 }
 
+type Exported = { keys: string[]; files: { name: string; type: string; text: string }[] }
+async function homeScreen(page: Page) {
+  const exports: Exported[] = []
+  const downloads: string[] = []
+  page.on('download', (item) => downloads.push(item.suggestedFilename()))
+  await page.exposeFunction('recordExport', (data: Exported) => exports.push(data))
+  await page.addInitScript(() => {
+    Object.defineProperties(navigator, {
+      standalone: { value: true },
+      platform: { value: 'MacIntel' },
+      maxTouchPoints: { value: 5 },
+      canShare: { value: (data: ShareData) => data.files?.length === 1, configurable: true },
+      share: {
+        value: async (data: ShareData) => {
+          const stub = window as unknown as { recordExport: (data: Exported) => Promise<number> }
+          const attempt = await stub.recordExport({
+            keys: Object.keys(data),
+            files: await Promise.all(
+              (data.files ?? []).map(async (file) => ({
+                name: file.name,
+                type: file.type,
+                text: await file.text(),
+              })),
+            ),
+          })
+          if (attempt === 1) throw new DOMException('Cancelled', 'AbortError')
+        },
+      },
+    })
+  })
+  const panel = page.getByRole('dialog', { name: 'Save file' })
+  const save = async (file: typeof note) => {
+    const count = exports.length
+    const before = await page.evaluate(() => performance.timeOrigin)
+    await button(page, 'Download ' + file.name).click()
+    await expect(panel).toContainText(file.name)
+    await expect(panel).toContainText(file.buffer.length + ' bytes')
+    await expect(panel).toContainText('Save to Files')
+    expect(exports).toHaveLength(count)
+    await button(page, 'Save or share…').click()
+    await expect(panel).toHaveCount(0)
+    expect(exports).toHaveLength(count + 1)
+    expect(exports[count]).toEqual({
+      keys: ['files'],
+      files: [{ name: file.name, type: file.mimeType, text: file.buffer.toString() }],
+    })
+    expect(downloads).toEqual([])
+    expect(await page.evaluate(() => performance.timeOrigin)).toBe(before)
+  }
+  return { exports, panel, save }
+}
+
+test('Home Screen export stays in chat when cancelled and saves Board files only on request', async ({
+  page,
+  app,
+}) => {
+  const { exports, panel, save } = await homeScreen(page)
+  const sent = await connect(page, app)
+  const thai = txt('ข้อความ.txt', 'เจอกันตอนเที่ยง\nBring a map.')
+  await button(page, 'New chat').click()
+  await attach(page, [thai])
+  await button(page, 'Send message').click()
+  await expect(page.getByRole('article')).toContainText('Piteser received ข้อความ.txt')
+  const fileId = sent('agent')[0]!.postDataJSON().forwardedProps.attachmentIds[0]
+  const reads = () => sent('attachments/' + fileId, 'GET')
+  expect(reads()).toHaveLength(0)
+  await input(page).fill('Keep this draft')
+  await save(thai)
+  await expect(input(page)).toHaveValue('Keep this draft')
+  expect(reads()).toHaveLength(1)
+  await button(page, 'Download ข้อความ.txt').click()
+  await panel.getByRole('button', { name: 'Close' }).click()
+  expect(reads()).toHaveLength(2)
+  expect(exports).toHaveLength(1)
+  await button(page, 'Back to Rooms').click()
+  await button(page, 'Board').click()
+  await button(page, 'New post').click()
+  await page.getByLabel('Title', { exact: true }).fill('Route plan')
+  await attach(page, [note])
+  await button(page, 'Publish post').click()
+  await save(note)
+  await expect(page.getByRole('heading', { name: 'Route plan' })).toBeVisible()
+  await page.evaluate(() => {
+    Object.defineProperty(navigator, 'canShare', { value: () => false })
+  })
+  await button(page, 'Download route.txt').click()
+  await expect(panel).toContainText('This device can’t share this file')
+  await expect(button(page, 'Save or share…')).toHaveCount(0)
+  await panel.getByRole('button', { name: 'Close' }).click()
+  expect(exports).toHaveLength(2)
+})
+
+test('Home Screen private exports use only each chosen file and close on Scribe revocation', async ({
+  page,
+  app,
+}) => {
+  await app.restart({ channelFiles: '1', scribe: true })
+  const { exports, panel, save } = await homeScreen(page)
+  const sent = await connect(page, app)
+  await button(page, 'Tools').click()
+  await button(page, 'Channel files').click()
+  await page.getByRole('button', { name: /Slack owner UOWNER/ }).click()
+  await save(txt('slack-notes.txt', 'Synthetic Slack meeting notes.'))
+  await button(page, 'All channels').click()
+  await page.getByRole('button', { name: /Telegram owner 123/ }).click()
+  await save(txt('telegram-checklist.txt', 'Synthetic Telegram checklist.'))
+  await button(page, 'Close').click()
+  await button(page, 'Telegram · Scribe').click()
+  await button(page, 'Review access to Mali').click()
+  await button(page, 'Allow and open').click()
+  await save(txt('walk.txt', 'Meet by the river at noon.'))
+  await button(page, 'Download walk.txt').click()
+  await expect(panel).toContainText('walk.txt')
+  const revocation = await page.request.post(app.origin + '/api/telegram/access', {
+    headers: { origin: app.origin },
+    data: { accountId: '701', roomId: '202', approve: false },
+  })
+  expect(revocation.ok()).toBe(true)
+  await expect(panel).toHaveCount(0)
+  await expect(page.getByRole('alert')).toContainText('Room access changed')
+  await expect(page.getByText('walk.txt')).toHaveCount(0)
+  await button(page, 'Reopen Scribe').click()
+  await expect(button(page, 'Review access to Mali')).toBeVisible()
+  expect(exports).toHaveLength(3)
+  expect(sent('telegram/file')).toHaveLength(2)
+  expect(sent('channel-files/decide')).toHaveLength(0)
+  expect(sent('telegram/decide')).toHaveLength(0)
+  expect(sent('agent')).toHaveLength(0)
+  expect(sent('attachments')).toHaveLength(0)
+  const stored = await page.evaluate(() => JSON.stringify([sessionStorage, localStorage]))
+  expect(stored).not.toContain('walk.txt')
+  expect(stored).not.toContain('Meet by the river at noon.')
+})
+
 // Keep the real paired upload and AG-UI endpoint. Reference a missing file
 // on the first request, or lose the reply to an actually committed message.
 async function firstRun(page: Page, mode: 'reject' | 'delay' | 'disconnect') {

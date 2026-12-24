@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
-import { Camera, Download, FileText, Files, LoaderCircle, Paperclip, X } from 'lucide-react'
+import { Camera, Download, FileText, Files, LoaderCircle, Paperclip, Share, X } from 'lucide-react'
 import {
   attachmentLimits,
   attachmentTypes,
@@ -7,9 +7,12 @@ import {
   type AttachmentType,
 } from '@piteser/core'
 import { Button, Panel, cn } from '@piteser/ui'
+import { ios, standalone } from './device.ts'
 import {
   checkFiles,
   formats,
+  readFile,
+  saveFile,
   sizeLabel,
   uploadFiles,
   type FileInfo,
@@ -393,18 +396,109 @@ export function FileReview({ file, source }: { file: ReviewedFile; source: File 
   )
 }
 
+// Home Screen web apps can open a download in a native viewer with no way
+// back. Use a separate gesture after fetching, while user activation is fresh.
+function ExportFile({ file, close }: { file: File; close: () => void }) {
+  const [sharing, setSharing] = useState(false)
+  const [failed, setFailed] = useState(false)
+  const supported = typeof navigator.share === 'function' && navigator.canShare?.({ files: [file] })
+  async function share() {
+    if (sharing || !supported) return
+    setSharing(true)
+    try {
+      await navigator.share({ files: [file] })
+    } catch (error) {
+      if (!(error instanceof Error && error.name === 'AbortError')) {
+        setSharing(false)
+        setFailed(true)
+        return
+      }
+    }
+    close()
+  }
+  return (
+    <Panel title="Save file" close={close}>
+      <div className="space-y-4">
+        <div className="flex items-center gap-3 rounded-2xl border p-3">
+          <FileLabel file={file} exact />
+        </div>
+        {supported ? (
+          <>
+            <p className="text-sm leading-relaxed text-muted-foreground">
+              Choose <strong>Save to Files</strong> in the share sheet to keep a copy on your
+              device.
+            </p>
+            {failed && (
+              <p role="alert" className="text-sm text-destructive">
+                Couldn’t open the share sheet. Try again or close this file.
+              </p>
+            )}
+            <Button className="h-11 w-full" disabled={sharing} onClick={() => void share()}>
+              <Share />
+              Save or share…
+            </Button>
+          </>
+        ) : (
+          <p role="status" className="text-sm leading-relaxed">
+            This device can’t share this file from the Home Screen. Download it in a paired browser
+            instead.
+          </p>
+        )}
+      </div>
+    </Panel>
+  )
+}
+
 export function DownloadFile({
   file,
-  url,
-  download,
+  source,
+  fail,
+  disabled,
   preview,
 }: {
   file: FileInfo
-  url?: string
-  download?: () => void
+  source: string | ((signal: AbortSignal) => Promise<Response>)
+  fail?: (error: unknown) => void
+  disabled?: boolean
   preview?: string
 }) {
   const [open, show] = useState(false)
+  const [ready, prepare] = useState<File>()
+  const [pending, wait] = useState(false)
+  const [failed, report] = useState(false)
+  const active = useRef<AbortController | undefined>(undefined)
+  const home = ios && standalone()
+  useEffect(() => () => active.current?.abort(), [])
+  async function download() {
+    if (active.current || disabled) return
+    const controller = new AbortController()
+    active.current = controller
+    const { signal } = controller
+    wait(true)
+    report(false)
+    try {
+      const response =
+        typeof source === 'string'
+          ? await fetch(source, {
+              cache: 'no-store',
+              credentials: 'same-origin',
+              referrerPolicy: 'no-referrer',
+              redirect: 'error',
+              signal: AbortSignal.any([signal, AbortSignal.timeout(60000)]),
+            })
+          : await source(signal)
+      const data = await readFile(response, file, signal)
+      if (home) prepare(data)
+      else saveFile(data)
+    } catch (error) {
+      if (signal.aborted) return
+      if (fail) fail(error)
+      else report(true)
+    } finally {
+      active.current = undefined
+      if (!signal.aborted) wait(false)
+    }
+  }
   const label = 'Download ' + file.name
   const icon = <Download className="size-[18px]" />
   return (
@@ -421,19 +515,34 @@ export function DownloadFile({
           </button>
         ) : null}
       </FileLabel>
-      {url ? (
+      {typeof source === 'string' && !home ? (
         <a
           className="grid size-11 shrink-0 place-items-center rounded-full hover:bg-secondary"
-          href={url}
+          href={source}
           aria-label={label}
           download={file.name}
         >
           {icon}
         </a>
       ) : (
-        <Button size="icon" variant="ghost" aria-label={label} onClick={download}>
-          {icon}
+        <Button
+          size="icon"
+          variant="ghost"
+          aria-label={label}
+          aria-busy={pending}
+          disabled={pending || disabled}
+          onClick={() => void download()}
+        >
+          {pending ? <LoaderCircle className="animate-spin" /> : icon}
         </Button>
+      )}
+      {ready && <ExportFile file={ready} close={() => prepare(undefined)} />}
+      {failed && (
+        <Panel title="Save file" close={() => report(false)}>
+          <p role="alert" className="text-sm">
+            File unavailable. Check your connection and access, then try again.
+          </p>
+        </Panel>
       )}
       {open && preview && (
         <Panel title="Image preview" close={() => show(false)}>
@@ -459,7 +568,7 @@ export function Attachments({ items }: { items: Attachment[] | undefined }) {
           <DownloadFile
             key={file.id}
             file={file}
-            url={url}
+            source={url}
             {...(file.type.startsWith('image/') ? { preview: url + '?inline=1' } : {})}
           />
         )

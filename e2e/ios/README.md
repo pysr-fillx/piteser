@@ -72,6 +72,10 @@ For a synthetic text document, use **Choose files → Choose Files**, select it 
 
 1. **Rooms → New chat**. Select **Codex** (`cod`) and `gpt-6.3-astra`. Attach the icon, preview it
    and tap **Send message**. Expect `Piteser received icon-512.png (123151 bytes).` on iOS 27.3.
+   On both devices, tap **Download**. Expect **Save file** first. Only **Save or share…** should
+   open the share sheet. Dismiss it to cancel and check the chat stays open.
+   Repeat **Download → Save or share… → Save to Files** and check the saved icon. If unsupported,
+   expect guidance to download in a paired browser.
 2. **Board → New post**. Enter a title, attach the icon and **Publish post**. Check the image, then
    **Comment**, attach the icon without text and **Post comment**. Tap **Agents** on that comment.
    Check that only its file is listed. **Start discussion** and verify the replies report the file.

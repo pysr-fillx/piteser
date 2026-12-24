@@ -131,15 +131,13 @@ function Messages({
                 })}
               </time>
             </div>
-            {message.attachment && (
+            {visible && message.attachment && (
               <DownloadFile
                 file={message.attachment}
-                download={() => {
-                  if (message.attachment)
-                    void telegram
-                      .download(signal, target, message.id, message.attachment)
-                      .catch(fail)
-                }}
+                source={(operation) =>
+                  telegram.download(AbortSignal.any([signal, operation]), target, message.id)
+                }
+                fail={fail}
               />
             )}
             {message.text && (

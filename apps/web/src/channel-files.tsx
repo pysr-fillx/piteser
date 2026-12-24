@@ -1,11 +1,11 @@
 import { useEffect, useRef, useState } from 'react'
 import { ArrowLeft, ChevronRight, Files, RefreshCw, Send } from 'lucide-react'
 import { z } from 'zod'
-import { attachment, type Attachment } from '@piteser/core'
+import { attachment } from '@piteser/core'
 import { Button, Panel } from '@piteser/ui'
 import { setPaired } from './api.ts'
 import { DownloadFile, FileButton, FileReview, SelectedFiles, useFiles } from './attachments.tsx'
-import { matchesReview, privateForm, reviewedFile, saveFile } from './file-transfer.ts'
+import { matchesReview, privateForm, reviewedFile } from './file-transfer.ts'
 
 const labels = { slack: 'Slack', telegram: 'Telegram bot' }
 const capability = z.object({ enabled: z.boolean(), read: z.boolean(), send: z.boolean() })
@@ -233,10 +233,6 @@ function Transfer({ room, access, back }: { room: Entry; access: Capabilities; b
       setBusy(false)
     }
   }
-  const download = (item: Attachment) =>
-    run(async () => {
-      await saveFile(await request('/' + item.id, signal), item, signal)
-    }, 'Download unavailable. Check the file and channel permissions.')
   const prepare = () =>
     run(async () => {
       if (!file) return
@@ -390,7 +386,17 @@ function Transfer({ room, access, back }: { room: Entry; access: Capabilities; b
             <section className="space-y-2">
               <h3 className="section-label">Received files</h3>
               {room.files.map((item) => (
-                <DownloadFile key={item.id} file={item} download={() => void download(item)} />
+                <DownloadFile
+                  key={item.id}
+                  file={item}
+                  disabled={busy}
+                  source={(operation) =>
+                    request('/' + item.id, AbortSignal.any([signal, operation]))
+                  }
+                  fail={() =>
+                    report('Download unavailable. Check the file and channel permissions.')
+                  }
+                />
               ))}
               {!room.files.length && (
                 <p className="text-sm text-muted-foreground">No supported files yet.</p>

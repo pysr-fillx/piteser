@@ -1,6 +1,6 @@
 import { z } from 'zod'
 import { setPaired } from './api.ts'
-import { fileInfo, privateForm, reviewedFile, saveFile, type FileInfo } from './file-transfer.ts'
+import { fileInfo, privateForm, reviewedFile } from './file-transfer.ts'
 
 const id = z.string().regex(/^-?[1-9]\d*$/)
 const account = z.object({ id, name: z.string() })
@@ -125,8 +125,8 @@ export const telegram = {
     read(receipt, '/view', signal, { ...target, messageIds }),
   style: (signal: AbortSignal, target: Target, messageIds: string[]) =>
     read(counts, '/style', signal, { ...target, messageIds, original: true }),
-  download: async (signal: AbortSignal, target: Target, messageId: string, file: FileInfo) =>
-    saveFile(await request('/file', signal, { ...target, messageId }), file, signal),
+  download: (signal: AbortSignal, target: Target, messageId: string) =>
+    request('/file', signal, { ...target, messageId }),
   prepare: (signal: AbortSignal, target: Target, text: string, replyTo?: string, file?: File) =>
     file
       ? read(draft, '/file-draft', signal, privateForm(file, { ...target, text, replyTo }))

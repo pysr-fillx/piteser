@@ -70,13 +70,18 @@ export function privateForm(file: File, target: object) {
   return form
 }
 
-export async function saveFile(response: Response, file: FileInfo, signal: AbortSignal) {
+export async function readFile(response: Response, file: FileInfo, signal: AbortSignal) {
+  if (response.status === 401) setPaired(false)
   if (!response.ok || response.headers.get('content-type')?.split(';')[0] !== file.type)
     throw new Error('File unavailable. Check access and try again.')
   const blob = await response.blob()
   if (blob.size !== file.size) throw new Error('The file size changed. Refresh before downloading.')
   signal.throwIfAborted()
-  const url = URL.createObjectURL(blob)
+  return new File([blob], file.name, { type: file.type })
+}
+
+export function saveFile(file: File) {
+  const url = URL.createObjectURL(file)
   const link = document.createElement('a')
   link.href = url
   link.download = file.name
