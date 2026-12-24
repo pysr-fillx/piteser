@@ -3,6 +3,7 @@ import { join } from 'node:path'
 import { readSettings, SetupError, checkInstallation } from '@piteser/slack'
 import { Agent, AgentError, Store, connectors } from '@piteser/agent'
 import { createModels, settings } from '@piteser/models'
+import { loginScribe, openScribe, type ScribeService } from '@piteser/telegram'
 import {
   createChannelHandler,
   createSlackChannel,
@@ -49,6 +50,7 @@ async function start(webOnly: boolean) {
   const handle = createChannelHandler(agent)
   const channels: Channel[] = []
   let server: Awaited<ReturnType<typeof listen>> | undefined
+  let scribe: ScribeService | undefined
   let stopping = false
   const stop = async () => {
     if (stopping) return
@@ -57,6 +59,7 @@ async function start(webOnly: boolean) {
     const results = await Promise.allSettled([
       ...channels.map((channel) => channel.stop()),
       server?.stop(),
+      !server && typeof scribe === 'object' ? scribe.close() : undefined,
     ])
     if (results.some((r) => r.status === 'rejected')) {
       console.error('A channel did not disconnect cleanly.')
@@ -72,8 +75,10 @@ async function start(webOnly: boolean) {
     if (slack) console.log('Socket Mode started. Send ping in the Slack app’s Messages tab.')
     if (telegram) console.log('Telegram private messages enabled.')
     if (web) {
+      if (!webOnly) scribe = await openScribe(env, directory)
       server = await listen(agent, {
         ...web,
+        ...(scribe ? { scribe } : {}),
         refresh: () => models.refresh(agent.shutdown.signal),
       })
       console.log(
@@ -94,6 +99,10 @@ async function start(webOnly: boolean) {
 
 try {
   switch (process.argv[2]) {
+    case '--telegram-login':
+      await loginScribe(env, directory)
+      console.log('Scribe login complete. Start the combined app with PITESER_TDLIB=1.')
+      break
     case '--doctor':
       await doctor()
       break
@@ -135,7 +144,9 @@ try {
       await start(false)
       break
     default:
-      throw new SetupError('Expected --doctor, --pair, --unpair-all, --providers or --web-only.')
+      throw new SetupError(
+        'Expected --doctor, --pair, --unpair-all, --providers, --telegram-login or --web-only.',
+      )
   }
 } catch (error) {
   console.error(
