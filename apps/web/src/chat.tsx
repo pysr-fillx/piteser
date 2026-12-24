@@ -121,6 +121,11 @@ export function Composer({
         ) : (
           <Button
             type="submit"
+            onPointerDown={(event) => {
+              // A tap must submit before Safari dismisses the keyboard and
+              // moves this button out from under the user's finger.
+              if (document.activeElement === input.current) event.preventDefault()
+            }}
             disabled={!ready}
             size="icon"
             className="ml-auto disabled:opacity-30"

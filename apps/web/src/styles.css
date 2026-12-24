@@ -368,7 +368,7 @@
 /* On the Duo cover, Safari and the software keyboard can leave less than
    200 CSS pixels for the page. Put the composer controls on one row. */
 @layer utilities {
-  :root[data-low-height] .desk:has(.composer:focus-within) {
+  :root[data-low-height] .desk {
     & > header,
     & .start-inner > :is(.hero-orb, h2, .suggestions) {
       display: none;

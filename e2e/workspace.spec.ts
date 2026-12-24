@@ -242,6 +242,9 @@ test('the Duo cover keeps the input and send control on one row with the keyboar
   expect(entry!.x + entry!.width).toBeLessThanOrEqual(action!.x)
   expect(action!.y + action!.height).toBeLessThanOrEqual(174)
   expect(action!.x + action!.width).toBeLessThanOrEqual(466 - 84)
+  await input.blur()
+  expect(await send.boundingBox()).toEqual(action)
+  await input.focus()
   await send.click()
   await page.evaluate(() => {
     Reflect.deleteProperty(window.visualViewport!, 'height')
