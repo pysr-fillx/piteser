@@ -121,7 +121,7 @@
     width: min(calc(100% - 36px), 692px);
   }
   .sidebar {
-    width: clamp(230px, 22vw, 284px);
+    width: clamp(288px, 27vw, 356px);
     flex-shrink: 0;
     background: var(--sidebar);
     border-right: 1px solid var(--border);
@@ -298,24 +298,31 @@
       border-radius: 26px 26px 0 0;
       animation: slide-up 0.22s ease-out;
     }
-    .drawer {
-      border-radius: 0 20px 20px 0;
-      width: min(336px, calc(100% - var(--right) - 40px));
-      max-height: none;
-      height: var(--viewport-height);
-      padding: var(--top) 0 var(--keyboard-inset) var(--left);
-      background: var(--sidebar);
-      animation: slide-right 0.2s ease-out;
-    }
     .sidebar {
+      flex: 1;
+      background: var(--background);
       border: 0;
       width: 100%;
     }
-    .sidebar button {
-      min-height: 44px;
+    .room-avatar {
+      width: 48px;
+      height: 48px;
     }
-    .sidebar nav button {
-      font-size: 15px;
+    .room-title {
+      font-size: 16px;
+    }
+    .room-preview {
+      font-size: 14px;
+    }
+    .room-list section > div + div {
+      position: relative;
+      &::before {
+        content: '';
+        position: absolute;
+        inset: 0 10px auto 66px;
+        height: 1px;
+        background: var(--border);
+      }
     }
   }
   @media (max-width: 380px) {
@@ -350,12 +357,6 @@
     opacity: 0;
   }
 }
-@keyframes slide-right {
-  from {
-    transform: translateX(-20px);
-    opacity: 0;
-  }
-}
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
@@ -368,6 +369,10 @@
 /* On the Duo cover, Safari and the software keyboard can leave less than
    200 CSS pixels for the page. Put the composer controls on one row. */
 @layer utilities {
+  :root[data-low-height] .sidebar:has(input:focus) > header,
+  :root[data-low-height] main:has(.sidebar input:focus) > .primary-nav {
+    display: none;
+  }
   :root[data-low-height] .desk {
     & > header,
     & .start-inner > :is(.hero-orb, h2, .suggestions) {

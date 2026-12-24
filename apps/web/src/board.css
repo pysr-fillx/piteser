@@ -1,0 +1,50 @@
+.board {
+  container-type: inline-size;
+}
+.board-column {
+  width: min(100% - 36px, 700px);
+  margin-inline: auto;
+}
+.board-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+.board-actions > button {
+  border-radius: 999px;
+  gap: 6px;
+  padding-inline: 12px;
+}
+.board-branch .board-branch {
+  margin-left: 13px;
+  border-left: 1px solid var(--border);
+  padding-left: 16px;
+}
+.board-branch .board-branch .board-branch .board-branch .board-branch .board-branch {
+  margin: 0;
+  border: none;
+  padding: 0;
+}
+@container (max-width: 450px) {
+  .board-column {
+    width: calc(100% - 28px);
+  }
+  .board-branch .board-branch {
+    margin-left: 7px;
+    padding-left: 9px;
+  }
+  .board-branch .board-branch .board-branch .board-branch {
+    margin: 0;
+    border: none;
+    padding: 0;
+  }
+  .board-actions > button {
+    font-size: 13px;
+    padding-inline: 8px;
+    gap: 4px;
+  }
+}
+:root[data-low-height] .board-form textarea {
+  height: 64px;
+}

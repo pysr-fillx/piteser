@@ -82,6 +82,7 @@ const agent = new Agent(new Store(directory), models, {
 const server = await listen(agent, {
   ...(process.env.PITESER_TEST_BUILD ? { directory: process.env.PITESER_TEST_BUILD } : {}),
   port: Number(process.env.PITESER_TEST_PORT ?? 47191),
+  slack: process.env.PITESER_TEST_SLACK === '1',
 })
 console.log(server.origin)
 async function stop() {

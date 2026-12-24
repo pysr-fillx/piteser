@@ -100,11 +100,7 @@ export function Composer({
             )}
           />
           <span className="truncate">
-            {provider
-              ? provider.id === 'codeo'
-                ? 'Codeo · ' + selection?.model
-                : provider.label
-              : 'Choose a model'}
+            {provider && selection ? provider.label + ' · ' + selection.model : 'Choose a model'}
           </span>
           <ChevronDown className="size-3.5 text-muted-foreground" />
         </Button>
