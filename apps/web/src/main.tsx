@@ -3,7 +3,8 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { useQuery, QueryClientProvider } from '@tanstack/react-query'
 import { ChevronLeft, PanelLeftOpen, SquarePen, WifiOff } from 'lucide-react'
-import { model, type Command, type Model, type Workspace } from '@piteser/core'
+import { id as roomId, model, type Command, type Model, type Workspace } from '@piteser/core'
+import { z } from 'zod'
 import { Button, cn } from '@piteser/ui'
 import { api, queries, refresh, clearWorkspace } from './api.ts'
 import { useMedia, useTheme, useViewport } from './device.ts'
@@ -75,6 +76,17 @@ function Connected({ appearance }: { appearance: Appearance }) {
   return <Desk appearance={appearance} state={workspace.data} offline={offline} />
 }
 
+const roomModels = z.array(z.tuple([roomId, model]))
+function pendingRoomModels() {
+  try {
+    const data = roomModels.safeParse(JSON.parse(sessionStorage.getItem('room-models') ?? '[]'))
+    if (data.success) return new Map(data.data)
+  } catch {
+    // Ignore malformed or inaccessible session data.
+  }
+  return new Map<string, Model>()
+}
+
 function loadModel() {
   try {
     return model.safeParse(JSON.parse(localStorage.getItem('model') ?? 'null')).data
@@ -82,6 +94,55 @@ function loadModel() {
     return
   }
 }
+
+// A new chat remembers the last explicit choice on this device. Existing
+// rooms keep their own route, including an unsent choice in the current tab.
+function useRoomModel(
+  state: Workspace,
+  active: string,
+  saved: Model | undefined,
+  live: Model | undefined,
+  empty: boolean,
+) {
+  const [preferred, prefer] = useState<Model | undefined>(loadModel)
+  const [pending, update] = useState(pendingRoomModels)
+  const requested = empty ? preferred : (pending.get(active) ?? live ?? saved)
+  const provider = state.providers.find(
+    (p) =>
+      p.available &&
+      (requested
+        ? p.id === requested.provider && p.models.includes(requested.model)
+        : empty && p.models.includes(p.defaultModel)),
+  )
+  const selection = provider
+    ? { provider: provider.id, model: requested?.model ?? provider.defaultModel }
+    : undefined
+  const unavailable =
+    requested && !provider ? requested.provider + ' · ' + requested.model : undefined
+
+  function choose(next: Model) {
+    if (!empty) update((previous) => new Map(previous).set(active, next))
+    prefer(next)
+    localStorage.setItem('model', JSON.stringify(next))
+  }
+  useEffect(() => {
+    // Drop an override when a saved turn reflects it or its room is gone.
+    const ids = new Set(state.threads.map((room) => room.id))
+    const keep = new Map(pending)
+    for (const [id, choice] of pending) {
+      if (
+        !ids.has(id) ||
+        (id === active && choice.provider === saved?.provider && choice.model === saved.model)
+      )
+        keep.delete(id)
+    }
+    if (keep.size !== pending.size) update(keep)
+    if (keep.size) sessionStorage.setItem('room-models', JSON.stringify([...keep]))
+    else sessionStorage.removeItem('room-models')
+  }, [active, saved?.provider, saved?.model, pending, state.threads])
+  return { provider, selection, unavailable, choose }
+}
+
 type View = Section | 'chat'
 
 function lastView(compact: boolean): View {
@@ -106,25 +167,11 @@ function Desk({
   const [edit, setEdit] = useState<Edit | null>(null)
   const [boardKey, resetBoard] = useState(0)
   const [notice, notify] = useState('')
-  const [preferred, prefer] = useState<Model | undefined>(loadModel)
   const [active, setActive] = useState(() => sessionStorage.getItem('thread') ?? '')
   const [drafts, setDrafts] = useDrafts()
   const [runs, setRuns] = useState<Record<string, Streaming>>({})
   const connection = useRef(new AbortController())
   const pending = state.approvals.filter((item) => item.status === 'pending').length
-  const provider =
-    state.providers.find(
-      (p) => p.available && p.id === preferred?.provider && p.models.includes(preferred.model),
-    ) ?? state.providers.find((p) => p.available)
-  const selection = provider
-    ? {
-        provider: provider.id,
-        model:
-          preferred?.provider === provider.id && provider.models.includes(preferred.model)
-            ? preferred.model
-            : provider.defaultModel,
-      }
-    : undefined
   const summary = state.threads.find((t) => t.id === active)
   const live = runs[active]
   const thread = useQuery({
@@ -132,9 +179,16 @@ function Desk({
     queryFn: () => api.thread(active),
     enabled: Boolean(summary),
   })
-  const last = thread.data?.turns.at(-1)
+  const last = summary ? thread.data?.turns.at(-1) : undefined
   const runId = live?.runId ?? (last?.status === 'running' ? last.id : undefined)
   const empty = !summary && !live
+  const { provider, selection, unavailable, choose } = useRoomModel(
+    state,
+    active,
+    last,
+    live,
+    empty,
+  )
   const sidebar = !compact && !collapsed
   const chat = view === 'chat' || (!compact && view === 'rooms')
   const navigate = useCallback((next: View) => {
@@ -150,10 +204,11 @@ function Desk({
     },
     [navigate],
   )
-  function choose(value: Model) {
-    prefer(value)
-    localStorage.setItem('model', JSON.stringify(value))
-    open(null)
+  function openChatTool(key: Tool) {
+    // The split view can show both Rooms and the chat. Remember which pane
+    // is being used if the device folds while a chat panel is open.
+    if (view === 'rooms') navigate('chat')
+    open(key)
   }
   useEffect(() => {
     const controller = connection.current
@@ -275,10 +330,11 @@ function Desk({
         setDrafts((previous) => ({ ...previous, [active]: text }))
       }}
       provider={provider}
+      unavailable={unavailable}
       selection={selection}
       running={!!runId}
       compact={compact}
-      open={open}
+      open={openChatTool}
       send={(prompt) => void send(prompt)}
       stop={() => {
         if (runId) void dispatch({ type: 'run.cancel', id: runId })
@@ -353,7 +409,7 @@ function Desk({
             <div className="start-inner reading-column mx-auto flex flex-col items-center">
               <Orb className="hero-orb size-[86px]" />
               <h2 className="mt-5 text-center font-semibold tracking-[-.04em]">How can I help?</h2>
-              {!selection && (
+              {!selection && !unavailable && (
                 <p role="status" className="mt-2 text-center text-sm text-muted-foreground">
                   Connect a model on your server to start chatting. Tasks and memory are ready.
                 </p>
@@ -387,7 +443,10 @@ function Desk({
           open={open}
           appearance={appearance}
           selection={selection}
-          choose={choose}
+          choose={(value) => {
+            choose(value)
+            open(null)
+          }}
         />
       )}
       {edit && (

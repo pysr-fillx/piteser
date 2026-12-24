@@ -9,6 +9,7 @@ const Markdown = lazy(() => import('./markdown.tsx'))
 export function Composer({
   selection,
   provider,
+  unavailable,
   running,
   send,
   stop,
@@ -21,6 +22,7 @@ export function Composer({
   setPrompt: (text: string) => void
   selection: Model | undefined
   provider: ProviderInfo | undefined
+  unavailable: string | undefined
   running: boolean
   send: (prompt: string) => void
   stop: () => void
@@ -50,6 +52,11 @@ export function Composer({
         submit()
       }}
     >
+      {unavailable && (
+        <p role="status" className="route-warning mb-2 px-2 text-sm text-destructive">
+          {unavailable} is unavailable. Choose another model to send.
+        </p>
+      )}
       <textarea
         value={prompt}
         maxLength={16000}

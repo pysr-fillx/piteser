@@ -56,6 +56,7 @@ export function setPaired(paired: boolean) {
 export function clearWorkspace() {
   queries.removeQueries({ predicate: (q) => q.queryKey[0] !== 'session' })
   sessionStorage.removeItem('thread')
+  sessionStorage.removeItem('room-models')
   sessionStorage.removeItem('view')
   sessionStorage.removeItem('discussion')
   sessionStorage.removeItem('piteser:update-drafts')

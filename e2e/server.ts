@@ -17,7 +17,7 @@ const models: Models = {
     {
       id: 'codeo',
       label: 'Codeo',
-      available: true,
+      available: process.env.PITESER_TEST_CODEO !== '0',
       models: ['gpt-6.3-astra', 'deepseek-v4-flash', 'claude-haiku-4-5'],
       defaultModel: 'gpt-6.3-astra',
     },

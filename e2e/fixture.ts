@@ -4,11 +4,13 @@ import { cp, mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
+type ServerOptions = { slack?: boolean; codeo?: boolean }
+
 export type Fixture = {
   origin: string
   build: string
   code: () => string
-  restart: (options: { slack: boolean }) => Promise<void>
+  restart: (options: ServerOptions) => Promise<void>
 }
 
 export async function serve(
@@ -20,16 +22,17 @@ export async function serve(
     // A test can stage a new release without changing another browser's shell.
     const build = join(dir, 'dist')
     await cp(process.env.PITESER_TEST_BUILD ?? 'apps/web/dist', build, { recursive: true })
-    const start = (port: string, slack: boolean) =>
+    const start = (port: string, { slack = false, codeo = true }: ServerOptions = {}) =>
       spawn(process.execPath, ['e2e/server.ts'], {
         env: {
           PITESER_TEST_DIR: dir,
           PITESER_TEST_PORT: port,
           PITESER_TEST_BUILD: build,
           PITESER_TEST_SLACK: slack ? '1' : '0',
+          PITESER_TEST_CODEO: codeo ? '1' : '0',
         },
       })
-    let child = start('0', false)
+    let child = start('0')
     const ready = async () => {
       const [line] = await once(child.stdout, 'data', { signal: AbortSignal.timeout(8000) })
       return String(line).trim()
@@ -42,9 +45,9 @@ export async function serve(
     }
     try {
       const origin = await ready()
-      const restart: Fixture['restart'] = async ({ slack }) => {
+      const restart: Fixture['restart'] = async (options) => {
         await stop()
-        child = start(new URL(origin).port, slack)
+        child = start(new URL(origin).port, options)
         await ready()
       }
       const code = () =>
