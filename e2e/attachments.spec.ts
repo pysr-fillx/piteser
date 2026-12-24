@@ -149,9 +149,23 @@ test('Home Screen private exports use only each chosen file and close on Scribe 
   await app.restart({ channelFiles: '1', scribe: true })
   const { exports, panel, save } = await homeScreen(page)
   const sent = await connect(page, app)
+  await page.setViewportSize({ width: 669, height: 951 })
   await button(page, 'Tools').click()
   await button(page, 'Channel files').click()
   await page.getByRole('button', { name: /Slack owner UOWNER/ }).click()
+  await button(page, 'Download slack-notes.txt').click()
+  await expect(panel).toBeVisible()
+  // Radix portals are siblings. Equal z-indices paint in document order.
+  const layers = await panel.evaluate((current) =>
+    [...document.querySelectorAll('.overlay, .panel')]
+      .sort((a, b) => Number(getComputedStyle(a).zIndex) - Number(getComputedStyle(b).zIndex))
+      .map((node) =>
+        node === current ? 'save' : node.matches('.overlay') ? 'backdrop' : 'parent',
+      ),
+  )
+  expect(layers).toEqual(['backdrop', 'parent', 'backdrop', 'save'])
+  await panel.getByRole('button', { name: 'Close' }).click()
+  await expect(page.getByRole('dialog', { name: 'Slack files' })).toBeVisible()
   await save(txt('slack-notes.txt', 'Synthetic Slack meeting notes.'))
   await button(page, 'All channels').click()
   await page.getByRole('button', { name: /Telegram owner 123/ }).click()
