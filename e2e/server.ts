@@ -4,6 +4,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { Agent, Store, type Models } from '@piteser/agent'
 import { listen } from '../apps/bot/src/http/web.ts'
 
+const failedOnce = new Set<string>()
 const models: Models = {
   providers: () => [
     {
@@ -16,7 +17,7 @@ const models: Models = {
     {
       id: 'codeo',
       label: 'Codeo',
-      available: true,
+      available: process.env.PITESER_TEST_CODEO !== '0',
       models: ['gpt-6.3-astra', 'deepseek-v4-flash', 'claude-haiku-4-5'],
       defaultModel: 'gpt-6.3-astra',
     },
@@ -28,7 +29,24 @@ const models: Models = {
       defaultModel: 'claude-opus-5-6',
     },
   ],
-  async *generate({ prompt, tasks }, signal) {
+  async *generate({ prompt, tasks, discussion }, signal) {
+    if (discussion) {
+      const { comments, replyTo, post } = JSON.parse(prompt) as {
+        comments: { id: string; author: string }[]
+        replyTo: string
+        post: { id: string; title: string }
+      }
+      const previous = comments.find((comment) => comment.id === replyTo)
+      await delay(post.title === 'Pause meeting plan' ? 10000 : 180, undefined, { signal })
+      if (post.title === 'Retry meeting plan' && !failedOnce.has(post.id)) {
+        failedOnce.add(post.id)
+        throw new Error('Synthetic failure')
+      }
+      yield previous
+        ? discussion.name + ' builds on ' + previous.author + ' and recommends a check-in.'
+        : discussion.name + ' suggests starting with a small pilot.'
+      return
+    }
     if (prompt === 'Wait for stop') await delay(60000, undefined, { signal })
     if (/^add (a )?task:? /i.test(prompt)) {
       yield JSON.stringify({
@@ -47,20 +65,25 @@ const models: Models = {
 }
 const directory = process.env.PITESER_TEST_DIR
 if (!directory) throw new Error('Set a temporary PITESER_TEST_DIR.')
-const agent = new Agent(new Store(directory), models, {
-  connections: [
-    { id: 'github', available: true, description: 'Public issues and pull requests' },
-    { id: 'notion', available: false, description: 'Shared pages by title' },
-    { id: 'gmail', available: false, description: 'Message subjects and senders' },
-  ],
-  lookup: async () => [
-    {
-      title: 'Prepare the next release',
-      detail: 'open',
-      url: 'https://github.com/pysr-fillx/piteser',
-    },
-  ],
-})
+const agent = new Agent(
+  new Store(directory),
+  models,
+  {
+    connections: [
+      { id: 'github', available: true, description: 'Public issues and pull requests' },
+      { id: 'notion', available: false, description: 'Shared pages by title' },
+      { id: 'gmail', available: false, description: 'Message subjects and senders' },
+    ],
+    lookup: async () => [
+      {
+        title: 'Prepare the next release',
+        detail: 'open',
+        url: 'https://github.com/pysr-fillx/piteser',
+      },
+    ],
+  },
+  { slack: process.env.PITESER_TEST_SLACK === '1', telegram: false },
+)
 const server = await listen(agent, {
   ...(process.env.PITESER_TEST_BUILD ? { directory: process.env.PITESER_TEST_BUILD } : {}),
   port: Number(process.env.PITESER_TEST_PORT ?? 47191),

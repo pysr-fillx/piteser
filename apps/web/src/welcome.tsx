@@ -278,7 +278,7 @@ export function Notifications({ done }: { done?: () => void }) {
         ? 'Notifications are blocked. Allow them in Settings for Piteser, then reopen the app.'
         : status === 'unsupported'
           ? 'Push is unavailable here. You can still review every request and reply in Piteser.'
-          : 'Get a private alert when a reply is ready or an action needs your approval. Message contents stay off the lock screen.'
+          : 'Get alerts for new replies, completed discussions and approval requests. Message contents stay off the lock screen.'
   const content = (
     <div className="space-y-4">
       <p className="text-sm leading-relaxed text-muted-foreground">{text}</p>

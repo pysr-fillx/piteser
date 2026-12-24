@@ -89,26 +89,74 @@ export function useViewport() {
   useEffect(() => {
     const viewport = window.visualViewport
     if (!viewport) return
+    const installed = ios && standalone()
+    const root = document.documentElement
+    root.toggleAttribute('data-home-screen', installed)
+    let width = root.clientWidth
+    // Layout width settles independently of visualViewport events and scale
+    // on a Duo. Dismiss the keyboard after a fold or rotation, even if WebKit
+    // is still reporting a transient zoom. Pinching alone keeps layout width.
+    const layout = installed
+      ? new ResizeObserver(() => {
+          if (!root.clientWidth) return
+          const changed = Math.abs(root.clientWidth - width) > 120
+          width = root.clientWidth
+          const active = document.activeElement
+          if (
+            changed &&
+            active instanceof HTMLElement &&
+            active.matches('textarea, input:not([type]), input[type=text], input[type=search]')
+          ) {
+            active.blur()
+          }
+        })
+      : undefined
+    layout?.observe(root)
+    let restingWidth = width
+    let restingHeight = root.clientHeight
     const update = () => {
-      if (viewport.scale !== 1) return
-      // Keep the layout stable across a touch that blurs the input before
-      // iOS delivers its click. Only restore it as the keyboard retracts.
-      // Safari may shrink innerHeight along with the visual viewport.
-      document.documentElement.toggleAttribute('data-low-height', viewport.height < 350)
-      const style = document.documentElement.style
-      style.setProperty('--viewport-height', viewport.height + 'px')
-      style.setProperty('--viewport-top', viewport.offsetTop + 'px')
-      style.setProperty(
-        '--keyboard-inset',
-        window.innerHeight - viewport.height > 120 ? '0px' : 'env(safe-area-inset-bottom, 0px)',
-      )
+      // WebKit can publish a negative height and then zero as the Duo
+      // folds, while the document and CSS viewport still fit the cover.
+      const valid = viewport.height > 0 && Number.isFinite(viewport.height)
+      if (valid && viewport.scale !== 1) return
+      const height = valid ? viewport.height : root.clientHeight
+      const top = valid && Number.isFinite(viewport.offsetTop) ? Math.max(0, viewport.offsetTop) : 0
+      // Do not change this layout on blur. Safari may dismiss the keyboard
+      // between pointerdown and click, and can shrink both heights together.
+      const short = valid && height < 350
+      const occluded = valid && Math.max(window.innerHeight, root.clientHeight) - height > 120
+      // Installed iOS can shrink both viewports together and overlay a 58px
+      // keyboard toolbar. Screen dimensions can stay stale after unfolding,
+      // so compare to this window's resting height at the current width.
+      if (
+        !valid ||
+        restingWidth !== root.clientWidth ||
+        !document.activeElement?.matches('textarea, input')
+      ) {
+        restingWidth = root.clientWidth
+        restingHeight = height
+      }
+      const accessory = installed && !occluded && restingHeight - height > 120
+      root.toggleAttribute('data-low-height', short)
+      root.toggleAttribute('data-keyboard', accessory || occluded)
+      // 100lvh can extend beyond an installed WebKit window's hit-test area.
+      root.style.setProperty('--viewport-height', valid ? height + 'px' : '100dvh')
+      root.style.setProperty('--viewport-top', top + 'px')
+      root.style.setProperty('--keyboard-inset', accessory ? '60px' : occluded ? '0px' : '')
     }
     update()
     viewport.addEventListener('resize', update)
     viewport.addEventListener('scroll', update)
+    window.addEventListener('resize', update)
+    window.addEventListener('pageshow', update)
+    document.addEventListener('visibilitychange', update)
     return () => {
+      layout?.disconnect()
       viewport.removeEventListener('resize', update)
       viewport.removeEventListener('scroll', update)
+      window.removeEventListener('resize', update)
+      window.removeEventListener('pageshow', update)
+      document.removeEventListener('visibilitychange', update)
     }
   }, [])
 }

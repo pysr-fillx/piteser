@@ -51,7 +51,14 @@ const messages = {
   test: 'Notifications are on.',
   approval: 'A request needs your approval.',
   reply: 'A reply is ready.',
+  board: 'A discussion is complete.',
 }
+type Alert = Exclude<keyof typeof messages, 'test'>
+const alerts = new Map<Notice['type'], Alert>([
+  ['run.completed', 'reply'],
+  ['approval.requested', 'approval'],
+  ['discussion.completed', 'board'],
+])
 type Sender = (
   subscription: PushSubscription,
   payload: string,
@@ -102,9 +109,10 @@ export class Notifications {
       TTL: 300,
     }
     this.#detach = store.subscribe((notice) => {
-      if (notice.type !== 'run.completed' && notice.type !== 'approval.requested') return
+      const kind = alerts.get(notice.type)
+      if (!kind) return
       // Notifications are best effort. An unavailable push service must never fail a command.
-      void this.#track(this.#broadcast(notice)).catch(() => {})
+      void this.#track(this.#broadcast(notice, kind)).catch(() => {})
     })
   }
 
@@ -148,10 +156,9 @@ export class Notifications {
       .all(session, session) as Target[]
   }
 
-  async #broadcast(notice: Notice) {
+  async #broadcast(notice: Notice, kind: Alert) {
     const targets = this.#targets(null)
     if (!targets.length) return
-    const kind = notice.type === 'run.completed' ? 'reply' : 'approval'
     // A model proposal commits both notices together. Only alert about the approval.
     if (kind === 'reply' && this.#store.read('thread', notice.id)?.turns.at(-1)?.approvalId) return
     await Promise.allSettled(targets.map((target) => this.#deliver(target, kind)))
@@ -159,7 +166,12 @@ export class Notifications {
 
   async #deliver({ id, endpoint, auth, p256dh }: Target, kind: keyof typeof messages) {
     const tag = 'piteser-' + kind
-    const payload = JSON.stringify({ title: 'Piteser', body: messages[kind], url: '/', tag })
+    const payload = JSON.stringify({
+      title: 'Piteser',
+      body: messages[kind],
+      url: kind === 'board' ? '/#board' : '/',
+      tag,
+    })
     try {
       await this.#send({ endpoint, keys: { auth, p256dh } }, payload, {
         ...this.#options,

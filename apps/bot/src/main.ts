@@ -42,7 +42,10 @@ async function start(webOnly: boolean) {
   const web = webOnly || env.PITESER_WEB_PORT?.trim() ? webOptions(env) : undefined
   const slack = webOnly || (!hasSlack && (telegram || web)) ? undefined : readSettings(env)
   const models = createModels(settings(env))
-  const agent = new Agent(new Store(directory), models, connectors(env))
+  const agent = new Agent(new Store(directory), models, connectors(env), {
+    slack: Boolean(slack),
+    telegram: Boolean(telegram),
+  })
   const handle = createChannelHandler(agent)
   const channels: Channel[] = []
   let server: Awaited<ReturnType<typeof listen>> | undefined
@@ -71,8 +74,6 @@ async function start(webOnly: boolean) {
     if (web) {
       server = await listen(agent, {
         ...web,
-        slack: Boolean(slack),
-        telegram: Boolean(telegram),
         refresh: () => models.refresh(agent.shutdown.signal),
       })
       console.log(

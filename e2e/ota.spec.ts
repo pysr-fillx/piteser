@@ -14,6 +14,8 @@ async function open(page: Page, app: Fixture) {
   await page.getByLabel('One-time code').fill(app.code())
   await button(page, 'Connect device').click()
   await page.getByRole('button', { name: /Not now|Continue/ }).click()
+  if (await page.evaluate(() => matchMedia('(max-width: 759px)').matches))
+    await button(page, 'New chat').click()
   await expect(composer(page)).toBeVisible()
   await expect
     .poll(() => page.evaluate(() => navigator.serviceWorker.controller?.state))
@@ -116,7 +118,7 @@ test('a missing update asset leaves the current shell and draft usable', async (
   const current = await open(page, app)
   const draft = 'Keep this draft'
   await composer(page).fill(draft)
-  await button(page, 'Open sidebar').click()
+  await button(page, 'Back to Rooms').click()
   await button(page, 'Settings').click()
   await rm(join(app.build, 'icon-192.png'))
   await publish(app.build, current)
@@ -124,6 +126,7 @@ test('a missing update asset leaves the current shell and draft usable', async (
   await expect(page.getByText('Couldn’t check for updates.', { exact: false })).toBeVisible()
   await expect(button(page, 'Update now')).toBeHidden()
   await page.getByRole('dialog').getByRole('button', { name: 'Close', exact: true }).click()
+  await button(page, 'Resume draft').click()
   await expect(composer(page)).toHaveValue(draft)
   await expect(button(page, 'Send message')).toBeEnabled()
   // The server now serves v2. The controlling worker must still supply v1.

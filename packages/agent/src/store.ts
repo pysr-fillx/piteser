@@ -3,18 +3,27 @@ import { mkdirSync, chmodSync } from 'node:fs'
 import { join } from 'node:path'
 import {
   approval,
+  discussion,
+  discussionSummary,
   memory,
   task,
   thread,
   threadSummary,
   type Approval,
+  type Discussion,
   type Task,
   type Memory,
   type Thread,
 } from '@piteser/core'
 
-const schemas = { approval, task, memory, thread }
-type Records = { approval: Approval; task: Task; memory: Memory; thread: Thread }
+const schemas = { approval, task, memory, thread, discussion }
+type Records = {
+  approval: Approval
+  task: Task
+  memory: Memory
+  thread: Thread
+  discussion: Discussion
+}
 type Collection = keyof Records
 
 // Each fact carries the next projection. The journal keeps only metadata so
@@ -34,10 +43,31 @@ export type DomainEvent =
       approval: Approval
     }
   | {
-      type: 'run.started' | 'run.stop_requested' | 'run.completed' | 'run.failed' | 'run.cancelled'
+      type:
+        | 'run.started'
+        | 'run.stop_requested'
+        | 'run.completed'
+        | 'run.failed'
+        | 'run.cancelled'
+        | 'thread.renamed'
+        | 'thread.pinned'
       thread: Thread
     }
-  | { type: 'approval.deleted' | 'thread.deleted'; id: string }
+  | {
+      type:
+        | 'discussion.created'
+        | 'discussion.commented'
+        | 'discussion.voted'
+        | 'discussion.started'
+        | 'discussion.turn_claimed'
+        | 'discussion.reply_posted'
+        | 'discussion.completed'
+        | 'discussion.stop_requested'
+        | 'discussion.cancelled'
+        | 'discussion.failed'
+      discussion: Discussion
+    }
+  | { type: 'approval.deleted' | 'thread.deleted' | 'discussion.deleted'; id: string }
 
 export class AgentError extends Error {
   readonly status: number
@@ -47,7 +77,13 @@ export class AgentError extends Error {
   }
 }
 
-export type Notice = { revision: number; type: DomainEvent['type']; id: string }
+export type Notice = {
+  revision: number
+  type: DomainEvent['type']
+  id: string
+  runId?: string
+  nextTurn?: number
+}
 
 export class Store {
   readonly db: DatabaseSync
@@ -123,6 +159,15 @@ export class Store {
       .map((row) => threadSummary.parse(JSON.parse(String(row.summary))))
   }
 
+  discussions() {
+    return this.db
+      .prepare(
+        "SELECT json_remove(data, '$.body', '$.comments', '$.run') AS summary FROM entities WHERE kind='discussion' ORDER BY version DESC",
+      )
+      .all()
+      .map((row) => discussionSummary.parse(JSON.parse(String(row.summary))))
+  }
+
   private decode<K extends Collection>(kind: K, data: unknown): Records[K] {
     if (typeof data !== 'string') throw new Error('Invalid stored data')
     return schemas[kind].parse(JSON.parse(data)) as Records[K]
@@ -154,7 +199,15 @@ export class Store {
             .prepare('INSERT OR REPLACE INTO entities(kind,id,data,version) VALUES(?,?,?,?)')
             .run(kind, id, JSON.stringify(schemas[kind].parse(entity)), revision)
         }
-        notices.push({ revision, type: fact.type, id })
+        const notice: Notice = { revision, type: fact.type, id }
+        if (
+          (fact.type === 'discussion.started' || fact.type === 'discussion.reply_posted') &&
+          fact.discussion.run
+        ) {
+          notice.runId = fact.discussion.run.id
+          notice.nextTurn = fact.discussion.run.nextTurn
+        }
+        notices.push(notice)
       }
       this.db.exec('COMMIT')
     } catch (error) {
@@ -178,7 +231,10 @@ export class Store {
 }
 
 function projection(event: DomainEvent): [Collection, Records[Collection] | string] {
+  if ('discussion' in event) return ['discussion', event.discussion]
   switch (event.type) {
+    case 'discussion.deleted':
+      return ['discussion', event.id]
     case 'task.created':
     case 'task.updated':
       return ['task', event.task]
@@ -197,6 +253,8 @@ function projection(event: DomainEvent): [Collection, Records[Collection] | stri
     case 'approval.deleted':
       return ['approval', event.id]
     case 'run.stop_requested':
+    case 'thread.renamed':
+    case 'thread.pinned':
     case 'run.started':
     case 'run.completed':
     case 'run.cancelled':

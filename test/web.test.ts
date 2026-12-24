@@ -45,13 +45,12 @@ async function fixture(t: TestContext, generate?: Models['generate']) {
       },
     },
     { connections: [], lookup: async () => assert.fail('Unexpected lookup') },
+    { slack: true, telegram: true },
   )
   const server = await listen(agent, {
     port: 0,
     directory,
     publicOrigin,
-    slack: true,
-    telegram: true,
   })
   const sessions = new Sessions(store)
   t.after(async () => {
@@ -250,7 +249,7 @@ test('revision events reflect commands from every channel and stop when the sess
   assert.equal(await next(), 'event: revision\ndata: 3')
   const snapshot = await call('/api/state', cookie)
   assert.equal(snapshot.headers.get('cache-control'), 'no-store')
-  assert.deepEqual(await snapshot.json(), agent.snapshot(true, true))
+  assert.deepEqual(await snapshot.json(), agent.snapshot())
   assert.equal(store.list('task').length, 2)
   await call('/api/session', cookie, 'DELETE')
   assert.equal(await next(), null)
@@ -301,7 +300,10 @@ test('the PWA decoder reads a complete AG-UI reply from the real HTTP listener',
   const response = await post('/api/agent', cookie, {
     ...run,
     messages: [{ id: 'earlier', role: 'assistant', content: 'provided history' }, ...run.messages],
-    state: { memories: ['provided context'] },
+    state: {
+      memories: ['provided context'],
+      capabilities: { slack: false, telegram: false, search: ['gmail'] },
+    },
   })
   assert.equal(response.status, 200)
   assert.match(response.headers.get('content-type') ?? '', /^text\/event-stream/)
@@ -324,6 +326,9 @@ test('the PWA decoder reads a complete AG-UI reply from the real HTTP listener',
   assert.equal(calls[0]?.prompt, 'Hello')
   assert.deepEqual(calls[0]?.history, [])
   assert.deepEqual(calls[0]?.memories, [])
+  const channels = { slack: true, telegram: true }
+  assert.partialDeepStrictEqual(await (await call('/api/state', cookie)).json(), channels)
+  assert.deepEqual(calls[0]?.capabilities, { ...channels, search: [] })
   const thread = await call('/api/threads/chat', cookie)
   assert.deepEqual(await thread.json(), store.read('thread', 'chat'))
   assert.equal(store.read('thread', 'chat')?.turns[0]?.reply, 'Hi 👋')
@@ -436,4 +441,40 @@ test('one agent owns a directory, while pairing remains available from a separat
   assert.match(new Sessions(active).pair(code, false), /^piteser=/)
   active.close()
   assert.doesNotThrow(() => other.acquireRuntime())
+})
+
+test('only a paired client can fetch a discussion and its nested comments', async (t) => {
+  const { call, post, pair, store } = await fixture(t)
+  const { cookie } = await pair()
+  const id = 'board-post'
+  const path = '/api/discussions/' + id
+  assert.equal((await call(path, cookie)).status, 404)
+  const dispatch = async (requestId: string, command: unknown) => {
+    const response = await post('/api/commands', cookie, { requestId, command })
+    assert.equal(response.status, 200)
+  }
+  await dispatch('post', {
+    type: 'discussion.create',
+    id,
+    title: 'Garden plan',
+    body: 'Where should we start?',
+  })
+  await dispatch('reply', { type: 'discussion.comment', id, body: 'Check access.' })
+  const parentId = store.read('discussion', id)!.comments[0]!.id
+  await dispatch('follow-up', {
+    type: 'discussion.comment',
+    id,
+    body: 'Start with the gate.',
+    parentId,
+  })
+  assert.equal((await call(path)).status, 401)
+  const details = await call(path, cookie)
+  assert.equal(details.status, 200)
+  assert.equal(details.headers.get('cache-control'), 'no-store')
+  assert.deepEqual(await details.json(), store.read('discussion', id))
+  const state = await (await call('/api/state', cookie)).text()
+  assert.match(state, /Garden plan/)
+  assert.doesNotMatch(state, /Start with the gate/)
+  await dispatch('delete', { type: 'discussion.delete', id })
+  assert.equal((await call(path, cookie)).status, 404)
 })

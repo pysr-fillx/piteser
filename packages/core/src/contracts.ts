@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import type { DiscussionSummary } from './board.ts'
 
 export const id = z.string().regex(/^[A-Za-z0-9_:.~-]{1,160}$/)
 const text = (limit: number) => z.string().trim().min(1).max(limit)
@@ -45,6 +46,8 @@ export const turn = model.extend({
 export const threadSummary = z.object({
   id,
   title: z.string(),
+  pinned: z.boolean().optional(),
+  preview: z.string().max(120).optional(),
   source,
   updatedAt: z.number(),
   running: z.boolean(),
@@ -59,7 +62,7 @@ export type Turn = z.infer<typeof turn>
 export type Thread = z.infer<typeof thread>
 export type ThreadSummary = z.infer<typeof threadSummary>
 
-export const command = z.discriminatedUnion('type', [
+export const agentCommand = z.discriminatedUnion('type', [
   z.object({ type: z.literal('task.create'), title: task.shape.title }),
   z.object({ type: z.literal('task.set'), id, done: z.boolean() }),
   z.object({ type: z.literal('task.delete'), id }),
@@ -67,12 +70,12 @@ export const command = z.discriminatedUnion('type', [
   z.object({ type: z.literal('memory.forget'), id }),
   z.object({ type: z.literal('lookup.request'), service, query: text(300) }),
   z.object({ type: z.literal('approval.decide'), id, approve: z.boolean() }),
+  z.object({ type: z.literal('thread.rename'), id, title: text(80) }),
+  z.object({ type: z.literal('thread.pin'), id, pinned: z.boolean() }),
   z.object({ type: z.literal('thread.delete'), id }),
   z.object({ type: z.literal('run.cancel'), id }),
 ])
-export const request = z.object({ requestId: id, command })
 export const ask = model.extend({ runId: id, threadId: id, prompt: turn.shape.prompt })
-export type Command = z.infer<typeof command>
 export type Ask = z.infer<typeof ask>
 export type ProviderInfo = {
   id: Provider
@@ -82,18 +85,20 @@ export type ProviderInfo = {
   defaultModel: string
 }
 export type Connection = { id: Service; available: boolean; description: string }
-export type Workspace = {
+export type MessagingChannels = { slack: boolean; telegram: boolean }
+export type Workspace = MessagingChannels & {
   revision: number
   tasks: Task[]
   memories: Memory[]
   approvals: Approval[]
   threads: ThreadSummary[]
+  discussions: DiscussionSummary[]
   providers: ProviderInfo[]
   connections: Connection[]
-  slack: boolean
-  telegram: boolean
 }
 export type ChatContext = {
+  discussion?: { name: string; role: string }
+  capabilities?: MessagingChannels & { search: Service[] }
   threadId: string
   runId: string
   selection: Model

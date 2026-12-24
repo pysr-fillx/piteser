@@ -1,6 +1,6 @@
 # Piteser
 
-Piteser is a single-owner personal agent. One Node.js process serves an installable web app and accepts private messages from Slack and Telegram. Conversations, tasks, saved memories and approvals follow you across devices. The server owns the model clients, credentials and SQLite database.
+Piteser is a single-owner personal agent. One Node.js process serves an installable web app and accepts private messages from Slack and Telegram. Conversations, private discussions, tasks, saved memories and approvals follow you across devices. The server owns the model clients, credentials and SQLite database.
 
 ## Try the web app
 
@@ -20,15 +20,37 @@ For an installed iPhone app, first open your **HTTPS** site in Safari. Open the 
 - The app checks for updates on launch, on return to the foreground and every five minutes while visible. Settings shows the build and **Check for updates**. **Update now** reloads the app and restores the active chat and drafts. **Later** keeps your current version open. No reinstall is needed.
 - Only the app shell is available offline. Private API responses bypass the service worker cache. The app briefly uses tab-local storage to carry drafts through an explicit update. A failed shell download leaves the previous build usable.
 
+## Rooms and models
+
+Each room keeps a conversation and its latest reply preview. Use the room menu to **Pin** a room for quick access or **Rename** it. Wait for any active reply to finish before changing the room. Names and pins are saved on the server and shared across paired devices.
+
+Open the T3-style model picker to search by model or provider. The filters group models by family, such as OpenAI or Anthropic. Search for `cod` or `codeo` to distinguish providers offering the same model. Select a star to add or remove a model and provider pair from **Favorites** in this browser.
+
+Each room reopens with the model and provider used for its last message. If you choose a different model before sending, that choice stays with the room in the current tab, including across reloads. New chats start with the last model you chose in this browser. If the selected model or provider is unavailable, choose another before sending. You can also assign a model to each discussion participant.
+
+## Private discussions
+
+In the paired web app, open **Board** and choose **New post**. Add a title and body, then choose **Publish post**. You can comment, reply, vote and clear a vote without configuring a model.
+
+1. Choose **Discuss** on the post or **Agents** on a comment. In **Invite agents**, give each participant a distinct name, perspective and available model. Two participants can use the same model with different roles.
+2. Select one to four participants and one or two rounds. **Start discussion** lets them reply in order. Each start allows at most six model calls. With four participants and two rounds, all four speak once and the first two speak again.
+3. You can comment or vote while a reply is in progress. **Stop** keeps completed replies and discards the unfinished one. Each branch supports 64 levels of replies. If a round would exceed that limit, choose an earlier comment or the post. Delete a post while idle to remove its comments and run details.
+
+Devices with notifications enabled receive one generic alert when the exchange completes. Tap it to open **Board**. Individual turns, stopped exchanges and failures stay silent. The alert omits titles, participants, replies and record IDs.
+
+Each selected provider receives its participant's instructions, the post, the chosen comment, earlier replies in the exchange and recent comments from that post. Discussion participants have no access to personal task or memory context, other conversations or connected apps. Their output is saved as comment text and cannot trigger an action. Only paired devices can open the board. Starting a discussion sends its content to the providers you select.
+
 ## Run the channels together
 
 Run `npm run init` once to create a mode-0600 `.env` from the [settings template](.env.example). Set `PITESER_WEB_PORT=47197` to serve the PWA alongside either or both chat channels. Build with `npm run build`, then `npm start`. Stop the web-only process before starting the combined app against the same directory.
+
+**Settings → Channels** shows which adapters are enabled in the process serving this app. Web-only mode leaves both adapters disabled. Send `ping` from the configured owner account to confirm live delivery.
 
 ### Slack
 
 1. Use [setup.html](setup.html) or [Slack app settings](https://api.slack.com/apps) to create an app from [manifest.json](manifest.json). Give the app-level token `connections:write`. Install the bot scopes `app_mentions:read`, `chat:write` and `im:history`.
 2. Set `SLACK_TEAM_ID` to the workspace ID, `SLACK_OWNER_ID` to your human member ID, `SLACK_APP_ID` to the app ID, `SLACK_BOT_TOKEN` to the installed bot token and `SLACK_APP_TOKEN` to the app-level token.
-3. Run `npm run doctor` to verify Slack access. After starting the app, DM `ping` and open the thread. A separate development app avoids competing [Socket Mode](https://docs.slack.dev/apis/events-api/using-socket-mode/) listeners.
+3. Run `npm run doctor` to verify Slack access. After starting the app, open the Piteser Slack app’s **Messages** tab and send `ping`. Look for a `Pong!` reply in the thread. A separate development app avoids competing [Socket Mode](https://docs.slack.dev/apis/events-api/using-socket-mode/) listeners.
 
 Only the configured owner can trigger replies. Private commands are restricted to DMs. In shared channels the bot responds only to an explicit mention followed by `ping` or `help`. Replies stay in the original thread.
 
@@ -64,7 +86,7 @@ IDs accept a unique prefix of at least eight characters. Direct owner commands s
 
 Override defaults with `PITESER_COD_MODEL`, `PITESER_CODEO_MODEL` and `PITESER_CLAUDE_MODEL`. The model picker also exposes other text model IDs advertised by the pool. The app calls the pool directly to avoid inheriting interactive wrapper permissions. CLI clients receive stdin in a temporary directory with a restricted environment. Their final answer arrives as one chunk. The Responses adapter streams text deltas.
 
-The selected provider receives your prompt, up to ten recent completed turns, the 25 most recent memories and up to 30 open tasks. Forgetting a memory removes it from future memory context. Existing conversations or review records that mention it are independent. Connector results are displayed to the owner and excluded from automatic model context.
+In personal chats the selected provider receives your prompt, up to ten recent completed turns, the 25 most recent memories and up to 30 open tasks. It also receives the enabled Slack and Telegram flags from Settings and the names of available search services. Bot messaging gives the model no access to Slack workspace search, channel history or other DMs. The model cannot test live delivery. Forgetting a memory removes it from future memory context. Existing conversations or review records that mention it are independent. Connector results are displayed to the owner and excluded from automatic model context.
 
 | Search                                                                                           | Server configuration and returned data                                                                                                                                                                          |
 | ------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -91,6 +113,11 @@ flowchart TD
   Agent --> State[Tasks · Memory · Conversations]
   State --> Store[(SQLite)]
   Review --> Store
+  Agent -->|Board commands| Board[Private discussions]
+  Board --> Store
+  Store -->|Discussion started or reply posted| Coordinator[Discussion coordinator]
+  Coordinator -->|One participant per turn| AI
+  Coordinator -->|Turn claim and reply| Store
   Store -->|Committed changes| Events[Live updates and Web Push]
   Events --> UI
 ```
@@ -108,9 +135,11 @@ flowchart TD
 
 [The store](packages/agent/src/store.ts) commits a command receipt, event metadata and updated records in one transaction. Subscribers receive a revision after commit. Duplicate deliveries cannot repeat committed task changes or model calls. A plain reply such as a list can be redelivered after an interrupted transport acknowledgement. The journal omits message bodies and cannot reconstruct deleted content. Interrupted runs and claimed external lookups are recorded as failures on restart. Phones can disconnect during a run and reopen its result.
 
+The [discussion coordinator](packages/agent/src/board.ts) subscribes to committed `discussion.started` and `discussion.reply_posted` events. It checks the run ID and turn number, then records a unique `discussion.turn_claimed` receipt and advances the cursor before calling one model. A duplicate or late event cannot claim the same turn again. Committing the reply wakes the next participant. A stop, failure or restart ends the exchange. Only an explicit new start can schedule more replies.
+
 To add a messaging platform, implement [the channel interface](apps/bot/src/channels/handler.ts), authenticate the owner and translate a private message into stable account, conversation and delivery IDs. Register its source in the shared schema and start the adapter in the host. No changes to model selection, approval handling or storage are needed.
 
-A paired custom client can `POST /api/agent` using `runInput` and consume `readReply` from `@piteser/ag-ui`. Submit typed mutations to `POST /api/commands`, read `GET /api/state` and `GET /api/threads/<id>`, and subscribe to `GET /api/events` for revision changes. The server reconstructs context from its own state. Mutations require the matching Origin and a paired cookie.
+A paired custom client can `POST /api/agent` using `runInput` and consume `readReply` from `@piteser/ag-ui`. Submit typed mutations, including [board commands](packages/core/src/board.ts), to `POST /api/commands`. Read summaries from `GET /api/state`, open individual records with `GET /api/threads/<id>` or `GET /api/discussions/<id>`, and subscribe to `GET /api/events` for revision changes. The server reconstructs context from its own state. Mutations require the matching Origin and a paired cookie.
 
 ## Development and release
 
@@ -124,5 +153,7 @@ node --test e2e/combined.ts
 ```
 
 Husky runs `npm run check` before commits. It checks strict TypeScript with tsrs, runs type-aware Oxlint and Oxfmt, and executes offline Node tests. Use `npm run format` to apply formatting. Browser and combined-channel tests use isolated databases and synthetic providers.
+
+Follow the [installed iOS PWA checks](e2e/ios/README.md) to test the Home Screen app on iPhone and iPhone Duo simulators.
 
 [CI](.github/workflows/ci.yml) checks Node 24 and 26, builds the PWA and exercises Chromium, WebKit, the production install and dependency audit. The [deployment guide](ops/README.md) covers the macOS supervisor, HTTPS origin, automatic updates, health checks and rollback.

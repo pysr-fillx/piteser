@@ -1,9 +1,203 @@
-import { useState } from 'react'
-import { Check, Ellipsis, PanelLeftClose, Plus, Search, Settings2, Trash2, X } from 'lucide-react'
-import type { Workspace } from '@piteser/core'
-import { Button, cn, Menu } from '@piteser/ui'
+import { useState, type ReactNode } from 'react'
+import {
+  ArrowRight,
+  Blocks,
+  ChevronRight,
+  ClipboardCheck,
+  Ellipsis,
+  LayoutList,
+  MessagesSquare,
+  PanelLeftClose,
+  Pencil,
+  Pin,
+  PinOff,
+  Search,
+  SearchX,
+  Settings,
+  SquarePen,
+  Trash2,
+} from 'lucide-react'
+import type { ThreadSummary, Workspace } from '@piteser/core'
+import { Button, cn, Menu, Panel } from '@piteser/ui'
 import { Orb } from './welcome.tsx'
-import { type Tool, tools, sourceLabel } from './tools.tsx'
+import { type Dispatch, type Tool, tools, sourceLabel } from './tools.tsx'
+
+export type Section = 'rooms' | 'board' | 'tools'
+export type Edit = { action: 'rename' | 'delete'; room: ThreadSummary }
+type Open = (tool: Tool) => void
+type Actions = { edit: (edit: Edit) => void; dispatch: Dispatch }
+
+const sections = [
+  { id: 'rooms', label: 'Rooms', icon: MessagesSquare },
+  { id: 'board', label: 'Board', icon: LayoutList },
+  { id: 'tools', label: 'Tools', icon: Blocks },
+] as const
+
+export function PrimaryNav({
+  section,
+  navigate,
+  pending,
+}: {
+  section: Section
+  navigate: (section: Section) => void
+  pending: number
+}) {
+  return (
+    <nav
+      aria-label="Primary"
+      className="primary-nav grid shrink-0 grid-cols-3 border-t px-3 py-1.5"
+    >
+      {sections.map(({ id, label, icon: Icon }) => (
+        <Button
+          key={id}
+          variant="ghost"
+          aria-current={section === id ? 'page' : undefined}
+          className="text-muted-foreground aria-[current=page]:bg-accent aria-[current=page]:font-semibold aria-[current=page]:text-foreground"
+          onClick={() => navigate(id)}
+        >
+          <span className="relative">
+            <Icon className="size-[21px]" />
+            {id === 'tools' && pending > 0 && (
+              <span
+                aria-hidden
+                className="absolute -top-0.5 -right-1 size-2 rounded-full bg-amber-500"
+              />
+            )}
+          </span>
+          {label}
+        </Button>
+      ))}
+    </nav>
+  )
+}
+
+export function ReviewButton({ pending, open }: { pending: number; open: Open }) {
+  if (!pending) return null
+  return (
+    <Button
+      size="icon"
+      className="relative"
+      variant="ghost"
+      aria-label={'Review approvals, ' + pending + ' pending'}
+      onClick={() => open('approvals')}
+    >
+      <ClipboardCheck className="size-5" />
+      <span className="absolute top-1 right-1 size-2.5 rounded-full border-2 border-background bg-amber-500" />
+    </Button>
+  )
+}
+
+export function RoomMenu({ room, edit, dispatch }: Actions & { room: ThreadSummary }) {
+  if (room.running) return null
+  return (
+    <Menu
+      trigger={
+        <Button
+          aria-label={'Chat options for ' + room.title}
+          size="icon"
+          variant="ghost"
+          className="text-muted-foreground"
+        >
+          <Ellipsis className="size-5" />
+        </Button>
+      }
+      items={[
+        {
+          label: room.pinned ? 'Unpin room' : 'Pin room',
+          icon: room.pinned ? <PinOff /> : <Pin />,
+          onSelect: () => void dispatch({ type: 'thread.pin', id: room.id, pinned: !room.pinned }),
+        },
+        {
+          label: 'Rename room',
+          icon: <Pencil />,
+          onSelect: () => edit({ action: 'rename', room }),
+        },
+        {
+          label: 'Delete chat',
+          icon: <Trash2 />,
+          danger: true,
+          onSelect: () => edit({ action: 'delete', room }),
+        },
+      ]}
+    />
+  )
+}
+
+export function EditRoom({
+  edit: { action, room },
+  close,
+  dispatch,
+  removed,
+}: {
+  edit: Edit
+  close: () => void
+  dispatch: Dispatch
+  removed: (id: string) => void
+}) {
+  const [name, setName] = useState(room.title)
+  const [busy, setBusy] = useState(false)
+  const rename = action === 'rename'
+  const title = name.trim()
+  const disabled = busy || (rename && (!title || title === room.title))
+  async function submit() {
+    if (disabled) return
+    setBusy(true)
+    const ok = await dispatch(
+      rename
+        ? { type: 'thread.rename', id: room.id, title }
+        : { type: 'thread.delete', id: room.id },
+    )
+    if (ok) {
+      if (!rename) removed(room.id)
+      close()
+    } else setBusy(false)
+  }
+  return (
+    <Panel title={rename ? 'Rename room' : 'Delete this chat?'} close={close}>
+      <form
+        onSubmit={(e) => {
+          e.preventDefault()
+          void submit()
+        }}
+        className="space-y-5"
+      >
+        {rename ? (
+          <input
+            aria-label="Room name"
+            className="field h-12"
+            value={name}
+            maxLength={80}
+            onChange={(e) => setName(e.target.value)}
+            required
+          />
+        ) : (
+          <p className="text-sm leading-relaxed text-muted-foreground">
+            This removes <strong>{room.title}</strong> and its review history on all devices. Tasks
+            and saved memories are kept.
+          </p>
+        )}
+        <div className="flex gap-2">
+          <Button type="button" className="h-11 flex-1" variant="outline" onClick={close}>
+            Cancel
+          </Button>
+          <Button
+            type="submit"
+            className="h-11 flex-1"
+            variant={rename ? 'default' : 'destructive'}
+            disabled={disabled}
+            onPointerDown={(event) => event.preventDefault()}
+          >
+            {rename ? 'Save' : 'Delete chat'}
+          </Button>
+        </div>
+      </form>
+    </Panel>
+  )
+}
+
+function preview(room: ThreadSummary) {
+  return room.preview?.replace(/(\*\*|__|~~|`)(.+?)\1/g, '$2') || sourceLabel[room.source]
+}
 
 function time(stamp: number) {
   const date = new Date(stamp)
@@ -12,154 +206,300 @@ function time(stamp: number) {
     : date.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })
 }
 
+function Avatar({ room }: { room: ThreadSummary }) {
+  // A stable tint keeps a room recognizable after a rename.
+  let hue = 0
+  for (const char of room.id) hue = (hue * 31 + char.charCodeAt(0)) % 360
+  return (
+    <span className="relative shrink-0" aria-hidden>
+      <img
+        src="/orb.svg"
+        alt=""
+        className="room-avatar block"
+        style={{ filter: 'hue-rotate(' + hue + 'deg)' }}
+      />
+      <span className="absolute inset-0 flex items-center justify-center gap-1.5">
+        <span className="h-2 w-[3px] rounded-full bg-black/75" />
+        <span className="h-2 w-[3px] rounded-full bg-black/75" />
+      </span>
+    </span>
+  )
+}
+
 export function Sidebar({
   state,
   active,
   select,
-  remove,
   open,
   close,
   compact,
-}: {
+  drafts,
+  pending,
+  children,
+  ...actions
+}: Actions & {
   state: Workspace
   active: string
   select: (id: string) => void
-  remove: (id: string) => void
-  open: (tool: Tool) => void
+  open: Open
   close: () => void
   compact: boolean
+  drafts: Record<string, string>
+  pending: number
+  children?: ReactNode
 }) {
   const [filter, set] = useState('')
-  const count = state.approvals.filter((item) => item.status === 'pending').length
-  const threads = state.threads.filter((t) => t.title.toLowerCase().includes(filter.toLowerCase()))
+  const query = filter.trim().toLowerCase()
+  const rooms = state.threads
+    .filter((room) =>
+      [room.title, room.preview, sourceLabel[room.source], drafts[room.id]].some((item) =>
+        item?.toLowerCase().includes(query),
+      ),
+    )
+    .toSorted((a, b) => b.updatedAt - a.updatedAt)
+  const grouped = [
+    { label: 'Pinned', items: rooms.filter((room) => room.pinned) },
+    { label: 'Recent', items: rooms.filter((room) => !room.pinned) },
+  ]
+  const draft = drafts['']?.trim()
+  const empty = !state.threads.length && !draft
+  const showDraft = draft && ('new chat ' + draft).toLowerCase().includes(query)
   return (
-    <aside className="sidebar flex h-full flex-col">
-      <div className="flex items-center gap-2 px-2 py-3">
-        <Orb className="ml-2 size-7" />
-        <span className="text-[19px] font-semibold tracking-tight">Piteser</span>
-        <Button
-          size="icon"
-          variant="ghost"
-          className="ml-auto text-muted-foreground"
-          aria-label="Close sidebar"
-          onClick={close}
-        >
-          {compact ? <X className="size-5" /> : <PanelLeftClose className="size-[18px]" />}
+    <aside className="sidebar flex min-h-0 flex-col" aria-label="Chat rooms">
+      <header className="flex shrink-0 items-center gap-1 px-3 py-2">
+        {!compact && <Orb className="ml-1 size-7" />}
+        {compact ? (
+          <h1 className="mr-auto ml-2 text-[30px] font-semibold tracking-[-.04em]">Rooms</h1>
+        ) : (
+          <span className="mr-auto ml-1 text-[19px] font-semibold tracking-tight">Piteser</span>
+        )}
+        {compact && <ReviewButton pending={pending} open={open} />}
+        <Button size="icon" variant="ghost" aria-label="Settings" onClick={() => open('settings')}>
+          <Settings className="size-5" />
         </Button>
+        {!compact ? (
+          <Button
+            size="icon"
+            variant="ghost"
+            className="text-muted-foreground"
+            aria-label="Close sidebar"
+            onClick={close}
+          >
+            <PanelLeftClose className="size-[18px]" />
+          </Button>
+        ) : (
+          !empty && (
+            <Button size="icon" aria-label="New chat" onClick={() => select('')}>
+              <SquarePen className="size-5" />
+            </Button>
+          )
+        )}
+      </header>
+      {!compact && (
+        <div className="flex items-center justify-between px-4 pt-2 pb-3">
+          <h2 className="text-2xl font-semibold tracking-tight">Rooms</h2>
+          <Button className="h-10 rounded-full" onClick={() => select('')}>
+            <SquarePen />
+            New chat
+          </Button>
+        </div>
+      )}
+      {!empty && (
+        <div className="relative mx-4 mb-2">
+          <Search className="pointer-events-none absolute top-3.5 left-3.5 size-4 text-muted-foreground" />
+          <input
+            className="h-11 w-full rounded-2xl bg-secondary pr-3 pl-10 text-sm placeholder:text-muted-foreground"
+            type="search"
+            aria-label="Search rooms"
+            placeholder="Search rooms"
+            value={filter}
+            onChange={(e) => set(e.target.value)}
+          />
+        </div>
+      )}
+      <div className="room-list min-h-0 flex-1 overflow-y-auto overscroll-contain px-2 pb-3">
+        {empty ? (
+          compact ? (
+            <div className="flex min-h-full flex-col items-center justify-center px-4 py-6 text-center">
+              <Orb className="hero-orb mb-5 size-20" />
+              <h2 className="text-2xl font-semibold tracking-tight">Start a conversation</h2>
+              <p className="mt-2 text-sm text-muted-foreground">
+                Your conversations will appear here.
+              </p>
+              <Button size="lg" className="mt-6 rounded-full" onClick={() => select('')}>
+                New chat
+                <ArrowRight className="size-5" />
+              </Button>
+            </div>
+          ) : (
+            <p className="px-2 py-4 text-sm leading-relaxed text-muted-foreground">
+              Your conversations will appear here.
+            </p>
+          )
+        ) : (
+          !rooms.length &&
+          !showDraft && (
+            <p
+              role="status"
+              className="flex flex-col items-center gap-3 px-2 py-8 text-center text-sm text-muted-foreground"
+            >
+              <SearchX />
+              No rooms found.
+            </p>
+          )
+        )}
+        {showDraft && (
+          <button
+            className="flex w-full items-center gap-3 rounded-2xl px-2 py-3 text-left hover:bg-accent"
+            onClick={() => select('')}
+            aria-label="Resume draft"
+          >
+            <span className="grid size-11 shrink-0 place-items-center rounded-full bg-accent">
+              <Pencil className="size-5" />
+            </span>
+            <span className="min-w-0">
+              <span className="block text-sm font-semibold">New chat</span>
+              <span className="block truncate text-sm text-muted-foreground">{draft}</span>
+            </span>
+          </button>
+        )}
+        {grouped.map(
+          ({ label, items }) =>
+            items.length > 0 && (
+              <section key={label} aria-label={label}>
+                <h3 className="section-label flex items-center gap-1 px-2 pt-3 pb-1">
+                  {label === 'Pinned' && <Pin className="size-3.5" />}
+                  {label}
+                </h3>
+                {items.map((room) => {
+                  const unsent = drafts[room.id]?.trim()
+                  const selected = !compact && room.id === active
+                  return (
+                    <div
+                      key={room.id}
+                      className={cn(
+                        'flex items-center rounded-2xl hover:bg-accent',
+                        selected && 'bg-accent',
+                      )}
+                    >
+                      <button
+                        type="button"
+                        className="flex min-w-0 flex-1 items-center gap-2.5 rounded-2xl py-3 pl-2 text-left"
+                        onClick={() => select(room.id)}
+                        aria-label={'Open room ' + room.title}
+                        aria-current={selected ? 'page' : undefined}
+                      >
+                        <Avatar room={room} />
+                        <span className="min-w-0 flex-1">
+                          <span className="flex items-center gap-2">
+                            <span className="room-title min-w-0 flex-1 truncate font-semibold tracking-tight">
+                              {room.title}
+                            </span>
+                            <time
+                              className="shrink-0 text-[11px] text-muted-foreground"
+                              dateTime={new Date(room.updatedAt).toISOString()}
+                            >
+                              {time(room.updatedAt)}
+                            </time>
+                          </span>
+                          <span className="room-preview mt-0.5 block truncate text-muted-foreground">
+                            {room.source !== 'web' && (unsent || room.running || room.preview) && (
+                              <span className="font-medium">{sourceLabel[room.source]} · </span>
+                            )}
+                            {unsent ? (
+                              <>
+                                <span className="font-medium text-destructive">Draft · </span>
+                                {unsent}
+                              </>
+                            ) : room.running ? (
+                              'Thinking…'
+                            ) : (
+                              preview(room)
+                            )}
+                          </span>
+                        </span>
+                      </button>
+                      {room.running ? (
+                        <span className="thinking mx-5 text-muted-foreground" aria-hidden />
+                      ) : (
+                        <RoomMenu room={room} {...actions} />
+                      )}
+                    </div>
+                  )
+                })}
+              </section>
+            ),
+        )}
       </div>
-      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 pb-3">
-        <Button
-          className="mb-3 h-11 w-full justify-start rounded-xl px-3"
-          onClick={() => select('')}
-        >
-          <Plus className="size-[18px]" />
-          New chat
-        </Button>
-        <nav aria-label="Workspace">
-          {tools.map(({ key, label, icon: Icon }) => (
+      {children}
+    </aside>
+  )
+}
+
+export function WorkspaceTools({
+  state,
+  open,
+  pending,
+  settings,
+}: {
+  state: Workspace
+  open: Open
+  pending: number
+  settings: boolean
+}) {
+  const openTasks = state.tasks.filter((item) => !item.done).length
+  const descriptions = {
+    tasks: openTasks ? openTasks + ' open' : 'Plan and track your work',
+    memory: state.memories.length
+      ? state.memories.length + ' saved'
+      : 'Save details for future chats',
+    approvals: pending ? pending + ' waiting for review' : 'Review requests and past decisions',
+    search: 'Search your connected apps',
+  }
+  const colors = {
+    tasks: 'bg-blue-500/10 text-blue-600 dark:text-blue-300',
+    memory: 'bg-violet-500/10 text-violet-600 dark:text-violet-300',
+    approvals: 'bg-amber-500/15 text-amber-700 dark:text-amber-300',
+    search: 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300',
+  }
+  return (
+    <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
+      <div className="mx-auto max-w-xl px-4 pt-3 pb-6">
+        <div className="mb-4 flex items-center justify-between">
+          <h1 className="text-[30px] font-semibold tracking-[-.04em]">Tools</h1>
+          {settings && (
             <Button
-              key={key}
               variant="ghost"
-              className="h-11 w-full justify-start gap-3 px-3"
+              aria-label="Settings"
+              size="icon"
+              onClick={() => open('settings')}
+            >
+              <Settings className="size-5" />
+            </Button>
+          )}
+        </div>
+        <nav aria-label="Workspace tools">
+          {tools.map(({ key, label, icon: Icon }) => (
+            <button
+              key={key}
+              className="flex w-full items-center gap-3 rounded-2xl px-2 py-3 text-left hover:bg-secondary"
+              aria-label={label}
               onClick={() => open(key)}
             >
-              <Icon className="size-[18px] text-muted-foreground" />
-              {label}
-              {key === 'approvals' && count > 0 && (
-                <span className="ml-auto rounded-full bg-primary px-2 py-0.5 text-xs text-primary-foreground">
-                  {count}
-                </span>
-              )}
-            </Button>
+              <span
+                className={cn('grid size-11 shrink-0 place-items-center rounded-2xl', colors[key])}
+              >
+                <Icon className="size-[22px]" />
+              </span>
+              <span className="min-w-0 flex-1">
+                <span className="block font-semibold">{label}</span>
+                <span className="text-sm text-muted-foreground">{descriptions[key]}</span>
+              </span>
+              <ChevronRight className="size-4 text-muted-foreground" />
+            </button>
           ))}
         </nav>
-        <section className="mt-5 border-t pt-4">
-          <h2 className="section-label mb-2 px-2">Chats</h2>
-          {state.threads.length > 3 && (
-            <div className="relative mb-2">
-              <Search className="absolute top-3 left-3 size-4 text-muted-foreground" />
-              <input
-                className="h-10 w-full rounded-xl border bg-background pr-2 pl-9 text-sm"
-                type="search"
-                aria-label="Search chats"
-                placeholder="Search chats"
-                value={filter}
-                onChange={(e) => set(e.target.value)}
-              />
-            </div>
-          )}
-          {!threads.length && (
-            <p className="px-2 py-1 text-[13px] leading-relaxed text-muted-foreground">
-              {filter ? 'No chats found.' : 'Your conversations will appear here.'}
-            </p>
-          )}
-          {threads.map((t) => (
-            <div
-              key={t.id}
-              className={cn(
-                'group flex items-center rounded-xl hover:bg-accent',
-                t.id === active && 'bg-accent',
-              )}
-            >
-              <button
-                type="button"
-                className="flex min-w-0 flex-1 items-center gap-2.5 px-2 py-2.5 text-left"
-                onClick={() => select(t.id)}
-                aria-current={active === t.id ? 'page' : undefined}
-              >
-                <Orb
-                  className={cn(
-                    'size-7',
-                    t.source === 'slack' && 'hue-rotate-90',
-                    t.source === 'telegram' && 'hue-rotate-310',
-                  )}
-                />
-                <div className="min-w-0">
-                  <p className="truncate text-sm font-medium">{t.title}</p>
-                  <p className="mt-0.5 truncate text-xs text-muted-foreground">
-                    {t.running ? 'Thinking…' : sourceLabel[t.source] + ' · ' + time(t.updatedAt)}
-                  </p>
-                </div>
-              </button>
-              {!t.running && (
-                <Menu
-                  trigger={
-                    <Button
-                      aria-label={'Chat options for ' + t.title}
-                      size="icon-sm"
-                      variant="ghost"
-                      className="text-muted-foreground"
-                    >
-                      <Ellipsis />
-                    </Button>
-                  }
-                  items={[
-                    {
-                      label: 'Delete chat',
-                      icon: <Trash2 />,
-                      danger: true,
-                      onSelect: () => remove(t.id),
-                    },
-                  ]}
-                />
-              )}
-            </div>
-          ))}
-        </section>
       </div>
-      <div className="border-t px-3 py-2">
-        <Button
-          aria-label="Settings"
-          className="h-11 w-full justify-start gap-3 px-3"
-          variant="ghost"
-          onClick={() => open('settings')}
-        >
-          <Settings2 className="size-[18px]" />
-          Settings
-          <Check className="ml-auto size-3.5 text-emerald-600" />
-          <span className="-ml-2 text-xs font-normal text-muted-foreground">Paired</span>
-        </Button>
-      </div>
-    </aside>
+    </div>
   )
 }

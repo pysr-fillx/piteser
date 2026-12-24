@@ -2,14 +2,25 @@ import './validation.ts'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { useQuery, QueryClientProvider } from '@tanstack/react-query'
-import { ClipboardCheck, Menu as MenuIcon, PanelLeftOpen, SquarePen, WifiOff } from 'lucide-react'
-import { model, type Command, type Model, type Workspace } from '@piteser/core'
-import { Button, Panel } from '@piteser/ui'
+import { ChevronLeft, PanelLeftOpen, SquarePen, WifiOff } from 'lucide-react'
+import { id as roomId, model, type Command, type Model, type Workspace } from '@piteser/core'
+import { z } from 'zod'
+import { Button, cn } from '@piteser/ui'
 import { api, queries, refresh, clearWorkspace } from './api.ts'
 import { useMedia, useTheme, useViewport } from './device.ts'
 import { Pair, Loading, Notifications, Orb, type Appearance } from './welcome.tsx'
 import { ToolPanel, type Tool } from './tools.tsx'
-import { Sidebar } from './sidebar.tsx'
+import {
+  Sidebar,
+  PrimaryNav,
+  WorkspaceTools,
+  RoomMenu,
+  ReviewButton,
+  EditRoom,
+  type Edit,
+  type Section,
+} from './sidebar.tsx'
+import { Board } from './board.tsx'
 import { Composer, Conversation, Suggestions, type Streaming } from './chat.tsx'
 import { UpdateProvider, UpdateBanner, useDrafts } from './updates.tsx'
 import './styles.css'
@@ -34,8 +45,15 @@ function Connected({ appearance }: { appearance: Appearance }) {
   const [offline, setOffline] = useState(!navigator.onLine)
   useEffect(() => {
     const events = new EventSource('/api/events')
-    events.onopen = () => setOffline(false)
+    let reconnecting = false
+    events.onopen = () => {
+      setOffline(false)
+      // Channel availability belongs to this server process, not the stored revision.
+      if (reconnecting) void queries.invalidateQueries({ queryKey: ['workspace'] })
+      reconnecting = false
+    }
     events.onerror = () => {
+      reconnecting = true
       setOffline(true)
       void queries.invalidateQueries({ queryKey: ['session'] })
     }
@@ -58,6 +76,17 @@ function Connected({ appearance }: { appearance: Appearance }) {
   return <Desk appearance={appearance} state={workspace.data} offline={offline} />
 }
 
+const roomModels = z.array(z.tuple([roomId, model]))
+function pendingRoomModels() {
+  try {
+    const data = roomModels.safeParse(JSON.parse(sessionStorage.getItem('room-models') ?? '[]'))
+    if (data.success) return new Map(data.data)
+  } catch {
+    // Ignore malformed or inaccessible session data.
+  }
+  return new Map<string, Model>()
+}
+
 function loadModel() {
   try {
     return model.safeParse(JSON.parse(localStorage.getItem('model') ?? 'null')).data
@@ -65,6 +94,63 @@ function loadModel() {
     return
   }
 }
+
+// A new chat remembers the last explicit choice on this device. Existing
+// rooms keep their own route, including an unsent choice in the current tab.
+function useRoomModel(
+  state: Workspace,
+  active: string,
+  saved: Model | undefined,
+  live: Model | undefined,
+  empty: boolean,
+) {
+  const [preferred, prefer] = useState<Model | undefined>(loadModel)
+  const [pending, update] = useState(pendingRoomModels)
+  const requested = empty ? preferred : (pending.get(active) ?? live ?? saved)
+  const provider = state.providers.find(
+    (p) =>
+      p.available &&
+      (requested
+        ? p.id === requested.provider && p.models.includes(requested.model)
+        : empty && p.models.includes(p.defaultModel)),
+  )
+  const selection = provider
+    ? { provider: provider.id, model: requested?.model ?? provider.defaultModel }
+    : undefined
+  const unavailable =
+    requested && !provider ? requested.provider + ' · ' + requested.model : undefined
+
+  function choose(next: Model) {
+    if (!empty) update((previous) => new Map(previous).set(active, next))
+    prefer(next)
+    localStorage.setItem('model', JSON.stringify(next))
+  }
+  useEffect(() => {
+    // Drop an override when a saved turn reflects it or its room is gone.
+    const ids = new Set(state.threads.map((room) => room.id))
+    const keep = new Map(pending)
+    for (const [id, choice] of pending) {
+      if (
+        !ids.has(id) ||
+        (id === active && choice.provider === saved?.provider && choice.model === saved.model)
+      )
+        keep.delete(id)
+    }
+    if (keep.size !== pending.size) update(keep)
+    if (keep.size) sessionStorage.setItem('room-models', JSON.stringify([...keep]))
+    else sessionStorage.removeItem('room-models')
+  }, [active, saved?.provider, saved?.model, pending, state.threads])
+  return { provider, selection, unavailable, choose }
+}
+
+type View = Section | 'chat'
+
+function lastView(compact: boolean): View {
+  const saved = sessionStorage.getItem('view')
+  if (saved === 'rooms' || saved === 'chat' || saved === 'board' || saved === 'tools') return saved
+  return compact && !sessionStorage.getItem('thread') ? 'rooms' : 'chat'
+}
+
 function Desk({
   appearance,
   state,
@@ -75,30 +161,18 @@ function Desk({
   offline: boolean
 }) {
   const compact = useMedia('(max-width: 759px)')
+  const inlineComposer = useMedia('(min-width: 550px)')
   const [collapsed, collapse] = useState(false)
-  const [drawer, show] = useState(false)
-  const [tool, setTool] = useState<Tool | null>(null)
-  const [remove, setRemove] = useState('')
+  const [view, setView] = useState<View>(() => lastView(compact))
+  const [tool, open] = useState<Tool | null>(null)
+  const [edit, setEdit] = useState<Edit | null>(null)
+  const [boardKey, resetBoard] = useState(0)
   const [notice, notify] = useState('')
-  const [preferred, prefer] = useState<Model | undefined>(loadModel)
   const [active, setActive] = useState(() => sessionStorage.getItem('thread') ?? '')
   const [drafts, setDrafts] = useDrafts()
   const [runs, setRuns] = useState<Record<string, Streaming>>({})
   const connection = useRef(new AbortController())
   const pending = state.approvals.filter((item) => item.status === 'pending').length
-  const provider =
-    state.providers.find(
-      (p) => p.available && p.id === preferred?.provider && p.models.includes(preferred.model),
-    ) ?? state.providers.find((p) => p.available)
-  const selection = provider
-    ? {
-        provider: provider.id,
-        model:
-          preferred?.provider === provider.id && provider.models.includes(preferred.model)
-            ? preferred.model
-            : provider.defaultModel,
-      }
-    : undefined
   const summary = state.threads.find((t) => t.id === active)
   const live = runs[active]
   const thread = useQuery({
@@ -106,32 +180,41 @@ function Desk({
     queryFn: () => api.thread(active),
     enabled: Boolean(summary),
   })
-  const last = thread.data?.turns.at(-1)
+  const last = summary ? thread.data?.turns.at(-1) : undefined
   const runId = live?.runId ?? (last?.status === 'running' ? last.id : undefined)
   const empty = !summary && !live
+  const { provider, selection, unavailable, choose } = useRoomModel(
+    state,
+    active,
+    last,
+    live,
+    empty,
+  )
   const sidebar = !compact && !collapsed
-  function open(key: Tool | null) {
-    show(false)
-    setTool(key)
-  }
-  const select = useCallback((id: string) => {
-    setActive(id)
-    sessionStorage.setItem('thread', id)
-    setTool(null)
-    show(false)
-  }, [])
-  function choose(value: Model) {
-    prefer(value)
-    localStorage.setItem('model', JSON.stringify(value))
+  const chat = view === 'chat' || (!compact && view === 'rooms')
+  const navigate = useCallback((next: View) => {
+    setView(next)
+    sessionStorage.setItem('view', next)
     open(null)
+  }, [])
+  const select = useCallback(
+    (id: string) => {
+      setActive(id)
+      sessionStorage.setItem('thread', id)
+      navigate('chat')
+    },
+    [navigate],
+  )
+  function openChatTool(key: Tool) {
+    // The split view can show both Rooms and the chat. Remember which pane
+    // is being used if the device folds while a chat panel is open.
+    if (view === 'rooms') navigate('chat')
+    open(key)
   }
   useEffect(() => {
     const controller = connection.current
     return () => controller.abort()
   }, [])
-  useEffect(() => {
-    show(false)
-  }, [compact])
   useEffect(() => {
     if (!notice) return
     const timeout = setTimeout(() => notify(''), 5000)
@@ -140,6 +223,16 @@ function Desk({
   useEffect(() => {
     const activate = async (target: string) => {
       if (target === 'approvals') open('approvals')
+      if (target === 'board') {
+        // A notification must not unmount an editor with unsaved input.
+        if (document.querySelector('[role="dialog"]')) {
+          notify('A Board discussion is ready.')
+          return
+        }
+        sessionStorage.removeItem('discussion')
+        resetBoard((value) => value + 1)
+        navigate('board')
+      }
       if (target === 'latest') {
         await refresh()
         select(queries.getQueryData<Workspace>(['workspace'])?.threads[0]?.id ?? '')
@@ -152,7 +245,7 @@ function Desk({
     const listener = (event: MessageEvent) => void activate(event.data?.open)
     navigator.serviceWorker?.addEventListener('message', listener)
     return () => navigator.serviceWorker?.removeEventListener('message', listener)
-  }, [select])
+  }, [navigate, select])
   async function dispatch(command: Command) {
     try {
       await api.dispatch(command)
@@ -194,98 +287,109 @@ function Desk({
       }
     }
   }
-  function confirmRemove() {
-    void dispatch({ type: 'thread.delete', id: remove }).then((ok) => {
-      if (ok && active === remove) select('')
-      setRemove('')
+  function removed(id: string) {
+    setDrafts((previous) => {
+      const next = { ...previous }
+      delete next[id]
+      return next
     })
+    if (active === id) {
+      setActive('')
+      sessionStorage.removeItem('thread')
+      if (compact && chat) navigate('rooms')
+    }
   }
-  const close = () => (compact ? show(false) : collapse(true))
-  const nav = (
+  const primary = (
+    <PrimaryNav
+      section={chat ? 'rooms' : view}
+      pending={pending}
+      navigate={(section) => navigate(section === 'rooms' && !compact ? 'chat' : section)}
+    />
+  )
+  const rooms = (
     <Sidebar
       state={state}
-      active={active}
+      active={chat ? active : ''}
       select={select}
-      remove={(id) => {
-        show(false)
-        setRemove(id)
-      }}
+      edit={setEdit}
+      dispatch={dispatch}
       open={open}
-      close={close}
+      close={() => collapse(true)}
       compact={compact}
-    />
+      drafts={drafts}
+      pending={pending}
+    >
+      {!compact && primary}
+    </Sidebar>
   )
   const composer = (
     <Composer
       key={active}
       prompt={drafts[active] ?? ''}
-      setPrompt={(text) => setDrafts((previous) => ({ ...previous, [active]: text }))}
+      setPrompt={(text) => {
+        if (view === 'rooms') navigate('chat')
+        setDrafts((previous) => ({ ...previous, [active]: text }))
+      }}
       provider={provider}
+      unavailable={unavailable}
       selection={selection}
       running={!!runId}
       compact={compact}
-      open={open}
+      open={openChatTool}
       send={(prompt) => void send(prompt)}
       stop={() => {
         if (runId) void dispatch({ type: 'run.cancel', id: runId })
       }}
     />
   )
+  const reopen = !compact && !sidebar && (
+    <Button variant="ghost" size="icon" aria-label="Open sidebar" onClick={() => collapse(false)}>
+      <PanelLeftOpen className="size-[18px]" />
+    </Button>
+  )
   return (
     <>
-      {sidebar && nav}
-      <main className="desk flex h-full min-w-0 flex-1 flex-col">
-        <header className="relative flex h-16 shrink-0 items-center justify-between gap-2 px-3">
-          <div className="flex min-w-0 items-center gap-2">
-            {!sidebar && (
+      {sidebar && rooms}
+      <main className={cn('flex h-full min-h-0 min-w-0 flex-1 flex-col', chat && 'desk')}>
+        {chat ? (
+          <header className="reading-column flex h-[60px] shrink-0 items-center gap-1">
+            {compact ? (
               <Button
                 variant="ghost"
                 size="icon"
-                aria-label="Open sidebar"
-                onClick={() => (compact ? show(true) : collapse(false))}
+                aria-label="Back to Rooms"
+                onClick={() => navigate('rooms')}
               >
-                {compact ? (
-                  <MenuIcon className="size-[22px]" />
-                ) : (
-                  <PanelLeftOpen className="size-[18px]" />
-                )}
+                <ChevronLeft className="size-6" />
               </Button>
+            ) : (
+              reopen
             )}
-            {!compact && (
-              <h1 className="truncate pl-2 text-[15px] font-medium">
-                {summary?.title ?? live?.prompt ?? 'New chat'}
-              </h1>
-            )}
-          </div>
-          {compact && (
-            <h1 className="pointer-events-none absolute left-1/2 max-w-[48%] -translate-x-1/2 truncate text-[17px] font-semibold tracking-tight">
-              Piteser
-            </h1>
-          )}
-          <div className="flex shrink-0 items-center">
-            {pending > 0 && (
-              <Button
-                size="icon"
-                className="relative"
-                variant="ghost"
-                aria-label={'Review approvals, ' + pending + ' pending'}
-                onClick={() => open('approvals')}
-              >
-                <ClipboardCheck className="size-5" />
-                <span className="absolute top-1 right-1 size-2.5 rounded-full border-2 border-background bg-amber-500" />
-              </Button>
-            )}
-            <Button
-              size="icon"
-              variant="ghost"
-              aria-label="Start a new chat"
-              onClick={() => select('')}
+            <h1
+              className={cn(
+                'min-w-0 flex-1 truncate tracking-tight',
+                compact ? 'text-[17px] font-semibold' : 'text-base font-medium',
+              )}
             >
-              <SquarePen className="size-[21px]" />
-            </Button>
-          </div>
-        </header>
-        {!tool && !drawer && !remove && <UpdateBanner />}
+              {summary?.title ?? live?.prompt ?? 'New chat'}
+            </h1>
+            <ReviewButton pending={pending} open={open} />
+            {!sidebar && summary && <RoomMenu room={summary} edit={setEdit} dispatch={dispatch} />}
+            {(!compact || !empty) && (
+              <Button
+                size="icon"
+                variant="ghost"
+                aria-label="Start a new chat"
+                onClick={() => select('')}
+              >
+                <SquarePen className="size-[21px]" />
+              </Button>
+            )}
+          </header>
+        ) : (
+          reopen
+        )}
+        {!tool && !edit && <UpdateBanner />}
         {offline && (
           <div
             role="status"
@@ -295,20 +399,28 @@ function Desk({
             Reconnecting…
           </div>
         )}
-        {empty ? (
+        {view === 'board' ? (
+          <Board key={boardKey} state={state} dispatch={dispatch} />
+        ) : view === 'tools' ? (
+          <WorkspaceTools state={state} pending={pending} open={open} settings={!sidebar} />
+        ) : !chat ? (
+          rooms
+        ) : empty ? (
           <div className="start-content flex min-h-0 flex-1 flex-col">
             <div className="start-inner reading-column mx-auto flex flex-col items-center">
               <Orb className="hero-orb size-[86px]" />
               <h2 className="mt-5 text-center font-semibold tracking-[-.04em]">How can I help?</h2>
-              {!selection && (
+              {!selection && !unavailable && (
                 <p role="status" className="mt-2 text-center text-sm text-muted-foreground">
                   Connect a model on your server to start chatting. Tasks and memory are ready.
                 </p>
               )}
-              {!compact && <div className="mt-7 w-full">{composer}</div>}
-              <Suggestions open={open} />
+              {inlineComposer && <div className="mt-7 w-full">{composer}</div>}
+              <Suggestions open={openChatTool} />
             </div>
-            {compact && <div className="composer-wrap reading-column mx-auto">{composer}</div>}
+            {!inlineComposer && (
+              <div className="composer-wrap reading-column mx-auto">{composer}</div>
+            )}
           </div>
         ) : (
           <>
@@ -323,12 +435,8 @@ function Desk({
             <div className="composer-wrap reading-column mx-auto">{composer}</div>
           </>
         )}
+        {compact && !chat && primary}
       </main>
-      {compact && drawer && (
-        <Panel title="Workspace" drawer close={close}>
-          {nav}
-        </Panel>
-      )}
       {tool && (
         <ToolPanel
           key={tool}
@@ -338,24 +446,14 @@ function Desk({
           open={open}
           appearance={appearance}
           selection={selection}
-          choose={choose}
+          choose={(value) => {
+            choose(value)
+            open(null)
+          }}
         />
       )}
-      {remove && (
-        <Panel title="Delete this chat?" close={() => setRemove('')}>
-          <p className="mb-5 text-sm leading-relaxed text-muted-foreground">
-            This removes the conversation and its review history on all devices. Tasks and saved
-            memories are kept.
-          </p>
-          <div className="flex gap-2">
-            <Button className="flex-1" variant="outline" onClick={() => setRemove('')}>
-              Cancel
-            </Button>
-            <Button className="flex-1" variant="destructive" onClick={confirmRemove}>
-              Delete chat
-            </Button>
-          </div>
-        </Panel>
+      {edit && (
+        <EditRoom edit={edit} close={() => setEdit(null)} dispatch={dispatch} removed={removed} />
       )}
       {notice && (
         <div

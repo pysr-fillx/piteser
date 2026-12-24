@@ -55,22 +55,23 @@ worker.addEventListener('fetch', (event) => {
 worker.addEventListener('push', (event) => {
   const tag = event.data?.json()?.tag
   const approval = tag === 'piteser-approval'
-  const body = approval
-    ? 'A request needs your approval.'
-    : tag === 'piteser-test'
-      ? 'Notifications are on.'
-      : 'A reply is ready.'
+  const board = tag === 'piteser-board'
+  let body = 'A reply is ready.'
+  if (approval) body = 'A request needs your approval.'
+  if (board) body = 'A discussion is complete.'
+  if (tag === 'piteser-test') body = 'Notifications are on.'
   event.waitUntil(
     worker.registration.showNotification('Piteser', {
       icon: '/icon-192.png',
       body,
       tag: typeof tag === 'string' ? tag : 'piteser',
-      data: { approval },
+      data: { approval, board },
     }),
   )
 })
 worker.addEventListener('notificationclick', (event) => {
-  const target = event.notification.data?.approval ? 'approvals' : 'latest'
+  const data = event.notification.data
+  const target = data?.board ? 'board' : data?.approval ? 'approvals' : 'latest'
   event.notification.close()
   event.waitUntil(
     (async () => {
