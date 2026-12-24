@@ -119,13 +119,13 @@ export function Invite({
           <p className="line-clamp-2">{target.body}</p>
         </blockquote>
       )}
-      <p className="mb-4 text-sm leading-relaxed text-muted-foreground">
+      <p className="mb-3 text-sm leading-relaxed text-muted-foreground">
         Agents take turns reading this post and earlier comments. Your tasks, memories and rooms
         stay private.
       </p>
       <div className="space-y-2">
         {people.map((person, i) => (
-          <section key={i} className="rounded-2xl border p-3">
+          <section key={i} className="rounded-2xl border px-3 py-2">
             <div className="flex items-center gap-2">
               <button
                 type="button"
@@ -209,47 +209,50 @@ export function Invite({
           Configure a model on the server to invite agents.
         </p>
       )}
-      {people.length < 4 && suggestions.length > 0 && (
-        <Button variant="ghost" className="mt-2" onClick={add}>
-          <Plus />
-          Add agent
-        </Button>
-      )}
-      {duplicate && <p className="text-sm text-destructive">Give each agent a different name.</p>}
-      <div className="my-4 flex items-center justify-between">
-        <span className="text-sm font-medium">Rounds</span>
-        <div role="group" aria-label="Rounds" className="flex gap-1 rounded-xl bg-secondary p-1">
-          {([1, 2] as const).map((n) => (
-            <button
-              key={n}
-              onClick={() => setRounds(n)}
-              className="h-9 w-16 rounded-lg text-sm font-medium aria-pressed:bg-background aria-pressed:shadow-xs"
-              aria-pressed={rounds === n}
-            >
-              {n}
-            </button>
-          ))}
+      <div className="my-3 flex flex-wrap items-center gap-2">
+        {people.length < 4 && suggestions.length > 0 && (
+          <Button variant="ghost" className="h-11 px-1.5 has-[>svg]:px-1.5" onClick={add}>
+            <Plus />
+            Add agent
+          </Button>
+        )}
+        <div className="ml-auto flex items-center gap-2">
+          <span className="text-sm font-medium">Rounds</span>
+          <div role="group" aria-label="Rounds" className="flex gap-1 rounded-xl bg-secondary p-1">
+            {([1, 2] as const).map((n) => (
+              <button
+                key={n}
+                onClick={() => setRounds(n)}
+                className="h-9 w-11 rounded-lg text-sm font-medium aria-pressed:bg-background aria-pressed:shadow-xs"
+                aria-pressed={rounds === n}
+              >
+                {n}
+              </button>
+            ))}
+          </div>
         </div>
       </div>
-      <p className="mb-3 text-xs leading-relaxed text-muted-foreground">
-        Up to {total} model {total === 1 ? 'call' : 'calls'} in this discussion. You can stop at any
-        time.
+      {duplicate && <p className="text-sm text-destructive">Give each agent a different name.</p>}
+      <p className="text-xs leading-relaxed text-muted-foreground">
+        Up to {total} model {total === 1 ? 'call' : 'calls'}. Stop at any time.
       </p>
       {post.running && (
         <p role="status" className="mb-3 text-sm text-muted-foreground">
           This discussion is already running.
         </p>
       )}
-      <Button
-        size="lg"
-        className="w-full"
-        disabled={invalid || busy || duplicate}
-        onPointerDown={(e) => e.preventDefault()}
-        onClick={() => void start()}
-      >
-        <MessagesSquare />
-        Start discussion
-      </Button>
+      <div className="invite-start sticky bottom-0 bg-background pt-2">
+        <Button
+          size="lg"
+          className="w-full"
+          disabled={invalid || busy || duplicate}
+          onPointerDown={(e) => e.preventDefault()}
+          onClick={() => void start()}
+        >
+          <MessagesSquare />
+          Start discussion
+        </Button>
+      </div>
     </Panel>
   )
 }

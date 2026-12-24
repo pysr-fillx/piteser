@@ -48,3 +48,12 @@
 :root[data-low-height] .board-form textarea {
   height: 64px;
 }
+
+/* Keep the action reachable as the roster grows. Let an open keyboard
+   use the whole sheet for editing rather than pinning a button over it. */
+.panel > div:has(> .invite-start) {
+  scroll-padding-bottom: 64px;
+}
+:root[data-low-height] .invite-start {
+  position: static;
+}

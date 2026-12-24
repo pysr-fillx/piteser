@@ -133,6 +133,8 @@ test('running discussions sync between devices, can be stopped, and recover from
   app,
   browser,
 }) => {
+  // Safari’s tabs and safe area leave 503px on an open Duo.
+  await page.setViewportSize({ width: 951, height: 503 })
   await open(page, app)
   const mobile = await browser.newPage({ viewport: { width: 402, height: 874 } })
   try {
@@ -140,6 +142,7 @@ test('running discussions sync between devices, can be stopped, and recover from
     await create(page, 'Pause meeting plan')
     await button(mobile, 'Pause meeting plan').click()
     await button(page, 'Discuss post with agents').click()
+    await expect(button(page, 'Start discussion')).toBeInViewport({ ratio: 1 })
     await button(page, 'Start discussion').click()
     await expect(mobile.getByText('Planner is replying…')).toBeVisible()
     await expect(button(mobile, 'Delete post')).toBeDisabled()
