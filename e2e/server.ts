@@ -143,10 +143,10 @@ const server = await listen(agent, {
   ...(process.env.PITESER_TEST_BUILD ? { directory: process.env.PITESER_TEST_BUILD } : {}),
   port: Number(process.env.PITESER_TEST_PORT ?? 47191),
 })
-console.log(server.origin)
 async function stop() {
   await server.stop()
   await agent.close()
 }
 process.once('SIGTERM', stop)
 process.once('SIGINT', stop)
+console.log(server.origin)
