@@ -17,7 +17,7 @@ import {
   type DirectMessage,
 } from '../apps/bot/src/channels/index.ts'
 
-function fixture(directory = ':memory:') {
+function fixture(directory = ':memory:', answer?: (context: ChatContext) => string) {
   const calls: ChatContext[] = []
   const lookups: string[] = []
   const providers: Provider[] = ['cod', 'codeo', 'claude']
@@ -34,7 +34,7 @@ function fixture(directory = ':memory:') {
         })),
       async *generate(context) {
         calls.push(context)
-        yield context.selection.provider + ' reply'
+        yield answer?.(context) ?? context.selection.provider + ' reply'
       },
     },
     {
@@ -67,10 +67,11 @@ test('a fake transport shares task, memory, search and approval events with the 
   agent.store.subscribe((event) => events.push(event.type))
   assert.match((await send('/start')) ?? '', /approve/)
   assert.match((await send('task')) ?? '', /invalid input/)
-  assert.equal(await send('ordinary chat'), null)
+  assert.equal(await send('ordinary chat', { source: 'telegram' }), null)
+  assert.equal(await send('/unknown command'), null)
   await send('/task Call Mira')
   const task = agent.store.list('task')[0]!
-  assert.equal(await send('tasks'), '○ ' + task.id.slice(0, 8) + ' Call Mira')
+  assert.equal(await send('tasks'), '○ ' + task.id.slice(0, 8) + ' Call Mira · Piteser · open')
   await send('done ' + task.id.slice(0, 8))
   assert.equal(agent.store.read('task', task.id)?.done, true)
   await send('remember I use metric')
@@ -136,6 +137,99 @@ test('a short or ambiguous approval ID cannot authorize the wrong action', async
   assert.match((await send('approve 1234abcd')) ?? '', /Several IDs/)
 })
 
+test('ordinary owner Slack DMs reach Piteser and a reviewed delegation returns through the same thread', async (t) => {
+  const { agent, handle, calls } = fixture(':memory:', (context) =>
+    context.assignment
+      ? 'First draft ready.'
+      : JSON.stringify({ piteser: { kind: 'delegate', botId: 'planner', title: 'Write a draft' } }),
+  )
+  t.after(() => agent.close())
+  await agent.dispatch(
+    'configure',
+    {
+      type: 'bot.update',
+      id: 'piteser',
+      name: 'Piteser',
+      role: 'Coordinate writing.',
+      provider: 'claude',
+      model: 'claude-test',
+    },
+    'web',
+  )
+  const replies: Reply[] = []
+  const route = makeRouter(identity, slackMessages(handle), (reply) => {
+    replies.push(reply)
+  })
+  const dm = (event_id: string, text: string) => message({ text, thread_ts: '42' }, { event_id })
+  assert.equal(await route(dm('invalid', '/delete-everything')), 'ignored')
+  assert.equal(await route(dm('unknown', '!unknown')), 'ignored')
+  assert.equal(calls.length, 0)
+  const initial = dm('plain', 'Please have Planner write a draft.')
+  assert.equal(await route(initial), 'sent')
+  assert.equal(await route(initial), 'duplicate')
+  const approval = agent.store.list('approval')[0]!
+  assert.equal(approval.source, 'slack')
+  assert.equal(calls[0]?.bot?.name, 'Piteser')
+  assert.equal(calls[0]?.selection.provider, 'claude')
+  assert.equal(calls[0]?.prompt, initial.event.text)
+  assert.equal(agent.store.list('task').length, 0)
+  assert.match(replies[0]!.text, /Delegate .*Planner.*approve/s)
+  const approve = dm('allow', 'approve ' + approval.id.slice(0, 8))
+  assert.equal(await route(approve), 'sent')
+  assert.equal(await route(approve), 'duplicate')
+  assert.equal(calls[1]?.bot?.name, 'Planner')
+  assert.equal(calls[1]?.selection.provider, 'cod')
+  assert.equal(calls[1]?.prompt, 'Write a draft')
+  assert.equal(calls.length, 2)
+  assert.deepEqual(calls[1]?.history, [])
+  assert.deepEqual(
+    replies.map((r) => [r.channel, r.thread_ts, r.mrkdwn]),
+    [
+      ['DDM', '42', false],
+      ['DDM', '42', false],
+    ],
+  )
+  assert.match(replies[1]!.text, /Piteser · Planner · [a-z0-9]+\nFirst draft ready\./)
+  assert.equal(agent.store.read('approval', approval.id)?.status, 'completed')
+})
+
+test('Piteser lists bots, assigns, reassigns, runs and reports tasks without repeating delivered work after restart', async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), 'piteser-handoff-'))
+  t.after(() => rm(directory, { recursive: true, force: true }))
+  const { agent, send, calls } = fixture(directory)
+  const work = { deliveryId: 'handoff' }
+  try {
+    assert.match((await send('bots'))!, /Piteser · Coordinator.*\nPlanner · Specialist/)
+    assert.match((await send('delegate Unknown Go'))!, /No bot/)
+    assert.match((await send('delegate Piteser Go'))!, /specialist/)
+    assert.match((await send('delegate Planner'))!, /Use/)
+    assert.deepEqual(calls, [])
+    await send('task Check accessible seating')
+    const prefix = agent.store.list('task')[0]!.id.slice(0, 8)
+    await send('assign ' + prefix + ' reviewer')
+    assert.match((await send('tasks'))!, /Reviewer/)
+    await send('assign ' + prefix + ' @PLANNER')
+    assert.equal(calls.length, 0)
+    const report = await send('work ' + prefix)
+    assert.match(report!, /Piteser · Planner/)
+    assert.equal(await send('report ' + prefix), report)
+    assert.equal(calls.length, 1)
+    await send('delegate Reviewer Check the plan', work)
+    assert.equal(await send('delegate Reviewer Check the plan', work), null)
+    assert.equal(calls.length, 2)
+  } finally {
+    await agent.close()
+  }
+  const restarted = fixture(directory)
+  try {
+    assert.equal(await restarted.send('delegate Reviewer Check the plan', work), null)
+    assert.deepEqual(restarted.calls, [])
+    assert.equal(restarted.agent.store.list('task').length, 2)
+  } finally {
+    await restarted.agent.close()
+  }
+})
+
 test('Slack keeps owner DMs in their thread and never sends public mentions to the agent', async (t) => {
   const { agent, handle, calls } = fixture()
   t.after(() => agent.close())
@@ -146,6 +240,10 @@ test('Slack keeps owner DMs in their thread and never sends public mentions to t
   assert.equal(await route(message({ user: 'USTRANGER', text: 'ask private' })), 'ignored')
   for (const text of [
     'ask private',
+    'Please help with a task',
+    'delegate Reviewer Check private work',
+    'bots',
+    'report 12345678',
     'task public',
     'memories',
     'approve 12345678',
