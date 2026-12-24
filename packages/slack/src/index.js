@@ -1,7 +1,7 @@
 import { App, LogLevel, webApi } from '@slack/bolt'
 import { readSettings, SetupError } from './config.js'
 import { makeRouter } from './router.js'
-import manifest from '../manifest.json' with { type: 'json' }
+import manifest from '../../../manifest.json' with { type: 'json' }
 
 export { readSettings, SetupError }
 const required = manifest.oauth_config.scopes.bot

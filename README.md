@@ -19,7 +19,19 @@ npm test
 npm run demo
 ```
 
-Change the command behavior in [src/handler.js](src/handler.js). Slack authentication and delivery live in [src/slack.js](src/slack.js). [src/router.js](src/router.js) checks the workspace, app, bot identity, owner, event type and original reply destination. It ignores edits and bot messages. It suppresses active events and the last 1,000 completed event IDs in memory. A restart clears this cache. Use durable deduplication before adding commands with external side effects.
+## Workspaces
+
+Run npm commands at the repository root. One lockfile covers all workspaces.
+
+| Workspace | Responsibility |
+| --- | --- |
+| [@piteser/bot](apps/bot/src/main.js) | Start the listener, check the installation and handle shutdown. |
+| [@piteser/core](packages/core/src/index.js) | Handle commands using plain text, independent of Slack and Node.js. |
+| [@piteser/slack](packages/slack/src/index.js) | Authenticate with Slack, normalize events and deliver threaded replies. |
+
+Future clients can use the same command logic. The planned TanStack app belongs in `apps/web`, the AG-UI adapter in `packages/ag-ui` and shared components in `packages/ui`. Keep the Slack SDK and tokens on the server.
+
+[The router](packages/slack/src/router.js) checks the workspace, app, bot identity, owner, event type and original reply destination. It ignores edits and bot messages. It suppresses active events and the last 1,000 completed event IDs in memory. A restart clears this cache. Use durable deduplication before adding commands with external side effects.
 
 ## Connect a separate development app
 

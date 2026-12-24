@@ -2,9 +2,9 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { auth, identity, message, mention, settings } from '../demo/fixture.js'
-import { readSettings, checkInstallation } from '../src/slack.js'
-import { makeRouter, normalize } from '../src/router.js'
-import { onMessage } from '../src/handler.js'
+import { readSettings, checkInstallation } from '@piteser/slack'
+import { makeRouter, normalize } from '../packages/slack/src/router.js'
+import { onMessage } from '@piteser/core'
 import manifest from '../manifest.json' with { type: 'json' }
 
 const env = {

@@ -1,0 +1,10 @@
+{
+  "name": "@piteser/bot",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "dependencies": {
+    "@piteser/core": "0.1.0",
+    "@piteser/slack": "0.1.0"
+  }
+}

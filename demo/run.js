@@ -2,8 +2,8 @@ import assert from 'node:assert/strict'
 import { once } from 'node:events'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { WebSocketServer } from 'ws'
-import { createSlackConnector } from '../src/slack.js'
-import { onMessage } from '../src/handler.js'
+import { createSlackConnector } from '@piteser/slack'
+import { onMessage } from '@piteser/core'
 import { auth, settings, message, mention } from './fixture.js'
 
 const server = new WebSocketServer({ host: '127.0.0.1', port: 0 })
