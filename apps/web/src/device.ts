@@ -93,10 +93,8 @@ export function useViewport() {
       if (viewport.scale !== 1) return
       // Keep the layout stable across a touch that blurs the input before
       // iOS delivers its click. Only restore it as the keyboard retracts.
-      document.documentElement.toggleAttribute(
-        'data-low-height',
-        viewport.height < 350 && window.innerHeight - viewport.height > 80,
-      )
+      // Safari may shrink innerHeight along with the visual viewport.
+      document.documentElement.toggleAttribute('data-low-height', viewport.height < 350)
       const style = document.documentElement.style
       style.setProperty('--viewport-height', viewport.height + 'px')
       style.setProperty('--viewport-top', viewport.offsetTop + 'px')
