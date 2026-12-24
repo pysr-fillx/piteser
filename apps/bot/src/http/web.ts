@@ -257,7 +257,13 @@ export async function listen(agent: Agent, options: Options) {
           await agent.run(input, 'web', (delta) => stream.delta(delta), undefined, session)
           stream.finish()
         } catch (error) {
-          stream.error(problem(error).message)
+          let rejected = false
+          try {
+            rejected = !agent.hasRun('web', input.runId)
+          } catch {
+            // If receipt lookup fails, delivery is uncertain. Never suggest a retry.
+          }
+          stream.error(problem(error).message, rejected ? 'RUN_REJECTED' : undefined)
         }
         res.end()
         return

@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { Agent, Store, type Models } from '@piteser/agent'
-import { readReply, runInput } from '@piteser/ag-ui'
+import { readReply, runInput, RunRejected } from '@piteser/ag-ui'
 import { SetupError, type ChatContext } from '@piteser/core'
 import { generateVAPIDKeys } from 'web-push'
 import { Sessions } from '../apps/bot/src/http/sessions.ts'
@@ -334,9 +334,31 @@ test('the PWA decoder reads a complete AG-UI reply from the real HTTP listener',
   assert.equal(store.read('thread', 'chat')?.turns[0]?.reply, 'Hi 👋')
   await assert.rejects(
     readReply(await post('/api/agent', cookie, run), ignore),
-    /Already processed/,
+    (error: unknown) =>
+      error instanceof Error &&
+      !(error instanceof RunRejected) &&
+      /Already processed/.test(error.message),
   )
   assert.equal(calls.length, 1)
+})
+
+test('only a confirmed missing receipt marks a run as safe to retry', async (t) => {
+  const { post, pair, agent, calls } = await fixture(t)
+  const { cookie } = await pair()
+  const invalid = { ...input('rejected'), forwardedProps: { provider: 'cod', model: 'missing' } }
+  await assert.rejects(readReply(await post('/api/agent', cookie, invalid), ignore), RunRejected)
+  assert.equal(agent.hasRun('web', 'rejected'), false)
+  t.mock.method(agent, 'hasRun', () => {
+    throw new Error('private diagnostic')
+  })
+  await assert.rejects(
+    readReply(await post('/api/agent', cookie, invalid), ignore),
+    (error: unknown) =>
+      error instanceof Error &&
+      !(error instanceof RunRejected) &&
+      error.message === 'Choose an available model.',
+  )
+  assert.equal(calls.length, 0)
 })
 
 test(
@@ -357,6 +379,7 @@ test(
       readReply(failed, ignore),
       (error: unknown) =>
         error instanceof Error &&
+        !(error instanceof RunRejected) &&
         /model could not reply/.test(error.message) &&
         !error.message.includes('diagnostic'),
     )

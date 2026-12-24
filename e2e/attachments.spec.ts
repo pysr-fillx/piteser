@@ -47,6 +47,115 @@ async function download(page: Page, file: typeof note, link = false) {
   expect(await readFile(await data.path())).toEqual(file.buffer)
 }
 
+// Keep the real paired upload and AG-UI endpoint. Reference a missing file
+// on the first request, or lose the reply to an actually committed message.
+async function firstRun(page: Page, mode: 'reject' | 'delay' | 'disconnect') {
+  await page.addInitScript((mode) => {
+    const request = window.fetch.bind(window)
+    const release = new Promise<void>((resolve) =>
+      window.addEventListener('release-rejection', () => resolve(), { once: true }),
+    )
+    let first = true
+    window.fetch = async (path, init) => {
+      if (!first || path !== '/api/agent' || typeof init?.body !== 'string')
+        return request(path, init)
+      first = false
+      if (mode === 'disconnect') {
+        await (await request(path, init)).text()
+        return new Response('')
+      }
+      const payload = JSON.parse(init.body)
+      payload.forwardedProps.attachmentIds = [crypto.randomUUID()]
+      const result = await request(path, { ...init, body: JSON.stringify(payload) })
+      if (mode === 'delay') await release
+      return result
+    }
+  }, mode)
+}
+
+test('a rejected upload returns to the same bot, route and draft until the owner retries', async ({
+  page,
+  app,
+}) => {
+  await firstRun(page, 'reject')
+  const sent = await connect(page, app)
+  await button(page, 'Chat with Planner').click()
+  await button(page, 'Choose a model').click()
+  await button(page, 'deepseek-v4-flash').click()
+  const text = '  Plan the route  '
+  const editor = page.getByRole('textbox', { name: 'Message Planner' })
+  await editor.fill(text)
+  await attach(page, [note])
+  await button(page, 'Send message').click()
+  await expect(
+    page.getByText('File not found or expired. Attach it again.', { exact: true }),
+  ).toBeVisible()
+  await expect(editor).toHaveValue(text)
+  await expect(button(page, 'Remove route.txt')).toBeVisible()
+  await expect(button(page, 'Choose a model')).toContainText('Codeo · deepseek-v4-flash')
+  expect(sent('agent')).toHaveLength(1)
+  expect(sent('attachments')).toHaveLength(1)
+  await button(page, 'Send message').click()
+  await expect(page.getByRole('article')).toContainText('Planner received route.txt (12 bytes).')
+  expect(sent('attachments')).toHaveLength(2)
+  expect(sent('agent')).toHaveLength(2)
+  expect(sent('agent')[1]!.postDataJSON().forwardedProps).toMatchObject({
+    botId: 'planner',
+    provider: 'codeo',
+    model: 'deepseek-v4-flash',
+  })
+})
+
+test('a delayed rejection cannot replace a newer file draft or change rooms', async ({
+  page,
+  app,
+}) => {
+  await firstRun(page, 'delay')
+  const sent = await connect(page, app)
+  await button(page, 'New chat').click()
+  await input(page).fill('First draft')
+  await attach(page, [note])
+  await button(page, 'Send message').click()
+  await expect.poll(() => sent('agent').length).toBe(1)
+  await expect(input(page)).toHaveValue('')
+  await input(page).fill('Newer draft')
+  await attach(page, [txt('new.txt')])
+  await button(page, 'Back to Rooms').click()
+  await button(page, 'Chat with Planner').click()
+  const second = page.getByRole('textbox', { name: 'Message Planner' })
+  await second.fill('Other room')
+  await page.evaluate(() => window.dispatchEvent(new Event('release-rejection')))
+  await expect(
+    page.getByText('File not found or expired. Attach it again.', { exact: true }),
+  ).toBeVisible()
+  await expect(second).toHaveValue('Other room')
+  await button(page, 'Back to Rooms').click()
+  await button(page, 'Resume draft with Piteser').click()
+  await expect(input(page)).toHaveValue('Newer draft')
+  await expect(button(page, 'Remove new.txt')).toBeVisible()
+  await expect(button(page, 'Remove route.txt')).toHaveCount(0)
+  expect(sent('attachments')).toHaveLength(1)
+  expect(sent('agent')).toHaveLength(1)
+})
+
+test('a lost reply never restores or re-uploads a file that may have arrived', async ({
+  page,
+  app,
+}) => {
+  await firstRun(page, 'disconnect')
+  const sent = await connect(page, app)
+  await button(page, 'New chat').click()
+  await attach(page, [note])
+  await button(page, 'Send message').click()
+  await expect(page.getByText(/Reply interrupted/)).toBeVisible()
+  await expect(page.getByRole('article')).toContainText('Piteser received route.txt (12 bytes).')
+  await expect(button(page, 'Remove route.txt')).toHaveCount(0)
+  await expect(button(page, 'Send message')).toBeDisabled()
+  await download(page, note, true)
+  expect(sent('attachments')).toHaveLength(1)
+  expect(sent('agent')).toHaveLength(1)
+})
+
 test('files stay with their bot draft and a supported route sends exactly the chosen file', async ({
   page,
   app,

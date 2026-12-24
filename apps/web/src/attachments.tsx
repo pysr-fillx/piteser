@@ -24,6 +24,7 @@ export function useFiles(
   allowed: readonly AttachmentType[] = attachmentTypes,
   limit: number = attachmentLimits.count,
   route = '',
+  onEdit?: () => void,
 ) {
   const [drafts, set] = useState<Record<string, File[]>>({})
   const [error, report] = useState('')
@@ -67,6 +68,7 @@ export function useFiles(
   }, [])
   function change(selected: File[]) {
     if (busy) return
+    onEdit?.()
     if (!selected.length) {
       forget()
       return
@@ -110,6 +112,10 @@ export function useFiles(
     error,
     add,
     forget,
+    restore: () => {
+      if (files.length)
+        set((previous) => (previous[key]?.length ? previous : { ...previous, [key]: files }))
+    },
     retain,
     upload,
     remove: (index: number) => change(files.filter((_, i) => i !== index)),

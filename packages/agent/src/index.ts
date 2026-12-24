@@ -31,6 +31,8 @@ export type Models = {
   generate: (context: ChatContext, signal: AbortSignal) => AsyncIterable<string>
 }
 
+const runKey = (source: Source, runId: string) => source + ':' + runId
+
 export class Agent {
   readonly store: Store
   readonly files: Files
@@ -206,6 +208,10 @@ export class Agent {
     return `${describeAction(approval.action)}\nReview in Approvals, or reply “approve ${approval.id.slice(0, 8)}” or “deny ${approval.id.slice(0, 8)}”.`
   }
 
+  hasRun(source: Source, runId: string) {
+    return this.store.has(runKey(source, runId))
+  }
+
   run(
     input: Ask,
     source: Source,
@@ -228,7 +234,7 @@ export class Agent {
     const selected = this.models.providers().find((p) => p.id === provider)
     if (!selected?.available || !selected.models.includes(model))
       throw new AgentError('Choose an available model.', 422)
-    const key = source + ':' + runId
+    const key = runKey(source, runId)
     if (this.store.has(key)) throw new AgentError('Already processed.', 409)
     if (this.running.size + this.board.running + this.team.assignments.running >= 4)
       throw new AgentError('Too many simultaneous runs.', 429)

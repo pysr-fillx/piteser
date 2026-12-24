@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { useQuery, QueryClientProvider } from '@tanstack/react-query'
 import { ChevronDown, ChevronLeft, PanelLeftOpen, SquarePen, WifiOff } from 'lucide-react'
+import { RunRejected } from '@piteser/ag-ui'
 import { id as roomId, model, type Command, type Model, type Workspace } from '@piteser/core'
 import { z } from 'zod'
 import { Button, cn, Panel } from '@piteser/ui'
@@ -214,7 +215,10 @@ function useRoomModel(
     if (keep.size) sessionStorage.setItem('room-models', JSON.stringify([...keep]))
     else sessionStorage.removeItem('room-models')
   }, [active, saved?.provider, saved?.model, pending, state.threads, state.bots])
-  return { bot, provider, selection, unavailable, choose, clearChoice }
+  function restoreChoice(next: Model) {
+    update((previous) => (previous.has(key) ? previous : new Map(previous).set(key, next)))
+  }
+  return { bot, provider, selection, unavailable, choose, clearChoice, restoreChoice }
 }
 
 type View = Section | 'chat'
@@ -249,6 +253,9 @@ function Desk({
     () => roomId.safeParse(sessionStorage.getItem('chat-bot')).data ?? coordinator,
   )
   const [drafts, setDrafts] = useDrafts()
+  // A late rejection must not replace a newer draft or follow the owner
+  // into another room. Drop the ticket on the first edit to that draft.
+  const recoverable = useRef(new Map<string, string>())
   const [runs, setRuns] = useState<Record<string, Streaming>>({})
   const connection = useRef(new AbortController())
   const pending = state.approvals.filter((item) => item.status === 'pending').length
@@ -263,15 +270,9 @@ function Desk({
   const runId = live?.runId ?? (last?.status === 'running' ? last.id : undefined)
   const empty = !summary && !live
   const botId = empty ? newBot : (summary?.botId ?? live?.botId ?? coordinator)
-  const draft = empty ? botDraft(botId) : active
-  const { bot, provider, selection, unavailable, choose, clearChoice } = useRoomModel(
-    state,
-    active,
-    botId,
-    last,
-    live,
-    empty,
-  )
+  const draft = summary ? active : botDraft(botId)
+  const { bot, provider, selection, unavailable, choose, clearChoice, restoreChoice } =
+    useRoomModel(state, active, botId, last, live, empty)
   const name = bot?.name ?? summary?.botName ?? live?.botName ?? 'Removed bot'
   const sidebar = !compact && !collapsed
   const chat = view === 'chat' || (!compact && view === 'rooms')
@@ -280,6 +281,7 @@ function Desk({
     selection ? (provider?.attachmentTypes?.[selection.model] ?? []) : [],
     undefined,
     [chat, paused, botId, selection?.provider, selection?.model].join(':'),
+    () => recoverable.current.delete(draft),
   )
   const previews = { ...drafts }
   const { retain } = files
@@ -387,6 +389,7 @@ function Desk({
       createdAt: Date.now(),
       ...(attachments.length ? { attachments } : {}),
     }
+    if (attachments.length) recoverable.current.set(draft, request.runId)
     files.forget()
     setDrafts((previous) => ({ ...previous, [draft]: '' }))
     if (empty && !bot.coordinator) clearChoice(bot.id)
@@ -404,8 +407,24 @@ function Desk({
       )
     } catch (error) {
       if (attachments.length) void discardUploads(attachments)
+      if (
+        error instanceof RunRejected &&
+        !connection.current.signal.aborted &&
+        recoverable.current.get(draft) === request.runId
+      ) {
+        const latest = queries.getQueryData<Workspace>(['workspace'])
+        if (
+          latest?.bots.some((item) => item.id === botId) &&
+          (empty || latest.threads.some((item) => item.id === draft))
+        ) {
+          files.restore()
+          setDrafts((previous) => ({ ...previous, [draft]: drafts[draft] ?? '' }))
+          restoreChoice(selection)
+        }
+      }
       if (!connection.current.signal.aborted) notify((error as Error).message)
     } finally {
+      if (recoverable.current.get(draft) === request.runId) recoverable.current.delete(draft)
       if (!connection.current.signal.aborted) {
         await refresh()
         setRuns((values) => {
@@ -417,6 +436,7 @@ function Desk({
     }
   }
   function removed(id: string) {
+    recoverable.current.delete(id)
     files.forget(id)
     setDrafts((previous) => {
       const next = { ...previous }
@@ -463,6 +483,7 @@ function Desk({
       name={name}
       prompt={drafts[draft] ?? ''}
       setPrompt={(text) => {
+        recoverable.current.delete(draft)
         if (view === 'rooms') navigate('chat')
         setDrafts((previous) => ({ ...previous, [draft]: text }))
       }}
