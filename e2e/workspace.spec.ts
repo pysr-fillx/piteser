@@ -606,15 +606,81 @@ test.describe('Installed Duo with a layout viewport shorter than its display', (
     isMobile: true,
     colorScheme: 'dark',
   })
-  test('the status bar is counted once and all controls fit the installed viewport', async ({
-    app,
-    page,
-  }) => {
+  test.beforeEach(async ({ page }) => {
     await page.addInitScript(() => {
       Object.defineProperty(navigator, 'standalone', { value: true })
       Object.defineProperty(navigator, 'platform', { value: 'MacIntel' })
       Object.defineProperty(navigator, 'maxTouchPoints', { value: 5 })
     })
+  })
+  test('a fresh install clears its keyboard and fits the cover after rotating', async ({
+    app,
+    page,
+  }) => {
+    await open(page, app)
+    // A fresh icon starts below the status bar. Its safe area at the top
+    // is zero. Emulate the large viewport lagging behind a fold.
+    await page.addStyleTag({
+      content: `
+        :root { --bottom:34px; --expanded-height:951px; }
+        @media (width:466px) or (width:951px) { :root { --right:84px; } }
+      `,
+    })
+    const input = page.getByRole('textbox', { name: 'Message Piteser' })
+    await expect(page.locator('#root')).toHaveCSS('padding-bottom', '34px')
+    await expect(button(page, 'Tasks')).toBeInViewport({ ratio: 1 })
+    await input.fill('Check my draft')
+    await page.setViewportSize({ width: 669, height: 601 })
+    await expect(button(page, 'Tasks')).toBeHidden()
+    await expect(button(page, 'Send message')).toBeInViewport({ ratio: 1 })
+    await input.blur()
+    await page.setViewportSize({ width: 669, height: 869 })
+    await expect(button(page, 'Tasks')).toBeInViewport({ ratio: 1 })
+    await button(page, 'Send message').click()
+    await expect(button(page, 'Copy reply')).toBeVisible()
+    await input.fill('Keep this draft')
+    for (const [width, height] of [
+      [951, 587],
+      [466, 678],
+    ] as const) {
+      await page.setViewportSize({ width, height })
+      await expect(page.locator('body')).toHaveCSS('height', height + 'px')
+      await expect(page.locator('main > header')).toBeInViewport({ ratio: 1 })
+      await expect(button(page, 'Send message')).toBeInViewport({ ratio: 1 })
+      await expect(input).toHaveValue('Keep this draft')
+    }
+    // These are the two inner and visual heights measured on the installed
+    // cover during a fold. Its fixed viewport and clientHeight stay at 678.
+    for (const invalid of [-33554432, 0]) {
+      await page.evaluate((value) => {
+        const height = { value, configurable: true }
+        Object.defineProperty(window, 'innerHeight', height)
+        Object.defineProperty(window.visualViewport, 'height', height)
+        Object.defineProperty(window.visualViewport, 'offsetTop', { value: 82, configurable: true })
+        window.visualViewport?.dispatchEvent(new Event('resize'))
+      }, invalid)
+      await expect(page.locator('#root')).toHaveCSS('height', '678px')
+      await expect(page.locator('#root')).toHaveCSS('top', '0px')
+      await expect(button(page, 'Back to Rooms')).toBeInViewport({ ratio: 1 })
+      await expect(button(page, 'Send message')).toBeInViewport({ ratio: 1 })
+      await expect(input).toHaveValue('Keep this draft')
+    }
+    await page.evaluate(() => {
+      Reflect.deleteProperty(window, 'innerHeight')
+      Reflect.deleteProperty(window.visualViewport!, 'height')
+      Reflect.deleteProperty(window.visualViewport!, 'offsetTop')
+      window.visualViewport?.dispatchEvent(new Event('resize'))
+    })
+    await page.setViewportSize({ width: 951, height: 669 })
+    await expect(page.locator('#root')).toHaveCSS('height', '669px')
+    await expect(input).toHaveValue('Keep this draft')
+    await button(page, 'Send message').click()
+    await expect(button(page, 'Copy reply')).toHaveCount(2)
+  })
+  test('the status bar is counted once and all controls fit the installed viewport', async ({
+    app,
+    page,
+  }) => {
     await open(page, app)
     // Playwright maps all viewport units to the same size. In an installed
     // iOS app 100lvh includes the status bar while 100dvh excludes it.

@@ -93,25 +93,35 @@ export function useViewport() {
     const root = document.documentElement
     root.toggleAttribute('data-home-screen', installed)
     let width = window.innerWidth
-    let restingHeight = viewport.height
+    let restingHeight = root.clientHeight
     const update = () => {
-      if (viewport.scale !== 1) return
+      // WebKit can publish a negative height and then zero as the Duo
+      // folds, while the document and CSS viewport still fit the cover.
+      const valid = viewport.height > 0 && Number.isFinite(viewport.height)
+      if (valid && viewport.scale !== 1) return
+      const height = valid ? viewport.height : root.clientHeight
+      const top = valid && Number.isFinite(viewport.offsetTop) ? Math.max(0, viewport.offsetTop) : 0
       // Do not change this layout on blur. Safari may dismiss the keyboard
       // between pointerdown and click, and can shrink both heights together.
-      const short = viewport.height < 350
-      const occluded = Math.max(window.innerHeight, root.clientHeight) - viewport.height > 120
+      const short = valid && height < 350
+      const occluded = valid && Math.max(window.innerHeight, root.clientHeight) - height > 120
       // Installed iOS can shrink both viewports together and overlay a 58px
       // keyboard toolbar. Screen dimensions can stay stale after unfolding,
       // so compare to this window's resting height at the current width.
-      if (width !== window.innerWidth || !document.activeElement?.matches('textarea, input')) {
+      if (
+        !valid ||
+        width !== window.innerWidth ||
+        !document.activeElement?.matches('textarea, input')
+      ) {
         width = window.innerWidth
-        restingHeight = viewport.height
+        restingHeight = height
       }
-      const accessory = installed && !occluded && restingHeight - viewport.height > 120
+      const accessory = installed && !occluded && restingHeight - height > 120
       root.toggleAttribute('data-low-height', short)
+      root.toggleAttribute('data-keyboard', accessory || occluded)
       // 100lvh can extend beyond an installed WebKit window's hit-test area.
-      root.style.setProperty('--viewport-height', viewport.height + 'px')
-      root.style.setProperty('--viewport-top', viewport.offsetTop + 'px')
+      root.style.setProperty('--viewport-height', valid ? height + 'px' : '100dvh')
+      root.style.setProperty('--viewport-top', top + 'px')
       root.style.setProperty('--keyboard-inset', accessory ? '60px' : occluded ? '0px' : '')
     }
     update()

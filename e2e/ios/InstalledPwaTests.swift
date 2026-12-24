@@ -31,6 +31,12 @@ final class InstalledPwaTests: XCTestCase {
             try await verify("Open portrait", width: 669, height: 951, send: send)
             device.orientation = .landscapeRight
             try await verify("Reverse portrait", width: 669, height: 951, send: send)
+            device.orientation = .portrait
+            try await verify("After rotation", width: 951, height: 669, send: send)
+            hinge.angle = 0
+            try await verify("Cover after rotation", width: 466, height: 678, send: send)
+            hinge.angle = .pi
+            try await verify("Reopened", width: 951, height: 669, send: send)
         } else {
             device.orientation = .portrait
             try await verify("iPhone 18 Pro", width: 402, height: 874, send: send)

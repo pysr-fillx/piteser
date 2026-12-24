@@ -52,7 +52,8 @@
    The reserved strip already clears the home indicator (WebKit 313800). */
 :root[data-home-screen],
 :root[data-home-screen] body {
-  height: var(--expanded-height);
+  /* A folded display may still report the previous panel's large viewport. */
+  height: min(var(--expanded-height), 100dvh + var(--top));
 }
 :root[data-home-screen] {
   --keyboard-inset: max(
@@ -431,6 +432,13 @@
 /* On the Duo cover, Safari and the software keyboard can leave less than
    200 CSS pixels for the page. Put the composer controls on one row. */
 @layer utilities {
+  :root[data-keyboard] .start-content {
+    padding-block: 0 8px;
+    & .suggestions,
+    & .start-inner > p:not([role]) {
+      display: none;
+    }
+  }
   .primary-nav button {
     flex-direction: column;
     gap: 4px;
