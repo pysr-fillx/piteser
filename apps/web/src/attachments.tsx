@@ -425,8 +425,17 @@ function ExportFile({ file, close }: { file: File; close: () => void }) {
         {supported ? (
           <>
             <p className="text-sm leading-relaxed text-muted-foreground">
-              Choose <strong>Save to Files</strong> in the share sheet to keep a copy on your
-              device.
+              {file.type.startsWith('image/') ? (
+                <>
+                  Choose <strong>Save Image</strong> or <strong>Save to Files</strong>. Tap{' '}
+                  <strong>View More</strong> if needed.
+                </>
+              ) : (
+                <>
+                  Choose <strong>Save to Files</strong> in the share sheet to keep a copy on your
+                  device.
+                </>
+              )}
             </p>
             {failed && (
               <p role="alert" className="text-sm text-destructive">
