@@ -1,0 +1,43 @@
+/* Keep the sheet still while the filtered result count changes. */
+.model-picker {
+  height: min(522px, max(112px, var(--available) - 140px));
+}
+.model-picker input::-webkit-search-cancel-button {
+  display: none;
+}
+.model-rail {
+  scrollbar-width: none;
+}
+.model-rail::-webkit-scrollbar {
+  display: none;
+}
+@media (max-width: 759px) {
+  .model-picker {
+    height: min(544px, max(112px, var(--available) - 106px));
+  }
+}
+@media (max-width: 380px) {
+  .model-picker {
+    margin-inline: -8px;
+  }
+  .model-picker input {
+    padding-right: 32px;
+  }
+}
+/* A compact iOS keyboard can leave only one result's worth of space. */
+:root[data-low-height] .panel:has(.model-picker) {
+  max-height: calc(var(--available) + var(--keyboard-inset));
+  & > div:first-child {
+    padding-block: 0;
+  }
+  & > div:last-child {
+    padding-bottom: 0;
+  }
+  & .model-picker {
+    height: max(108px, var(--available) - 46px);
+    gap: 6px;
+  }
+  & .model-picker h3 {
+    display: none;
+  }
+}

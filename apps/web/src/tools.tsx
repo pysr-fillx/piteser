@@ -12,7 +12,6 @@ import {
   LockKeyhole,
   LogOut,
   Notebook,
-  Search,
   Trash2,
   Unplug,
   X,
@@ -26,7 +25,8 @@ import {
   type Workspace,
 } from '@piteser/core'
 import { Button, Panel, cn } from '@piteser/ui'
-import { Alert, AppearanceSwitch, Notifications, Orb, type Appearance } from './welcome.tsx'
+import { Alert, AppearanceSwitch, Notifications, type Appearance } from './welcome.tsx'
+import { ModelPicker } from './model-picker.tsx'
 import { UpdateSettings } from './updates.tsx'
 import { api, setPaired } from './api.ts'
 
@@ -313,77 +313,6 @@ function AppSearch({ state, dispatch, review }: Props & { review: () => void }) 
   )
 }
 
-function ModelChooser({
-  state,
-  selection,
-  choose,
-}: {
-  state: Workspace
-  selection: Model | undefined
-  choose: (m: Model) => void
-}) {
-  const [query, set] = useState('')
-  const filter = query.trim().toLowerCase()
-  const groups = state.providers.map((p) => ({
-    ...p,
-    models: p.models
-      .filter((m) => (p.label + ' ' + p.id + ' ' + m).toLowerCase().includes(filter))
-      .toSorted((a, b) => Number(b === p.defaultModel) - Number(a === p.defaultModel)),
-  }))
-  return (
-    <>
-      <div className="sticky top-0 z-10 bg-background pb-2">
-        <Search className="absolute top-3.5 left-3.5 size-4 text-muted-foreground" />
-        <input
-          type="search"
-          className="field h-11 pl-10"
-          placeholder="Find a model or provider"
-          value={query}
-          onChange={(e) => set(e.target.value)}
-        />
-      </div>
-      <div className="space-y-2 pb-3">
-        {groups
-          .filter((g) => g.models.length > 0)
-          .toSorted((a, b) => Number(a.id === 'codeo') - Number(b.id === 'codeo'))
-          .map((p) => (
-            <section key={p.id}>
-              <h3 className="section-label flex items-center gap-2 py-2">
-                <Orb
-                  className={cn(
-                    'size-[18px]',
-                    p.id === 'claude' && 'hue-rotate-145',
-                    p.id === 'codeo' && 'hue-rotate-310',
-                  )}
-                />
-                {p.label}
-                {p.id === 'codeo' && ' · eopay.xyz'}
-              </h3>
-              {p.available ? (
-                p.models.map((m) => (
-                  <button
-                    key={m}
-                    className="flex min-h-11 w-full items-center justify-between gap-2 rounded-xl px-3 py-2 text-left text-sm font-medium hover:bg-accent aria-pressed:bg-secondary"
-                    aria-pressed={selection?.provider === p.id && selection.model === m}
-                    onClick={() => choose({ provider: p.id, model: m })}
-                  >
-                    <span>{m}</span>
-                    {selection?.provider === p.id && selection.model === m && (
-                      <Check className="size-4 shrink-0" />
-                    )}
-                  </button>
-                ))
-              ) : (
-                <p className="px-3 py-2 text-sm text-muted-foreground">Not configured</p>
-              )}
-            </section>
-          ))}
-      </div>
-      {!groups.some((g) => g.models.length) && <Empty icon={<Search />}>No matching models.</Empty>}
-    </>
-  )
-}
-
 function Settings({ state, appearance }: { state: Workspace; appearance: Appearance }) {
   const [error, setError] = useState('')
   const [confirm, setConfirm] = useState(false)
@@ -407,12 +336,21 @@ function Settings({ state, appearance }: { state: Workspace; appearance: Appeara
       </section>
       <UpdateSettings />
       <section>
-        <h3 className="section-label mb-2">Channels</h3>
+        <div className="mb-2 flex items-center justify-between gap-2">
+          <h3 className="section-label">Channels</h3>
+          <span className="rounded-full bg-secondary px-2.5 py-1 text-xs font-medium">
+            {state.slack || state.telegram ? 'Web and messaging' : 'Web only'}
+          </span>
+        </div>
+        <p className="text-sm leading-relaxed text-muted-foreground">
+          This status covers the current server process. A bot running separately can still be
+          online.
+        </p>
         {(['slack', 'telegram'] as const).map((channel) => (
           <div key={channel} className="flex items-center justify-between border-b py-3 text-sm">
             <span className="font-medium">{sourceLabel[channel]}</span>
             <span className="text-muted-foreground">
-              {state[channel] ? 'Enabled' : 'Not configured'}
+              {state[channel] ? 'Enabled' : 'Off in this process'}
             </span>
           </div>
         ))}
@@ -420,9 +358,13 @@ function Settings({ state, appearance }: { state: Workspace; appearance: Appeara
       <section>
         <h3 className="section-label mb-2">Personal data</h3>
         <p className="text-sm leading-relaxed text-muted-foreground">
-          Piteser saves chats, tasks and approvals on your server. The selected model receives
-          recent turns, saved memories and open tasks. Connected app results stay out of model
-          requests.
+          Piteser stores your rooms, Board, tasks, memories and approvals on your server. A room’s
+          model receives recent messages, saved memories and open tasks. Connected app results stay
+          out of model requests.
+        </p>
+        <p className="mt-2 text-sm leading-relaxed text-muted-foreground">
+          Agents invited to the Board receive the post and relevant comments. Your rooms, tasks and
+          memories stay private from those agents.
         </p>
       </section>
       {error && <Alert message={error} />}
@@ -474,7 +416,7 @@ export function ToolPanel({
       {tool === 'settings' ? (
         <Settings state={state} appearance={appearance} />
       ) : tool === 'models' ? (
-        <ModelChooser state={state} selection={selection} choose={choose} />
+        <ModelPicker state={state} selection={selection} choose={choose} />
       ) : tool === 'approvals' ? (
         <Approvals state={state} dispatch={dispatch} />
       ) : tool === 'search' ? (
