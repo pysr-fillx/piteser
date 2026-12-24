@@ -32,11 +32,17 @@ jobs:
           package-manager-cache: false
       - run: npm ci --ignore-scripts --no-audit --no-fund
       - run: npm run check
+      - run: npm run build
+      - name: Exercise the paired PWA on Chromium and WebKit
+        if: matrix.node == 24
+        run: |
+          npx --no-install playwright install --with-deps --only-shell chromium webkit
+          npm run test:browser
       - name: Test CLI with production dependencies only
         if: matrix.node == 24
         run: |
           npm ci --omit=dev --ignore-scripts --no-audit --no-fund
-          node --test test/cli.test.ts
+          node --test test/cli.test.ts e2e/combined.ts
       - name: Check production dependencies
         if: matrix.node == 24
         run: npm audit --omit=dev --audit-level=high

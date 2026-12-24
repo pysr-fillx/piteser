@@ -1,63 +1,128 @@
 # Piteser
 
-Piteser is a personal Slack bot for one owner in one workspace. It uses the Slack Bolt SDK with an outbound Socket Mode connection. It needs no inbound web server.
+Piteser is a single-owner personal agent. One Node.js process serves an installable web app and accepts private messages from Slack and Telegram. Conversations, tasks, saved memories and approvals follow you across devices. The server owns the model clients, credentials and SQLite database.
 
-| Your message | Threaded reply                          |
-| ------------ | --------------------------------------- |
-| `ping`       | Pong! Slack is connected.               |
-| `help`       | Send ping to test the Slack connection. |
+## Try the web app
 
-Send the bot a DM or mention it at the start of a message in a channel it has joined. Other members can see and message the app. Only the configured owner can trigger replies. Channel replies are visible to the channel.
-
-## Develop offline
-
-Use Node.js 24 with npm. Node runs the TypeScript source directly without a build step. The demo runs the real Bolt client against a local WebSocket and a simulated Slack API. Neither the demo nor the tests need Slack credentials.
+Use Node.js 24 or 26 and npm at the repository root.
 
 ```sh
 npm ci
-npm run check
-npm run demo
+npm run agent
 ```
 
-`npm ci` installs a Husky pre-commit hook that runs `npm run check`. The same command runs in CI. It checks strict TypeScript with tsrs, runs type-aware Oxlint and Oxfmt in check mode, then runs the offline tests. Use `npm run format` to apply formatting or `npm test` to run just the tests. CI and deployment use `npm ci --ignore-scripts` to skip hook installation.
+Open [Piteser on this computer](http://127.0.0.1:47197). In another terminal, run `npm run pair`. Enter the one-time code in the app. This mode builds the PWA and starts the web channel only, so it can run without a Slack app or Telegram bot. Tasks and memory work without a model. Check your available providers with `npm run providers`.
 
-## Workspaces
+For an installed iPhone app, first open your **HTTPS** site in Safari. Open the Page Menu beside the address, tap Share and, if needed, View More. Select Add to Home Screen, leave Open as Web App enabled and tap Add. Launch the icon and pair there. Choose **Enable notifications** or **Not now**. You can change this under Settings and send a test alert. [WebKit requires an installed Home Screen web app and a user gesture for Web Push on iOS](https://webkit.org/blog/13878/web-push-for-web-apps-on-ios-and-ipados/).
 
-Run npm commands at the repository root. One lockfile covers all workspaces. The Slack connector now exports its API from `@piteser/slack`. Zod validates the environment and incoming event envelopes.
+- A code lasts five minutes and allows six attempts. Issuing another invalidates the previous unused code. Each paired device gets a separate 30-day HTTP-only session.
+- Disconnect a device in Settings or run `npm run unpair-all` on the server to revoke every session, subscription and outstanding code. Pairing commands must use the server’s data directory.
+- The app checks for updates on launch, on return to the foreground and every five minutes while visible. Settings shows the build and **Check for updates**. **Update now** reloads the app and restores the active chat and drafts. **Later** keeps your current version open. No reinstall is needed.
+- Only the app shell is available offline. Private API responses bypass the service worker cache. The app briefly uses tab-local storage to carry drafts through an explicit update. A failed shell download leaves the previous build usable.
 
-| Workspace                                     | Responsibility                                                          |
-| --------------------------------------------- | ----------------------------------------------------------------------- |
-| [@piteser/bot](apps/bot/src/main.ts)          | Start the listener, check the installation and handle shutdown.         |
-| [@piteser/core](packages/core/src/index.ts)   | Handle commands using plain text, independent of Slack and Node.js.     |
-| [@piteser/slack](packages/slack/src/index.ts) | Authenticate with Slack, normalize events and deliver threaded replies. |
+## Run the channels together
 
-The core workspace gets a second type check without Node.js or browser globals so future clients can reuse the same command logic. The planned TanStack app belongs in `apps/web`, the AG-UI adapter in `packages/ag-ui` and shared components in `packages/ui`. Keep the Slack SDK and tokens on the server.
+Run `npm run init` once to create a mode-0600 `.env` from the [settings template](.env.example). Set `PITESER_WEB_PORT=47197` to serve the PWA alongside either or both chat channels. Build with `npm run build`, then `npm start`. Stop the web-only process before starting the combined app against the same directory.
 
-[The router](packages/slack/src/router.ts) checks the workspace, app, bot identity, owner, event type and original reply destination. It ignores edits and bot messages. It suppresses active events and the last 1,000 completed event IDs in memory. A restart clears this cache. Use durable deduplication before adding commands with external side effects.
+### Slack
 
-## Connect a separate development app
+1. Use [setup.html](setup.html) or [Slack app settings](https://api.slack.com/apps) to create an app from [manifest.json](manifest.json). Give the app-level token `connections:write`. Install the bot scopes `app_mentions:read`, `chat:write` and `im:history`.
+2. Set `SLACK_TEAM_ID` to the workspace ID, `SLACK_OWNER_ID` to your human member ID, `SLACK_APP_ID` to the app ID, `SLACK_BOT_TOKEN` to the installed bot token and `SLACK_APP_TOKEN` to the app-level token.
+3. Run `npm run doctor` to verify Slack access. After starting the app, DM `ping` and open the thread. A separate development app avoids competing [Socket Mode](https://docs.slack.dev/apis/events-api/using-socket-mode/) listeners.
 
-Use a dedicated Slack app for development. Two processes listening with the same app token can split events between them.
+Only the configured owner can trigger replies. Private commands are restricted to DMs. In shared channels the bot responds only to an explicit mention followed by `ping` or `help`. Replies stay in the original thread.
 
-1. Open [setup.html](setup.html) locally or use [Slack app settings](https://api.slack.com/apps) to create an app from [manifest.json](manifest.json). Choose the intended workspace.
-2. Create an app-level token with only `connections:write`. Install the app to the workspace. Its bot scopes are `app_mentions:read`, `chat:write` and `im:history`. Reinstall after changing scopes.
-3. Run `npm run init` to create a private `.env`. Fill in the five values from the table. Keep this file out of Git, logs, screenshots and chat.
-4. Run `npm run doctor` to verify the workspace and bot. Run `npm start`, DM the bot `ping` and open the thread. Stop it with Ctrl+C.
+### Telegram
 
-| Setting           | Source                                                       |
-| ----------------- | ------------------------------------------------------------ |
-| `SLACK_TEAM_ID`   | The workspace ID starting with T in the Slack web client URL |
-| `SLACK_OWNER_ID`  | Your Slack profile → More → Copy member ID                   |
-| `SLACK_APP_ID`    | Slack app settings → Basic Information                       |
-| `SLACK_BOT_TOKEN` | Bot User OAuth Token from OAuth & Permissions                |
-| `SLACK_APP_TOKEN` | App-level token from Basic Information                       |
+Set both `TELEGRAM_BOT_TOKEN` from BotFather and `TELEGRAM_OWNER_ID` to your positive numeric user ID. Leave both blank to disable Telegram. Use a dedicated bot with one [getUpdates](https://core.telegram.org/bots/api#getupdates) poller and no webhook. Send `/start` in a private chat. The sender and private chat must both match the owner. Forwarded messages and groups are ignored.
 
-## Continuous integration
+### Private message commands
 
-[GitHub Actions](.github/workflows/ci.yml) tests pull requests and pushes to `main` on Linux with Node.js 24 and 26. Node.js 24 also runs the CLI tests after a production-only install and checks production dependencies for high-severity advisories. Pull requests and manual runs include macOS 27 on arm64. The workflow uses read-only repository permissions and synthetic Slack events. Runtime credentials stay on the deployment host.
+Slack and Telegram use the same command handler. An initial slash is optional. Ordinary messages are ignored so only explicitly addressed prompts go to a model.
 
-## Continuous deployment
+| Message                                             | Effect                                     |
+| --------------------------------------------------- | ------------------------------------------ |
+| `ping`, `help`                                      | Check the connection or list commands      |
+| `ask <prompt>`, `cod <prompt>`                      | Ask Codex                                  |
+| `codeo <prompt>`, `claude <prompt>`                 | Ask the default Codeo model or Claude Code |
+| `task <title>`, `tasks`, `done <id>`                | Create, list or complete tasks             |
+| `remember <text>`, `memories`, `forget <id>`        | Manage saved context                       |
+| `github <query>`, `notion <title>`, `gmail <query>` | Propose a read-only search                 |
+| `approvals`, `approve <id>`, `deny <id>`            | Review or resolve a proposal once          |
 
-Merge a change into `main` to release it. The deployment host checks the exact commit against the successful push workflow every two minutes. Before switching, it runs the full offline suite on macOS, validates the launchd configuration, installs production dependencies and checks Slack access. A failed Socket Mode startup restores the preceding release.
+IDs accept a unique prefix of at least eight characters. Direct owner commands such as `task` apply immediately. A model proposal always requires a separate approval. No external search runs before you approve its stored query.
 
-See the [deployment guide](ops/README.md) for setup, health checks, rollback and supervisor upgrades. The deployment host runs the bot with its own private configuration. Keep the development checkout free of production tokens.
+## Models and connected apps
+
+[The TanStack AI adapters](packages/models/src/index.ts) use the following server-side profiles. Availability checks confirm local configuration. A live model call still depends on a valid login and upstream capacity.
+
+| Route    | Configuration                                                                                                                                                                                                                           |
+| -------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `cod`    | An authenticated [Codex CLI](https://developers.openai.com/codex/noninteractive/) at `~/.local/bin/cod` or `/usr/local/bin/cod`. Override with the absolute `PITESER_COD_BIN` path.                                                     |
+| `codeo`  | The Eopay Responses API at `https://pool.eopay.xyz/v1`. Use `AIDLES_AI_POOL_KEY` or a private, owner-only key file at `~/.config/aidles-ai/pool.key` or `PITESER_POOL_KEY_FILE`. The app refreshes the model catalog in the background. |
+| `claude` | [Claude Code](https://code.claude.com/docs/en/cli-reference) with bare, tool-free execution and the same pool credential. Set `PITESER_CLAUDE_BIN` to override the local executable.                                                    |
+
+Override defaults with `PITESER_COD_MODEL`, `PITESER_CODEO_MODEL` and `PITESER_CLAUDE_MODEL`. The model picker also exposes other text model IDs advertised by the pool. The app calls the pool directly to avoid inheriting interactive wrapper permissions. CLI clients receive stdin in a temporary directory with a restricted environment. Their final answer arrives as one chunk. The Responses adapter streams text deltas.
+
+The selected provider receives your prompt, up to ten recent completed turns, the 25 most recent memories and up to 30 open tasks. Forgetting a memory removes it from future memory context. Existing conversations or review records that mention it are independent. Connector results are displayed to the owner and excluded from automatic model context.
+
+| Search                                                                                           | Server configuration and returned data                                                                                                                                                                          |
+| ------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [GitHub](https://docs.github.com/en/rest/search/search#search-issues-and-pull-requests)          | Public issues and pull requests work anonymously. Set `PITESER_GITHUB_TOKEN` for authorized repositories.                                                                                                       |
+| [Notion](https://developers.notion.com/reference/post-search)                                    | Set `PITESER_NOTION_TOKEN` and share pages with the integration. Search by page or data source title.                                                                                                           |
+| [Gmail](https://developers.google.com/workspace/gmail/api/reference/rest/v1/users.messages/list) | Use the `gmail.readonly` scope. Supply `PITESER_GMAIL_ACCESS_TOKEN` or set `PITESER_GMAIL_REFRESH_TOKEN`, `PITESER_GOOGLE_CLIENT_ID` and `PITESER_GOOGLE_CLIENT_SECRET`. Only subjects and senders are fetched. |
+
+Each approved search returns up to five results. These connectors cannot send mail, publish comments or modify remote records. Keep all credentials outside Git and frontend builds.
+
+## Architecture
+
+```mermaid
+flowchart TD
+  UI[Custom UI or iPhone PWA] -->|AG-UI and commands| Agent
+  Slack --> Inbox[Private message handler]
+  Telegram --> Inbox
+  Inbox --> Agent[Personal agent]
+  Agent --> AI[TanStack AI]
+  AI --> Cod[Codex]
+  AI --> Claude[Claude Code]
+  AI --> Pool[Codeo and other models]
+  Agent --> Review[Approvals]
+  Review --> Apps[GitHub · Notion · Gmail]
+  Agent --> State[Tasks · Memory · Conversations]
+  State --> Store[(SQLite)]
+  Review --> Store
+  Store -->|Committed changes| Events[Live updates and Web Push]
+  Events --> UI
+```
+
+| Workspace                                       | Responsibility                                                                      |
+| ----------------------------------------------- | ----------------------------------------------------------------------------------- |
+| [apps/bot](apps/bot/src/main.ts)                | Start one process, connect optional adapters, serve the UI and shut down in order   |
+| [apps/web](apps/web/src/main.tsx)               | React, TanStack Query, service worker, install and notification flows               |
+| [packages/core](packages/core/src/contracts.ts) | Platform-independent commands and Zod schemas                                       |
+| [packages/agent](packages/agent/src/index.ts)   | Run management, decisions, events, SQLite projections and read-only integrations    |
+| [packages/models](packages/models/src/index.ts) | TanStack AI, Codex and Claude transports, Eopay model discovery                     |
+| [packages/ag-ui](packages/ag-ui/src/index.ts)   | [AG-UI](https://docs.ag-ui.com/concepts/events) run input and streamed reply events |
+| [packages/slack](packages/slack/src/router.ts)  | Validate Slack identity and maintain threaded delivery                              |
+| [packages/ui](packages/ui/src/index.tsx)        | Shared shadcn/ui and Radix components styled with Tailwind theme tokens             |
+
+[The store](packages/agent/src/store.ts) commits a command receipt, event metadata and updated records in one transaction. Subscribers receive a revision after commit. Duplicate deliveries cannot repeat committed task changes or model calls. A plain reply such as a list can be redelivered after an interrupted transport acknowledgement. The journal omits message bodies and cannot reconstruct deleted content. Interrupted runs and claimed external lookups are recorded as failures on restart. Phones can disconnect during a run and reopen its result.
+
+To add a messaging platform, implement [the channel interface](apps/bot/src/channels/handler.ts), authenticate the owner and translate a private message into stable account, conversation and delivery IDs. Register its source in the shared schema and start the adapter in the host. No changes to model selection, approval handling or storage are needed.
+
+A paired custom client can `POST /api/agent` using `runInput` and consume `readReply` from `@piteser/ag-ui`. Submit typed mutations to `POST /api/commands`, read `GET /api/state` and `GET /api/threads/<id>`, and subscribe to `GET /api/events` for revision changes. The server reconstructs context from its own state. Mutations require the matching Origin and a paired cookie.
+
+## Development and release
+
+```sh
+npm run check
+npm run demo
+npm run build
+npx playwright install --only-shell chromium webkit
+npm run test:browser
+node --test e2e/combined.ts
+```
+
+Husky runs `npm run check` before commits. It checks strict TypeScript with tsrs, runs type-aware Oxlint and Oxfmt, and executes offline Node tests. Use `npm run format` to apply formatting. Browser and combined-channel tests use isolated databases and synthetic providers.
+
+[CI](.github/workflows/ci.yml) checks Node 24 and 26, builds the PWA and exercises Chromium, WebKit, the production install and dependency audit. The [deployment guide](ops/README.md) covers the macOS supervisor, HTTPS origin, automatic updates, health checks and rollback.
