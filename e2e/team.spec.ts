@@ -290,7 +290,16 @@ test('an approval shows the receiving bot and role, dispatches only after confir
     approve: true,
     confirmDelegation: true,
   })
-  await page.getByText('Review report', { exact: true }).click()
+  // Chat scrolls to the newly completed task. Wait for the whole disclosure
+  // to enter the pane before clicking, so WebKit does not scroll it mid-press.
+  const task = page.getByRole('region', { name: 'Draft a plan', exact: true })
+  const disclosure = task
+    .locator('details')
+    .filter({ has: page.getByText('Review report', { exact: true }) })
+  const summary = disclosure.locator('summary')
+  await expect(summary).toBeInViewport({ ratio: 1 })
+  await summary.click()
+  await expect(disclosure).toHaveJSProperty('open', true)
   await expect(page.getByText('Planner reports on Draft a plan')).toBeVisible()
   await button(page, 'Mark done').click()
   await expect.poll(tasks).toMatchObject([{ botId: 'planner', done: true }])
