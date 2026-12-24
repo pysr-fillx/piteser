@@ -639,13 +639,18 @@ test.describe('Installed Duo with a layout viewport shorter than its display', (
         Object.defineProperty(vv, 'scale', { value: 2, configurable: true })
         Object.defineProperty(vv, 'width', { value: vv.width / 2, configurable: true })
         vv.dispatchEvent(new Event('resize'))
+      })
+      await expect(input).toBeFocused()
+      // WebKit can still report a non-unit visual scale when a real layout
+      // resize arrives. Focus must clear before another viewport event.
+      await page.setViewportSize({ width, height })
+      await expect(input).not.toBeFocused()
+      await page.evaluate(() => {
+        const vv = window.visualViewport!
         Reflect.deleteProperty(vv, 'scale')
         Reflect.deleteProperty(vv, 'width')
         vv.dispatchEvent(new Event('resize'))
       })
-      await expect(input).toBeFocused()
-      await page.setViewportSize({ width, height })
-      await expect(input).not.toBeFocused()
       await expect(input).toHaveValue(draft)
       expect(
         await input.evaluate((node: HTMLTextAreaElement) =>

@@ -93,25 +93,32 @@ export function useViewport() {
     const root = document.documentElement
     root.toggleAttribute('data-home-screen', installed)
     let width = root.clientWidth
+    // Layout width settles independently of visualViewport events and scale
+    // on a Duo. Dismiss the keyboard after a fold or rotation, even if WebKit
+    // is still reporting a transient zoom. Pinching alone keeps layout width.
+    const layout = installed
+      ? new ResizeObserver(() => {
+          if (!root.clientWidth) return
+          const changed = Math.abs(root.clientWidth - width) > 120
+          width = root.clientWidth
+          const active = document.activeElement
+          if (
+            changed &&
+            active instanceof HTMLElement &&
+            active.matches('textarea, input:not([type]), input[type=text], input[type=search]')
+          ) {
+            active.blur()
+          }
+        })
+      : undefined
+    layout?.observe(root)
+    let restingWidth = width
     let restingHeight = root.clientHeight
     const update = () => {
       // WebKit can publish a negative height and then zero as the Duo
       // folds, while the document and CSS viewport still fit the cover.
       const valid = viewport.height > 0 && Number.isFinite(viewport.height)
       if (valid && viewport.scale !== 1) return
-      // On an installed Duo, carrying the software keyboard across a fold
-      // or rotation can leave WebKit stuck at the old keyboard's height.
-      // Use layout width so pinch zoom and keyboard resizes keep focus.
-      const active = document.activeElement
-      const nextWidth = root.clientWidth || width
-      if (
-        installed &&
-        Math.abs(nextWidth - width) > 120 &&
-        active instanceof HTMLElement &&
-        active.matches('textarea, input:not([type]), input[type=text], input[type=search]')
-      ) {
-        active.blur()
-      }
       const height = valid ? viewport.height : root.clientHeight
       const top = valid && Number.isFinite(viewport.offsetTop) ? Math.max(0, viewport.offsetTop) : 0
       // Do not change this layout on blur. Safari may dismiss the keyboard
@@ -121,8 +128,12 @@ export function useViewport() {
       // Installed iOS can shrink both viewports together and overlay a 58px
       // keyboard toolbar. Screen dimensions can stay stale after unfolding,
       // so compare to this window's resting height at the current width.
-      if (!valid || width !== nextWidth || !document.activeElement?.matches('textarea, input')) {
-        width = nextWidth
+      if (
+        !valid ||
+        restingWidth !== root.clientWidth ||
+        !document.activeElement?.matches('textarea, input')
+      ) {
+        restingWidth = root.clientWidth
         restingHeight = height
       }
       const accessory = installed && !occluded && restingHeight - height > 120
@@ -140,6 +151,7 @@ export function useViewport() {
     window.addEventListener('pageshow', update)
     document.addEventListener('visibilitychange', update)
     return () => {
+      layout?.disconnect()
       viewport.removeEventListener('resize', update)
       viewport.removeEventListener('scroll', update)
       window.removeEventListener('resize', update)
