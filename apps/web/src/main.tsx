@@ -2,13 +2,14 @@ import './validation.ts'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { useQuery, QueryClientProvider } from '@tanstack/react-query'
-import { ChevronLeft, PanelLeftOpen, SquarePen, WifiOff } from 'lucide-react'
+import { ChevronDown, ChevronLeft, PanelLeftOpen, SquarePen, WifiOff } from 'lucide-react'
 import { id as roomId, model, type Command, type Model, type Workspace } from '@piteser/core'
 import { z } from 'zod'
-import { Button, cn } from '@piteser/ui'
+import { Button, cn, Panel } from '@piteser/ui'
 import { api, queries, refresh, clearWorkspace } from './api.ts'
 import { useMedia, useTheme, useViewport } from './device.ts'
-import { Pair, Loading, Notifications, Orb, type Appearance } from './welcome.tsx'
+import { Pair, Loading, Notifications, type Appearance } from './welcome.tsx'
+import { BotAvatar, botDraft, coordinator } from './bots.tsx'
 import { ToolPanel, type Tool } from './tools.tsx'
 import {
   Sidebar,
@@ -22,7 +23,7 @@ import {
 } from './sidebar.tsx'
 import { Board } from './board.tsx'
 import { Composer, Conversation, Suggestions, type Streaming } from './chat.tsx'
-import { UpdateProvider, UpdateBanner, useDrafts } from './updates.tsx'
+import { UpdateProvider, UpdateBanner, UpdateSettings, useDrafts } from './updates.tsx'
 import './styles.css'
 
 function App() {
@@ -41,7 +42,24 @@ function App() {
 }
 
 function Connected({ appearance }: { appearance: Appearance }) {
-  const workspace = useQuery({ queryKey: ['workspace'], queryFn: api.workspace })
+  const [incompatible, setIncompatible] = useState(false)
+  const workspace = useQuery({
+    queryKey: ['workspace'],
+    queryFn: async () => {
+      const next = await api.workspace()
+      // A rolled-back server cannot honor the recipient. Keep the previous
+      // workspace mounted so a retry doesn't destroy unsent drafts.
+      if (
+        !Array.isArray(next.bots) ||
+        !next.bots.some((b) => b.id === coordinator && b.coordinator)
+      ) {
+        setIncompatible(true)
+        throw new Error('Incompatible workspace')
+      }
+      setIncompatible(false)
+      return next
+    },
+  })
   const [offline, setOffline] = useState(!navigator.onLine)
   useEffect(() => {
     const events = new EventSource('/api/events')
@@ -71,12 +89,48 @@ function Connected({ appearance }: { appearance: Appearance }) {
       document.removeEventListener('visibilitychange', foreground)
     }
   }, [])
-  if (!workspace.data)
+  if (!workspace.data && !incompatible)
     return <Loading {...(workspace.isError ? { retry: () => void workspace.refetch() } : {})} />
-  return <Desk appearance={appearance} state={workspace.data} offline={offline} />
+  const retry = () => void workspace.refetch()
+  return (
+    <>
+      {workspace.data && (
+        <Desk
+          appearance={appearance}
+          state={workspace.data}
+          offline={offline}
+          paused={incompatible}
+        />
+      )}
+      {incompatible && (
+        <Panel title="Update Piteser" drawer close={retry}>
+          <div className="space-y-5 p-5">
+            <h2 className="text-xl font-semibold">Update Piteser</h2>
+            <p role="alert" className="text-sm leading-relaxed text-muted-foreground">
+              This server can’t confirm which bot should receive your message. Sending is paused.
+              Check for an app update or retry when the server is ready.
+            </p>
+            <UpdateSettings />
+            <Button
+              variant="outline"
+              disabled={workspace.isFetching}
+              className="h-11 w-full"
+              onClick={retry}
+            >
+              Retry connection
+            </Button>
+          </div>
+        </Panel>
+      )}
+    </>
+  )
 }
 
-const roomModels = z.array(z.tuple([roomId, model]))
+const draftId = z
+  .string()
+  .startsWith('@')
+  .refine((value) => roomId.safeParse(value.slice(1)).success)
+const roomModels = z.array(z.tuple([z.union([roomId, draftId]), model]))
 function pendingRoomModels() {
   try {
     const data = roomModels.safeParse(JSON.parse(sessionStorage.getItem('room-models') ?? '[]'))
@@ -95,39 +149,57 @@ function loadModel() {
   }
 }
 
-// A new chat remembers the last explicit choice on this device. Existing
-// rooms keep their own route, including an unsent choice in the current tab.
+// Only Piteser remembers the last device choice. Each specialist starts on
+// its own configured route, with per-draft and per-room overrides.
 function useRoomModel(
   state: Workspace,
   active: string,
+  botId: string,
   saved: Model | undefined,
   live: Model | undefined,
   empty: boolean,
 ) {
   const [preferred, prefer] = useState<Model | undefined>(loadModel)
   const [pending, update] = useState(pendingRoomModels)
-  const requested = empty ? preferred : (pending.get(active) ?? live ?? saved)
+  const bot = state.bots.find((b) => b.id === botId)
+  const key = empty ? botDraft(botId) : active
+  const requested =
+    pending.get(key) ?? (empty ? (bot?.coordinator ? (preferred ?? bot) : bot) : (live ?? saved))
   const provider = state.providers.find(
     (p) =>
+      bot &&
+      requested &&
       p.available &&
-      (requested
-        ? p.id === requested.provider && p.models.includes(requested.model)
-        : empty && p.models.includes(p.defaultModel)),
+      p.id === requested.provider &&
+      p.models.includes(requested.model),
   )
-  const selection = provider
-    ? { provider: provider.id, model: requested?.model ?? provider.defaultModel }
-    : undefined
+  const selection =
+    provider && requested ? { provider: provider.id, model: requested.model } : undefined
   const unavailable =
     requested && !provider ? requested.provider + ' · ' + requested.model : undefined
 
   function choose(next: Model) {
-    if (!empty) update((previous) => new Map(previous).set(active, next))
-    prefer(next)
-    localStorage.setItem('model', JSON.stringify(next))
+    if (key) update((previous) => new Map(previous).set(key, next))
+    if (bot?.coordinator) {
+      prefer(next)
+      localStorage.setItem('model', JSON.stringify(next))
+    }
+  }
+  function clearChoice(id: string) {
+    if (id === coordinator) {
+      prefer(undefined)
+      localStorage.removeItem('model')
+    } else
+      update((previous) => {
+        const next = new Map(previous)
+        next.delete(botDraft(id))
+        return next
+      })
   }
   useEffect(() => {
     // Drop an override when a saved turn reflects it or its room is gone.
     const ids = new Set(state.threads.map((room) => room.id))
+    for (const b of state.bots) ids.add(botDraft(b.id))
     const keep = new Map(pending)
     for (const [id, choice] of pending) {
       if (
@@ -139,8 +211,8 @@ function useRoomModel(
     if (keep.size !== pending.size) update(keep)
     if (keep.size) sessionStorage.setItem('room-models', JSON.stringify([...keep]))
     else sessionStorage.removeItem('room-models')
-  }, [active, saved?.provider, saved?.model, pending, state.threads])
-  return { provider, selection, unavailable, choose }
+  }, [active, saved?.provider, saved?.model, pending, state.threads, state.bots])
+  return { bot, provider, selection, unavailable, choose, clearChoice }
 }
 
 type View = Section | 'chat'
@@ -155,10 +227,12 @@ function Desk({
   appearance,
   state,
   offline,
+  paused,
 }: {
   appearance: Appearance
   state: Workspace
   offline: boolean
+  paused: boolean
 }) {
   const compact = useMedia('(max-width: 759px)')
   const inlineComposer = useMedia('(min-width: 550px)')
@@ -169,6 +243,9 @@ function Desk({
   const [boardKey, resetBoard] = useState(0)
   const [notice, notify] = useState('')
   const [active, setActive] = useState(() => sessionStorage.getItem('thread') ?? '')
+  const [newBot, setNewBot] = useState(
+    () => roomId.safeParse(sessionStorage.getItem('chat-bot')).data ?? coordinator,
+  )
   const [drafts, setDrafts] = useDrafts()
   const [runs, setRuns] = useState<Record<string, Streaming>>({})
   const connection = useRef(new AbortController())
@@ -183,13 +260,17 @@ function Desk({
   const last = summary ? thread.data?.turns.at(-1) : undefined
   const runId = live?.runId ?? (last?.status === 'running' ? last.id : undefined)
   const empty = !summary && !live
-  const { provider, selection, unavailable, choose } = useRoomModel(
+  const botId = empty ? newBot : (summary?.botId ?? live?.botId ?? coordinator)
+  const draft = empty ? botDraft(botId) : active
+  const { bot, provider, selection, unavailable, choose, clearChoice } = useRoomModel(
     state,
     active,
+    botId,
     last,
     live,
     empty,
   )
+  const name = bot?.name ?? summary?.botName ?? live?.botName ?? 'Removed bot'
   const sidebar = !compact && !collapsed
   const chat = view === 'chat' || (!compact && view === 'rooms')
   const navigate = useCallback((next: View) => {
@@ -205,6 +286,11 @@ function Desk({
     },
     [navigate],
   )
+  function begin(id: string) {
+    setNewBot(id)
+    sessionStorage.setItem('chat-bot', id)
+    select('')
+  }
   function openChatTool(key: Tool) {
     // The split view can show both Rooms and the chat. Remember which pane
     // is being used if the device folds while a chat panel is open.
@@ -247,8 +333,10 @@ function Desk({
     return () => navigator.serviceWorker?.removeEventListener('message', listener)
   }, [navigate, select])
   async function dispatch(command: Command) {
+    if (paused) return false
     try {
       await api.dispatch(command)
+      if (command.type === 'bot.update') clearChoice(command.id)
       await refresh()
       return true
     } catch (error) {
@@ -258,10 +346,11 @@ function Desk({
     }
   }
   async function send(prompt: string) {
-    if (!selection || runId) return
+    if (!bot || !selection || runId || paused) return
     const threadId = empty ? crypto.randomUUID() : active
-    const request = { threadId, runId: crypto.randomUUID(), prompt, ...selection }
-    const current = { ...request, reply: '', createdAt: Date.now() }
+    const request = { threadId, runId: crypto.randomUUID(), prompt, botId, ...selection }
+    const current = { ...request, botName: name, reply: '', createdAt: Date.now() }
+    if (empty && !bot.coordinator) clearChoice(bot.id)
     select(threadId)
     setRuns((values) => ({ ...values, [threadId]: current }))
     try {
@@ -294,6 +383,8 @@ function Desk({
       return next
     })
     if (active === id) {
+      setNewBot(coordinator)
+      sessionStorage.removeItem('chat-bot')
       setActive('')
       sessionStorage.removeItem('thread')
       if (compact && chat) navigate('rooms')
@@ -311,6 +402,7 @@ function Desk({
       state={state}
       active={chat ? active : ''}
       select={select}
+      begin={begin}
       edit={setEdit}
       dispatch={dispatch}
       open={open}
@@ -322,17 +414,18 @@ function Desk({
       {!compact && primary}
     </Sidebar>
   )
-  const composer = (
+  const composer = bot ? (
     <Composer
-      key={active}
-      prompt={drafts[active] ?? ''}
+      key={draft}
+      name={name}
+      prompt={drafts[draft] ?? ''}
       setPrompt={(text) => {
         if (view === 'rooms') navigate('chat')
-        setDrafts((previous) => ({ ...previous, [active]: text }))
+        setDrafts((previous) => ({ ...previous, [draft]: text }))
       }}
       provider={provider}
       unavailable={unavailable}
-      selection={selection}
+      selection={paused ? undefined : selection}
       running={!!runId}
       compact={compact}
       open={openChatTool}
@@ -341,6 +434,14 @@ function Desk({
         if (runId) void dispatch({ type: 'run.cancel', id: runId })
       }}
     />
+  ) : (
+    <div className="rounded-2xl bg-secondary p-4 text-sm">
+      <p role="status">This bot was removed. You can still read this room.</p>
+      {drafts[draft] && <p className="mt-2 whitespace-pre-wrap">{drafts[draft]}</p>}
+      <Button className="mt-3 h-11" onClick={() => open('recipients')}>
+        Chat with another bot
+      </Button>
+    </div>
   )
   const reopen = !compact && !sidebar && (
     <Button variant="ghost" size="icon" aria-label="Open sidebar" onClick={() => collapse(false)}>
@@ -365,14 +466,31 @@ function Desk({
             ) : (
               reopen
             )}
-            <h1
-              className={cn(
-                'min-w-0 flex-1 truncate tracking-tight',
-                compact ? 'text-[17px] font-semibold' : 'text-base font-medium',
-              )}
-            >
-              {summary?.title ?? live?.prompt ?? 'New chat'}
-            </h1>
+            {empty ? (
+              <h1 className="min-w-0 flex-1">
+                <Button
+                  className="h-11 max-w-full gap-2 px-1.5 text-base font-semibold"
+                  variant="ghost"
+                  aria-label="Choose a bot"
+                  onClick={() => openChatTool('recipients')}
+                >
+                  <span className="min-w-0 truncate">{name}</span>
+                  <ChevronDown className="size-4 text-muted-foreground" />
+                </Button>
+              </h1>
+            ) : (
+              <h1
+                className={cn(
+                  'min-w-0 flex-1 truncate tracking-tight',
+                  compact ? 'text-[17px] font-semibold' : 'text-base font-medium',
+                )}
+              >
+                <span className="block truncate">{summary?.title ?? live?.prompt}</span>
+                <span className="block truncate text-xs font-normal tracking-normal text-muted-foreground">
+                  {name}
+                </span>
+              </h1>
+            )}
             <ReviewButton pending={pending} open={open} />
             {!sidebar && summary && <RoomMenu room={summary} edit={setEdit} dispatch={dispatch} />}
             {(!compact || !empty) && (
@@ -380,7 +498,7 @@ function Desk({
                 size="icon"
                 variant="ghost"
                 aria-label="Start a new chat"
-                onClick={() => select('')}
+                onClick={() => begin(bot?.id ?? coordinator)}
               >
                 <SquarePen className="size-[21px]" />
               </Button>
@@ -408,9 +526,14 @@ function Desk({
         ) : empty ? (
           <div className="start-content flex min-h-0 flex-1 flex-col">
             <div className="start-inner reading-column mx-auto flex flex-col items-center">
-              <Orb className="hero-orb size-[86px]" />
+              <BotAvatar id={botId} name={name} className="hero-orb size-[86px] text-3xl" />
               <h2 className="mt-5 text-center font-semibold tracking-[-.04em]">How can I help?</h2>
-              {!selection && !unavailable && (
+              {bot && !bot.coordinator && (
+                <p className="mt-2 line-clamp-3 max-w-sm text-center text-sm leading-relaxed text-muted-foreground">
+                  {bot.role}
+                </p>
+              )}
+              {bot && !selection && !unavailable && (
                 <p role="status" className="mt-2 text-center text-sm text-muted-foreground">
                   Connect a model on your server to start chatting. Tasks and memory are ready.
                 </p>
@@ -426,6 +549,7 @@ function Desk({
           <>
             <Conversation
               key={active}
+              botId={botId}
               state={state}
               turns={thread.data?.turns}
               live={live}
@@ -445,6 +569,8 @@ function Desk({
           dispatch={dispatch}
           open={open}
           appearance={appearance}
+          begin={begin}
+          botId={botId}
           selection={selection}
           choose={(value) => {
             choose(value)

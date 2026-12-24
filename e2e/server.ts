@@ -29,7 +29,7 @@ const models: Models = {
       defaultModel: 'claude-opus-5-6',
     },
   ],
-  async *generate({ prompt, tasks, discussion }, signal) {
+  async *generate({ prompt, tasks, discussion, assignment, bot }, signal) {
     if (discussion) {
       const { comments, replyTo, post } = JSON.parse(prompt) as {
         comments: { id: string; author: string }[]
@@ -47,7 +47,26 @@ const models: Models = {
         : discussion.name + ' suggests starting with a small pilot.'
       return
     }
+    if (assignment && bot) {
+      await delay(prompt === 'Wait for a specialist' ? 60000 : 150, undefined, { signal })
+      if (prompt === 'Fail once' && !failedOnce.has(assignment.taskId)) {
+        failedOnce.add(assignment.taskId)
+        throw new Error('Synthetic failure')
+      }
+      yield bot.name + ' reports on ' + prompt
+      return
+    }
     if (prompt === 'Wait for stop') await delay(60000, undefined, { signal })
+    if (bot && !bot.coordinator) {
+      yield bot.name + ' received your message.'
+      return
+    }
+    if (bot?.coordinator && prompt === 'Ask Planner to draft a plan') {
+      yield JSON.stringify({
+        piteser: { kind: 'delegate', botId: 'planner', title: 'Draft a plan' },
+      })
+      return
+    }
     if (/^add (a )?task:? /i.test(prompt)) {
       yield JSON.stringify({
         piteser: { kind: 'task', title: prompt.replace(/^add (a )?task:? /i, '') },

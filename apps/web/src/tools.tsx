@@ -14,6 +14,7 @@ import {
   Notebook,
   Trash2,
   Unplug,
+  UsersRound,
   X,
 } from 'lucide-react'
 import {
@@ -26,14 +27,25 @@ import {
 } from '@piteser/core'
 import { Button, Panel, cn } from '@piteser/ui'
 import { Alert, AppearanceSwitch, Notifications, type Appearance } from './welcome.tsx'
+import { Report, TaskItem, Tasks } from './tasks.tsx'
+import { available, Bots } from './bots.tsx'
 import { ModelPicker } from './model-picker.tsx'
 import { UpdateSettings } from './updates.tsx'
 import { api, setPaired } from './api.ts'
 
-export type Tool = 'tasks' | 'memory' | 'approvals' | 'search' | 'models' | 'settings'
+export type Tool =
+  | 'bots'
+  | 'recipients'
+  | 'tasks'
+  | 'memory'
+  | 'approvals'
+  | 'search'
+  | 'models'
+  | 'settings'
 export type Dispatch = (command: Command) => Promise<boolean>
 export const tools = [
   { key: 'tasks', label: 'Tasks', icon: ListChecks },
+  { key: 'bots', label: 'Bots', icon: UsersRound },
   { key: 'memory', label: 'Memory', icon: Notebook },
   { key: 'approvals', label: 'Approvals', icon: ClipboardCheck },
   { key: 'search', label: 'Search apps', icon: FileSearch },
@@ -50,11 +62,32 @@ export function Empty({ icon, children }: { icon: ReactNode; children: ReactNode
   )
 }
 
-export function ApprovalCard({ item, dispatch }: { item: Approval; dispatch: Dispatch }) {
+export function ApprovalCard({ item, state, dispatch }: Props & { item: Approval }) {
+  const delegate = item.action.kind === 'delegate' ? item.action.bot : undefined
+  const task = item.taskId && state.tasks.find((task) => task.id === item.taskId)
+  const archived = task && task.workHistory?.find((run) => run.approvalId === item.id)
+  const current = delegate && state.bots.find((b) => b.id === delegate.id)
+  const changed =
+    delegate &&
+    (!current ||
+      current.name !== delegate.name ||
+      current.role !== delegate.role ||
+      current.provider !== delegate.provider ||
+      current.model !== delegate.model)
+  const warning = changed
+    ? 'This bot changed or was removed. Deny the request and ask Piteser again.'
+    : delegate && !available(state, delegate)
+      ? 'This bot’s model is unavailable.'
+      : undefined
   const [busy, setBusy] = useState(false)
   const decide = async (approve: boolean) => {
     setBusy(true)
-    await dispatch({ type: 'approval.decide', id: item.id, approve })
+    await dispatch({
+      type: 'approval.decide',
+      id: item.id,
+      approve,
+      ...(delegate && approve ? { confirmDelegation: true } : {}),
+    })
     setBusy(false)
   }
   return (
@@ -81,13 +114,25 @@ export function ApprovalCard({ item, dispatch }: { item: Approval; dispatch: Dis
       <p className="font-medium leading-relaxed whitespace-pre-wrap">
         {describeAction(item.action)}
       </p>
+      {delegate && (
+        <div className="rounded-xl bg-secondary px-3 py-2 text-sm">
+          <p className="font-semibold">{delegate.name}’s role</p>
+          <p className="mt-1 whitespace-pre-wrap text-muted-foreground">{delegate.role}</p>
+        </div>
+      )}
       {item.status === 'pending' && (
         <>
-          <p className="text-xs leading-relaxed text-muted-foreground">
-            {item.action.kind === 'search'
-              ? 'Sends this query to ' + apps[item.action.service] + '. Results are saved here.'
-              : 'This change will be visible to your personal agent.'}
-          </p>
+          {warning ? (
+            <Alert message={warning} />
+          ) : (
+            <p className="text-xs leading-relaxed text-muted-foreground">
+              {item.action.kind === 'search'
+                ? 'Sends this query to ' + apps[item.action.service] + '. Results are saved here.'
+                : delegate
+                  ? 'Allow once to create the task and send its title and the role above to this model. You review the report and mark the task done.'
+                  : 'This change will be visible to your personal agent.'}
+            </p>
+          )}
           <div className="flex gap-2">
             <Button
               disabled={busy}
@@ -98,13 +143,25 @@ export function ApprovalCard({ item, dispatch }: { item: Approval; dispatch: Dis
               <X />
               Deny
             </Button>
-            <Button disabled={busy} className="flex-1" onClick={() => void decide(true)}>
+            <Button
+              disabled={busy || Boolean(warning)}
+              className="flex-1"
+              onClick={() => void decide(true)}
+            >
               <Check />
               Allow once
             </Button>
           </div>
         </>
       )}
+      {task &&
+        (task.work?.approvalId === item.id ? (
+          <TaskItem key={task.id} state={state} dispatch={dispatch} task={task} />
+        ) : archived ? (
+          <Report state={state} work={archived} previous />
+        ) : (
+          <p className="text-muted-foreground">Open Tasks for the latest assignment.</p>
+        ))}
       {item.error && <Alert message={item.error} />}
       {item.results?.length === 0 && <p className="text-muted-foreground">No results found.</p>}
       {item.results?.map((result, index) => (
@@ -136,33 +193,26 @@ function Approvals({ state, dispatch }: Props) {
     <div className="space-y-3">
       {!pending.length && <Empty icon={<Inbox />}>You’re all caught up.</Empty>}
       {pending.map((item) => (
-        <ApprovalCard key={item.id} item={item} dispatch={dispatch} />
+        <ApprovalCard key={item.id} item={item} state={state} dispatch={dispatch} />
       ))}
       {!!previous.length && <h3 className="section-label pt-2">History</h3>}
       {previous.map((item) => (
-        <ApprovalCard key={item.id} item={item} dispatch={dispatch} />
+        <ApprovalCard key={item.id} item={item} state={state} dispatch={dispatch} />
       ))}
     </div>
   )
 }
 
-function PersonalList({ state, dispatch, memory }: Props & { memory: boolean }) {
+function Memories({ state, dispatch }: Props) {
   const [value, set] = useState('')
   const [removing, remove] = useState('')
   const [busy, setBusy] = useState(false)
   async function add() {
     setBusy(true)
-    if (
-      await dispatch(
-        memory ? { type: 'memory.save', text: value } : { type: 'task.create', title: value },
-      )
-    )
-      set('')
+    if (await dispatch({ type: 'memory.save', text: value })) set('')
     setBusy(false)
   }
-  const items = memory
-    ? state.memories
-    : state.tasks.toSorted((a, b) => Number(a.done) - Number(b.done))
+  const items = state.memories
   return (
     <>
       <form
@@ -176,53 +226,25 @@ function PersonalList({ state, dispatch, memory }: Props & { memory: boolean }) 
           className="field h-11"
           value={value}
           required
-          maxLength={memory ? 2000 : 300}
+          maxLength={2000}
           onChange={(e) => set(e.target.value)}
-          placeholder={memory ? 'What should I remember?' : 'Add a task'}
+          placeholder="What should I remember?"
         />
         <Button className="h-11" disabled={!value.trim() || busy}>
-          {memory ? 'Save' : 'Add'}
+          Save
         </Button>
       </form>
       <p className="mb-3 text-xs leading-relaxed text-muted-foreground">
-        {memory
-          ? 'The 25 most recent memories are included in model requests.'
-          : 'Up to 30 open tasks are included in model requests.'}
+        The 25 most recent memories are included in Piteser requests.
       </p>
-      {!items.length && (
-        <Empty icon={memory ? <Notebook /> : <ListChecks />}>
-          {memory ? 'No saved memories yet.' : 'Your task list is empty.'}
-        </Empty>
-      )}
+      {!items.length && <Empty icon={<Notebook />}>No saved memories yet.</Empty>}
       {items.map((item) => {
-        const title = 'text' in item ? item.text : item.title
         return (
           <div
             key={item.id}
             className="flex items-center gap-1 border-t py-2 text-[15px] leading-relaxed"
           >
-            {'done' in item && (
-              <Button
-                variant="ghost"
-                size="icon"
-                aria-label={item.done ? 'Reopen ' + title : 'Complete ' + title}
-                onClick={() => void dispatch({ type: 'task.set', id: item.id, done: !item.done })}
-              >
-                {item.done ? (
-                  <CheckCircle2 className="size-5 text-emerald-600" />
-                ) : (
-                  <Circle className="size-5 text-muted-foreground" />
-                )}
-              </Button>
-            )}
-            <p
-              className={cn(
-                'min-w-0 flex-1 whitespace-pre-wrap',
-                'done' in item && item.done && 'text-muted-foreground line-through',
-              )}
-            >
-              {title}
-            </p>
+            <p className="min-w-0 flex-1 whitespace-pre-wrap">{item.text}</p>
             {removing === item.id ? (
               <div className="flex shrink-0 gap-1">
                 <Button variant="ghost" size="icon" aria-label="Keep" onClick={() => remove('')}>
@@ -230,11 +252,9 @@ function PersonalList({ state, dispatch, memory }: Props & { memory: boolean }) 
                 </Button>
                 <Button
                   variant="destructive"
-                  onClick={() =>
-                    void dispatch({ type: memory ? 'memory.forget' : 'task.delete', id: item.id })
-                  }
+                  onClick={() => void dispatch({ type: 'memory.forget', id: item.id })}
                 >
-                  {memory ? 'Forget' : 'Delete'}
+                  Forget
                 </Button>
               </div>
             ) : (
@@ -242,7 +262,7 @@ function PersonalList({ state, dispatch, memory }: Props & { memory: boolean }) 
                 size="icon"
                 variant="ghost"
                 className="text-muted-foreground"
-                aria-label={'Remove ' + title}
+                aria-label={'Remove ' + item.text}
                 onClick={() => remove(item.id)}
               >
                 <Trash2 />
@@ -367,9 +387,16 @@ function Settings({ state, appearance }: { state: Workspace; appearance: Appeara
       <section>
         <h3 className="section-label mb-2">Personal data</h3>
         <p className="text-sm leading-relaxed text-muted-foreground">
-          Piteser stores your rooms, Board, tasks, memories and approvals on your server. A room’s
-          model receives recent messages, saved memories and open tasks. Connected app results stay
-          out of model requests.
+          Piteser stores your rooms, bots, Board, tasks, memories and approvals on your server.
+          Connected app results stay out of model requests.
+        </p>
+        <p className="mt-2 text-sm leading-relaxed text-muted-foreground">
+          <strong>Chats with Piteser.</strong> A room’s model receives recent messages, saved
+          memories and open tasks.
+        </p>
+        <p className="mt-2 text-sm leading-relaxed text-muted-foreground">
+          <strong>Specialists.</strong> Each bot receives its role and its own room history.
+          Assigned work includes only the task title and the specialist’s role.
         </p>
         <p className="mt-2 text-sm leading-relaxed text-muted-foreground">
           Agents invited to the Board receive the post and relevant comments. Your rooms, tasks and
@@ -404,6 +431,8 @@ function Settings({ state, appearance }: { state: Workspace; appearance: Appeara
 
 export function ToolPanel({
   tool,
+  botId,
+  begin,
   open,
   state,
   dispatch,
@@ -412,11 +441,24 @@ export function ToolPanel({
   choose,
 }: Props & {
   tool: Tool
+  botId: string
+  begin: (id: string) => void
   open: (key: Tool | null) => void
   appearance: Appearance
   selection: Model | undefined
   choose: (value: Model) => void
 }) {
+  if (tool === 'bots' || tool === 'recipients')
+    return (
+      <Bots
+        state={state}
+        dispatch={dispatch}
+        close={() => open(null)}
+        selected={botId}
+        begin={begin}
+        choose={tool === 'recipients'}
+      />
+    )
   const title =
     tools.find((t) => t.key === tool)?.label ??
     (tool === 'settings' ? 'Settings' : 'Choose a model')
@@ -430,8 +472,10 @@ export function ToolPanel({
         <Approvals state={state} dispatch={dispatch} />
       ) : tool === 'search' ? (
         <AppSearch state={state} dispatch={dispatch} review={() => open('approvals')} />
+      ) : tool === 'tasks' ? (
+        <Tasks state={state} dispatch={dispatch} />
       ) : (
-        <PersonalList state={state} dispatch={dispatch} memory={tool === 'memory'} />
+        <Memories state={state} dispatch={dispatch} />
       )}
     </Panel>
   )

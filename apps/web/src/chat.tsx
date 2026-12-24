@@ -4,9 +4,11 @@ import { type Ask, type Model, type ProviderInfo, type Turn, type Workspace } fr
 import { Button, cn, Menu } from '@piteser/ui'
 import { ApprovalCard, tools, type Dispatch, type Tool } from './tools.tsx'
 import { Loading, Orb } from './welcome.tsx'
+import { BotAvatar, coordinator } from './bots.tsx'
 
 const Markdown = lazy(() => import('./markdown.tsx'))
 export function Composer({
+  name,
   selection,
   provider,
   unavailable,
@@ -18,6 +20,7 @@ export function Composer({
   prompt,
   setPrompt,
 }: {
+  name: string
   prompt: string
   setPrompt: (text: string) => void
   selection: Model | undefined
@@ -62,9 +65,9 @@ export function Composer({
         maxLength={16000}
         rows={1}
         ref={input}
-        aria-label="Message Piteser"
+        aria-label={'Message ' + name}
         onChange={(event) => setPrompt(event.currentTarget.value)}
-        placeholder={selection ? 'Message Piteser…' : 'Choose a model to start'}
+        placeholder={selection ? 'Message ' + name + '…' : 'Choose a model to start'}
         className="block w-full resize-none border-none bg-transparent px-2 pt-1 pb-2 leading-6 outline-none placeholder:text-muted-foreground"
         onKeyDown={(e) => {
           if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing && !compact) {
@@ -146,7 +149,7 @@ export function Suggestions({ open }: { open: (key: Tool) => void }) {
   return (
     <div className="suggestions flex flex-wrap justify-center gap-2">
       {tools
-        .filter((item) => item.key !== 'approvals')
+        .filter((item) => item.key !== 'approvals' && item.key !== 'bots')
         .map(({ icon: Icon, key, label }) => (
           <Button
             type="button"
@@ -195,16 +198,18 @@ function CopyButton({ text }: { text: string }) {
   )
 }
 
-export type Streaming = Ask & { reply: string; createdAt: number }
+export type Streaming = Ask & { reply: string; createdAt: number; botName: string }
 
 export function Conversation({
   state,
+  botId,
   turns,
   live,
   dispatch,
   retry,
 }: {
   state: Workspace
+  botId: string
   turns: Turn[] | undefined
   live: Streaming | undefined
   dispatch: Dispatch
@@ -256,9 +261,15 @@ export function Conversation({
                 </p>
                 <div>
                   <div className="mb-2 flex items-center gap-2 text-sm font-semibold">
-                    <Orb className="size-6" />
-                    Piteser
-                    <span className="truncate text-xs font-normal text-muted-foreground">
+                    <BotAvatar
+                      id={botId}
+                      name={turn.botName ?? 'Piteser'}
+                      className="size-6 text-xs"
+                    />
+                    <span className="max-w-[48%] truncate">
+                      {turn.botName ?? (botId === coordinator ? 'Piteser' : 'Specialist')}
+                    </span>
+                    <span className="min-w-0 truncate text-xs font-normal text-muted-foreground">
                       {provider?.label} · {turn.model}
                     </span>
                   </div>
@@ -271,7 +282,7 @@ export function Conversation({
                       Thinking…
                     </div>
                   ) : approval ? (
-                    <ApprovalCard item={approval} dispatch={dispatch} />
+                    <ApprovalCard item={approval} state={state} dispatch={dispatch} />
                   ) : turn.status === 'completed' ? (
                     <div className="prose">
                       <Suspense fallback={<p className="whitespace-pre-wrap">{turn.reply}</p>}>
