@@ -613,6 +613,53 @@ test.describe('Installed Duo with a layout viewport shorter than its display', (
       Object.defineProperty(navigator, 'maxTouchPoints', { value: 5 })
     })
   })
+  test('folding with a keyboard dismisses it without losing the draft or selection', async ({
+    app,
+    page,
+  }) => {
+    await open(page, app)
+    await send(page, 'Check for updates')
+    await expect(button(page, 'Copy reply')).toBeVisible()
+    const input = page.getByRole('textbox', { name: 'Message Piteser' })
+    const draft = 'Please check these dates'
+    await input.fill(draft)
+    for (const [from, typing, width, height] of [
+      [669, 601, 951, 669],
+      [951, 340, 466, 678],
+      [466, 341, 669, 869],
+    ] as const) {
+      await input.focus()
+      await input.evaluate((node: HTMLTextAreaElement) => node.setSelectionRange(7, 12))
+      await page.setViewportSize({ width: from, height: typing })
+      await expect(input).toBeFocused()
+      await expect(page.locator('html')).toHaveAttribute('data-keyboard', '')
+      // Pinching while typing changes visual width and scale only.
+      await page.evaluate(() => {
+        const vv = window.visualViewport!
+        Object.defineProperty(vv, 'scale', { value: 2, configurable: true })
+        Object.defineProperty(vv, 'width', { value: vv.width / 2, configurable: true })
+        vv.dispatchEvent(new Event('resize'))
+        Reflect.deleteProperty(vv, 'scale')
+        Reflect.deleteProperty(vv, 'width')
+        vv.dispatchEvent(new Event('resize'))
+      })
+      await expect(input).toBeFocused()
+      await page.setViewportSize({ width, height })
+      await expect(input).not.toBeFocused()
+      await expect(input).toHaveValue(draft)
+      expect(
+        await input.evaluate((node: HTMLTextAreaElement) =>
+          node.value.slice(node.selectionStart, node.selectionEnd),
+        ),
+      ).toBe('check')
+      await expect(page.locator('html')).not.toHaveAttribute('data-keyboard', '')
+      await expect(page.locator('main > header')).toBeInViewport({ ratio: 1 })
+      await expect(button(page, 'Send message')).toBeInViewport({ ratio: 1 })
+    }
+    await button(page, 'Send message').tap()
+    await expect(page.getByRole('article')).toHaveCount(2)
+    await expect(page.getByRole('article').last()).toContainText(draft)
+  })
   test('a fresh install clears its keyboard and fits the cover after rotating', async ({
     app,
     page,
