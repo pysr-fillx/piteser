@@ -52,7 +52,7 @@ export function PrimaryNav({
           key={id}
           variant="ghost"
           aria-current={section === id ? 'page' : undefined}
-          className="h-14 flex-col gap-1 rounded-2xl text-xs text-muted-foreground aria-[current=page]:bg-accent aria-[current=page]:font-semibold aria-[current=page]:text-foreground"
+          className="text-muted-foreground aria-[current=page]:bg-accent aria-[current=page]:font-semibold aria-[current=page]:text-foreground"
           onClick={() => navigate(id)}
         >
           <span className="relative">
@@ -195,6 +195,10 @@ export function EditRoom({
   )
 }
 
+function preview(room: ThreadSummary) {
+  return room.preview?.replace(/(\*\*|__|~~|`)(.+?)\1/g, '$2') || sourceLabel[room.source]
+}
+
 function time(stamp: number) {
   const date = new Date(stamp)
   return date.toDateString() === new Date().toDateString()
@@ -211,7 +215,7 @@ function Avatar({ room }: { room: ThreadSummary }) {
       <img
         src="/orb.svg"
         alt=""
-        className="room-avatar block size-11"
+        className="room-avatar block"
         style={{ filter: 'hue-rotate(' + hue + 'deg)' }}
       />
       <span className="absolute inset-0 flex items-center justify-center gap-1.5">
@@ -388,7 +392,7 @@ export function Sidebar({
                         <Avatar room={room} />
                         <span className="min-w-0 flex-1">
                           <span className="flex items-center gap-2">
-                            <span className="room-title min-w-0 flex-1 truncate text-[15px] font-semibold tracking-tight">
+                            <span className="room-title min-w-0 flex-1 truncate font-semibold tracking-tight">
                               {room.title}
                             </span>
                             <time
@@ -398,8 +402,8 @@ export function Sidebar({
                               {time(room.updatedAt)}
                             </time>
                           </span>
-                          <span className="room-preview mt-0.5 block truncate text-[13px] text-muted-foreground">
-                            {room.source !== 'web' && (
+                          <span className="room-preview mt-0.5 block truncate text-muted-foreground">
+                            {room.source !== 'web' && (unsent || room.running || room.preview) && (
                               <span className="font-medium">{sourceLabel[room.source]} · </span>
                             )}
                             {unsent ? (
@@ -410,7 +414,7 @@ export function Sidebar({
                             ) : room.running ? (
                               'Thinking…'
                             ) : (
-                              room.preview || sourceLabel[room.source]
+                              preview(room)
                             )}
                           </span>
                         </span>

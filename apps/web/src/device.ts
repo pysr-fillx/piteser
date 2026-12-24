@@ -89,26 +89,43 @@ export function useViewport() {
   useEffect(() => {
     const viewport = window.visualViewport
     if (!viewport) return
+    const installed = ios && standalone()
+    const root = document.documentElement
+    root.toggleAttribute('data-home-screen', installed)
+    let width = window.innerWidth
+    let restingHeight = viewport.height
     const update = () => {
       if (viewport.scale !== 1) return
-      // Keep the layout stable across a touch that blurs the input before
-      // iOS delivers its click. Only restore it as the keyboard retracts.
-      // Safari may shrink innerHeight along with the visual viewport.
-      document.documentElement.toggleAttribute('data-low-height', viewport.height < 350)
-      const style = document.documentElement.style
-      style.setProperty('--viewport-height', viewport.height + 'px')
-      style.setProperty('--viewport-top', viewport.offsetTop + 'px')
-      style.setProperty(
-        '--keyboard-inset',
-        window.innerHeight - viewport.height > 120 ? '0px' : 'env(safe-area-inset-bottom, 0px)',
-      )
+      // Do not change this layout on blur. Safari may dismiss the keyboard
+      // between pointerdown and click, and can shrink both heights together.
+      const short = viewport.height < 350
+      const occluded = Math.max(window.innerHeight, root.clientHeight) - viewport.height > 120
+      // Installed iOS can shrink both viewports together and overlay a 58px
+      // keyboard toolbar. Screen dimensions can stay stale after unfolding,
+      // so compare to this window's resting height at the current width.
+      if (width !== window.innerWidth || !document.activeElement?.matches('textarea, input')) {
+        width = window.innerWidth
+        restingHeight = viewport.height
+      }
+      const accessory = installed && !occluded && restingHeight - viewport.height > 120
+      root.toggleAttribute('data-low-height', short)
+      // 100lvh can extend beyond an installed WebKit window's hit-test area.
+      root.style.setProperty('--viewport-height', viewport.height + 'px')
+      root.style.setProperty('--viewport-top', viewport.offsetTop + 'px')
+      root.style.setProperty('--keyboard-inset', accessory ? '60px' : occluded ? '0px' : '')
     }
     update()
     viewport.addEventListener('resize', update)
     viewport.addEventListener('scroll', update)
+    window.addEventListener('resize', update)
+    window.addEventListener('pageshow', update)
+    document.addEventListener('visibilitychange', update)
     return () => {
       viewport.removeEventListener('resize', update)
       viewport.removeEventListener('scroll', update)
+      window.removeEventListener('resize', update)
+      window.removeEventListener('pageshow', update)
+      document.removeEventListener('visibilitychange', update)
     }
   }, [])
 }

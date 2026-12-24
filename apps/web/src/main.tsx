@@ -161,6 +161,7 @@ function Desk({
   offline: boolean
 }) {
   const compact = useMedia('(max-width: 759px)')
+  const inlineComposer = useMedia('(min-width: 550px)')
   const [collapsed, collapse] = useState(false)
   const [view, setView] = useState<View>(() => lastView(compact))
   const [tool, open] = useState<Tool | null>(null)
@@ -351,7 +352,7 @@ function Desk({
       {sidebar && rooms}
       <main className={cn('flex h-full min-h-0 min-w-0 flex-1 flex-col', chat && 'desk')}>
         {chat ? (
-          <header className="flex h-16 shrink-0 items-center gap-1 px-2">
+          <header className="reading-column flex h-[60px] shrink-0 items-center gap-1">
             {compact ? (
               <Button
                 variant="ghost"
@@ -367,7 +368,7 @@ function Desk({
             <h1
               className={cn(
                 'min-w-0 flex-1 truncate tracking-tight',
-                compact ? 'text-[17px] font-semibold' : 'pl-2 text-[15px] font-medium',
+                compact ? 'text-[17px] font-semibold' : 'text-base font-medium',
               )}
             >
               {summary?.title ?? live?.prompt ?? 'New chat'}
@@ -414,10 +415,12 @@ function Desk({
                   Connect a model on your server to start chatting. Tasks and memory are ready.
                 </p>
               )}
-              {!compact && <div className="mt-7 w-full">{composer}</div>}
-              <Suggestions open={open} />
+              {inlineComposer && <div className="mt-7 w-full">{composer}</div>}
+              <Suggestions open={openChatTool} />
             </div>
-            {compact && <div className="composer-wrap reading-column mx-auto">{composer}</div>}
+            {!inlineComposer && (
+              <div className="composer-wrap reading-column mx-auto">{composer}</div>
+            )}
           </div>
         ) : (
           <>

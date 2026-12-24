@@ -11,7 +11,7 @@
 .model-rail::-webkit-scrollbar {
   display: none;
 }
-@media (max-width: 759px) {
+@media (max-width: 549px) {
   .model-picker {
     height: min(544px, max(112px, var(--available) - 106px));
   }

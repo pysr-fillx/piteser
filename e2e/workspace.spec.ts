@@ -245,6 +245,8 @@ test('the Duo cover keeps the input and send control on one row with the keyboar
   await expect(button(page, 'Back to Rooms')).toBeHidden()
   await input.fill('Show my tasks')
   const send = button(page, 'Send message')
+  // Wait for WebKit to reflow the textarea after its content changes.
+  await expect.poll(async () => (await input.boundingBox())?.width).toBeGreaterThan(195)
   const entry = await input.boundingBox()
   const action = await send.boundingBox()
   expect(entry).toBeTruthy()
@@ -403,6 +405,143 @@ test('a reconnect refreshes channel availability without a workspace revision ch
   await expect(channel('Telegram')).toContainText('Off in this process')
 })
 
+test('Duo chat aligns both speakers and composer across unfolding, rotation and keyboard changes', async ({
+  page,
+  app,
+}) => {
+  await page.setViewportSize({ width: 466, height: 678 })
+  await page.emulateMedia({ colorScheme: 'dark' })
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, 'standalone', { value: true })
+    Object.defineProperty(navigator, 'platform', { value: 'MacIntel' })
+    Object.defineProperty(navigator, 'maxTouchPoints', { value: 5 })
+  })
+  await open(page, app)
+  for (const title of [
+    'Confirm which two teams will try the first version.',
+    'Send the welcome message and check instructions on a small screen.',
+    'Schedule a short check-in with the volunteers.',
+    'Prepare a feedback form for each participant.',
+    'Write down the decisions before the rollout.',
+  ]) {
+    const response = await page.request.post(app.origin + '/api/commands', {
+      headers: { Origin: app.origin },
+      data: { requestId: crypto.randomUUID(), command: { type: 'task.create', title } },
+    })
+    expect(response.ok()).toBe(true)
+  }
+  await send(page, 'What should we finish before the pilot?')
+  await expect(page.getByRole('article').getByRole('listitem')).toHaveCount(5, { timeout: 10000 })
+  const composer = page.getByRole('textbox', { name: 'Message Piteser' })
+  const draft = 'Keep this across both rotations'
+  await composer.fill(draft)
+  // WebKit can publish a delayed viewport event as the display rotates.
+  // Keep the simulated hardware inset in force through that event.
+  await page.addStyleTag({
+    content: `
+      :root { --bottom:34px; --right:84px; }
+      @media (width:669px) { :root { --top:82px !important; --right:0px !important; } }
+    `,
+  })
+  for (const [width, height, top, right] of [
+    [466, 678, 0, 84],
+    [951, 669, 0, 84],
+    [669, 951, 82, 0],
+    [951, 669, 0, 84],
+    [466, 678, 0, 84],
+  ] as const) {
+    await page.setViewportSize({ width, height })
+    await expect(button(page, width === 951 ? 'Close sidebar' : 'Back to Rooms')).toBeVisible()
+    await expect(page.locator('#root')).toHaveCSS('padding-right', right + 'px')
+    await expect(page.locator('#root')).toHaveCSS('height', height + 'px')
+    await expect(composer).toHaveValue(draft)
+    const layout = await page.evaluate(() => {
+      const rect = (selector: string) => document.querySelector(selector)!.getBoundingClientRect()
+      const composer = rect('.composer')
+      const bubble = rect('article > p')
+      const reply = rect('article .prose')
+      const header = rect('main > header')
+      const sidebar = document.querySelector('.sidebar')?.getBoundingClientRect()
+      return {
+        start: sidebar?.right ?? 0,
+        top: header.top,
+        bottom: composer.bottom,
+        left: composer.left,
+        right: composer.right,
+        bubbleLeft: bubble.left,
+        leftEdges: [header.left, reply.left],
+        rightEdges: [header.right, reply.right, bubble.right],
+        width: document.body.scrollWidth,
+      }
+    })
+    expect(layout.width).toBeLessThanOrEqual(width)
+    expect(layout.top).toBeGreaterThanOrEqual(top)
+    expect(layout.bottom).toBeLessThanOrEqual(height - 34)
+    expect(layout.bottom).toBeGreaterThanOrEqual(height - 48)
+    expect(layout.left - layout.start).toBeGreaterThanOrEqual(12)
+    expect(layout.left - layout.start).toBeLessThanOrEqual(54)
+    expect(layout.left - layout.start).toBeCloseTo(width - right - layout.right, 0)
+    expect(layout.bubbleLeft).toBeGreaterThan(layout.left)
+    for (const edge of layout.leftEdges) expect(edge).toBeCloseTo(layout.left, 0)
+    for (const edge of layout.rightEdges) expect(edge).toBeCloseTo(layout.right, 0)
+    if (width === 669) {
+      await button(page, 'Choose a model').click()
+      const picker = (await page.getByRole('dialog').boundingBox())!
+      expect(picker.width).toBeLessThanOrEqual(520)
+      expect(picker.x * 2 + picker.width).toBeCloseTo(width, 0)
+      await closePanel(page)
+      await composer.focus()
+      await page.evaluate(() => {
+        Object.defineProperty(window.visualViewport, 'height', { value: 410, configurable: true })
+        window.visualViewport?.dispatchEvent(new Event('resize'))
+      })
+      await expect(page.locator('#root')).toHaveCSS('height', '410px')
+      const action = (await button(page, 'Send message').boundingBox())!
+      expect(action.y + action.height).toBeLessThanOrEqual(410)
+      await expect(composer).toHaveValue(draft)
+      await composer.blur()
+      await page.evaluate(() => {
+        Reflect.deleteProperty(window.visualViewport!, 'height')
+        window.dispatchEvent(new Event('pageshow'))
+      })
+      await expect(page.locator('#root')).toHaveCSS('height', '951px')
+      const restored = (await page.locator('.composer').boundingBox())!
+      expect(951 - restored.y - restored.height).toBeGreaterThanOrEqual(34)
+      expect(951 - restored.y - restored.height).toBeLessThanOrEqual(48)
+    }
+  }
+})
+
+test('Board notifications open the list and leave an open draft intact', async ({ app, page }) => {
+  await open(page, app)
+  const notify = () =>
+    page.evaluate(() =>
+      navigator.serviceWorker.dispatchEvent(
+        new MessageEvent('message', { data: { open: 'board' } }),
+      ),
+    )
+  await notify()
+  await button(page, 'New post').click()
+  const title = page.getByLabel('Title', { exact: true })
+  await title.fill('Pilot review')
+  await page.getByLabel('Post body').fill('What did we learn?')
+  await notify()
+  await expect(title).toHaveValue('Pilot review')
+  await button(page, 'Publish post').click()
+  await expect(button(page, 'Back to Board')).toBeVisible()
+  await notify()
+  await expect(button(page, 'New post')).toBeVisible()
+  await button(page, 'Pilot review').click()
+  await expect(button(page, 'Back to Board')).toBeVisible()
+  await button(page, 'Rooms').click()
+  await page.goto('about:blank')
+  await page.goto(app.origin + '/#board')
+  await expect(button(page, 'New post')).toBeVisible()
+  await expect(button(page, 'Pilot review')).toBeVisible()
+  await expect(page).toHaveURL(app.origin + '/')
+  expect(await page.evaluate(() => sessionStorage.getItem('discussion'))).toBeNull()
+})
+
 test('rooms remember their exact route and block sending if that route becomes unavailable', async ({
   app,
   page,
@@ -457,4 +596,84 @@ test('rooms remember their exact route and block sending if that route becomes u
   await button(page, 'Disconnect').click()
   await expect(page.getByLabel('One-time code')).toBeVisible()
   await expect.poll(() => page.evaluate(() => sessionStorage.getItem('room-models'))).toBeNull()
+})
+
+test.describe('Installed Duo with a layout viewport shorter than its display', () => {
+  test.use({
+    viewport: { width: 669, height: 869 },
+    screen: { width: 669, height: 951 },
+    hasTouch: true,
+    isMobile: true,
+    colorScheme: 'dark',
+  })
+  test('the status bar is counted once and all controls fit the installed viewport', async ({
+    app,
+    page,
+  }) => {
+    await page.addInitScript(() => {
+      Object.defineProperty(navigator, 'standalone', { value: true })
+      Object.defineProperty(navigator, 'platform', { value: 'MacIntel' })
+      Object.defineProperty(navigator, 'maxTouchPoints', { value: 5 })
+    })
+    await open(page, app)
+    // Playwright maps all viewport units to the same size. In an installed
+    // iOS app 100lvh includes the status bar while 100dvh excludes it.
+    await expect(page.locator('meta[name="apple-mobile-web-app-status-bar-style"]')).toHaveCount(0)
+    await expect(page.locator('html')).toHaveCSS('--expanded-height', '100lvh')
+    await page.addStyleTag({
+      content: ':root { --top:82px; --bottom:34px; --expanded-height:951px; }',
+    })
+    await send(page, 'Check the release notes')
+    await expect(button(page, 'Copy reply')).toBeVisible()
+    await expect(page.locator('#root')).toHaveCSS('padding-top', '82px')
+    const frame = await page.evaluate(() => ({
+      screen: screen.height,
+      layout: document.documentElement.clientHeight,
+      header: document.querySelector('main > header')!.getBoundingClientRect().top,
+      gap:
+        visualViewport!.height -
+        document.querySelector('.composer')!.getBoundingClientRect().bottom,
+    }))
+    expect(frame.screen).toBe(951)
+    expect(frame.layout).toBe(869)
+    expect(frame.header).toBe(82)
+    // The other 82px at the physical bottom are outside WebKit's hit area.
+    expect(frame.gap).toBeGreaterThanOrEqual(6)
+    expect(frame.gap).toBeLessThanOrEqual(12)
+    const input = page.getByRole('textbox', { name: 'Message Piteser' })
+    await input.fill('Confirm the dates')
+    await page.evaluate(() => {
+      // The Screen API can still report the folded cover after unfolding.
+      Object.defineProperty(screen, 'width', { value: 466, configurable: true })
+      Object.defineProperty(screen, 'height', { value: 678, configurable: true })
+      // The software keyboard shrinks both heights. The floating Done bar
+      // covers the bottom 58px of the remaining viewport.
+      const height = { value: 601, configurable: true }
+      Object.defineProperty(window, 'innerHeight', height)
+      Object.defineProperty(document.documentElement, 'clientHeight', height)
+      Object.defineProperty(window.visualViewport, 'height', height)
+      document.documentElement.style.setProperty('--expanded-height', '601px')
+      window.visualViewport?.dispatchEvent(new Event('resize'))
+    })
+    await expect(page.locator('#root')).toHaveCSS('height', '601px')
+    const composer = (await page.locator('.composer').boundingBox())!
+    expect(composer.y + composer.height).toBeLessThanOrEqual(543)
+    expect(composer.y + composer.height).toBeGreaterThanOrEqual(525)
+    await button(page, 'Send message').click()
+    await page.evaluate(() => {
+      Reflect.deleteProperty(window, 'innerHeight')
+      Reflect.deleteProperty(document.documentElement, 'clientHeight')
+      Reflect.deleteProperty(window.visualViewport!, 'height')
+      document.documentElement.style.removeProperty('--expanded-height')
+      window.visualViewport?.dispatchEvent(new Event('resize'))
+    })
+    await expect(button(page, 'Copy reply')).toHaveCount(2)
+    await expect(button(page, 'Send message')).toBeInViewport({ ratio: 1 })
+    await button(page, 'Back to Rooms').click()
+    for (const label of ['Board', 'Tools', 'Rooms']) {
+      await expect(button(page, label)).toBeInViewport({ ratio: 1 })
+      await button(page, label).click()
+      await expect(button(page, label)).toHaveAttribute('aria-current', 'page')
+    }
+  })
 })

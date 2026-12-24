@@ -35,15 +35,30 @@
   --border: #e5e5e9;
   --sidebar: #fafafa;
   --destructive: #c2313d;
+  --expanded-height: 100lvh;
   --viewport-height: 100dvh;
   --viewport-top: 0px;
   --top: env(safe-area-inset-top, 0px);
   --left: env(safe-area-inset-left, 0px);
   --right: env(safe-area-inset-right, 0px);
-  --keyboard-inset: env(safe-area-inset-bottom, 0px);
+  --bottom: env(safe-area-inset-bottom, 0px);
+  --keyboard-inset: var(--bottom);
   --available: calc(var(--viewport-height) - var(--top) - var(--keyboard-inset));
   color-scheme: light;
   -webkit-text-size-adjust: 100%;
+}
+/* WebKit can reserve another status-bar-sized strip below older Home Screen
+   installs. Fill the document, but only put controls inside the visible frame.
+   The reserved strip already clears the home indicator (WebKit 313800). */
+:root[data-home-screen],
+:root[data-home-screen] body {
+  height: var(--expanded-height);
+}
+:root[data-home-screen] {
+  --keyboard-inset: max(
+    0px,
+    var(--bottom) - clamp(0px, var(--expanded-height) - var(--viewport-height), var(--top))
+  );
 }
 :root.dark {
   --background: #141416;
@@ -117,14 +132,40 @@
   .hero-orb {
     filter: drop-shadow(0 6px 14px #899bff26);
   }
+  /* Align the title, both speakers and the composer to the same edges.
+     Container units follow the available chat pane after fitting the sidebar. */
   .reading-column {
-    width: min(calc(100% - 36px), 692px);
+    --gutter: clamp(14px, 4cqw, 24px);
+    width: min(calc(100% - 2 * var(--gutter)), 668px);
+    margin-inline: auto;
+  }
+  header.reading-column {
+    & > button:first-child {
+      margin-left: -12px;
+    }
+    & > button:last-child {
+      margin-right: -12px;
+    }
+  }
+  .reading-column .prose {
+    font-size: 16px;
+    line-height: 1.6;
   }
   .sidebar {
     width: clamp(288px, 27vw, 356px);
     flex-shrink: 0;
     background: var(--sidebar);
     border-right: 1px solid var(--border);
+  }
+  .room-avatar {
+    width: 44px;
+    height: 44px;
+  }
+  .room-title {
+    font-size: 15px;
+  }
+  .room-preview {
+    font-size: 13px;
   }
   .desk {
     container-type: inline-size;
@@ -158,10 +199,13 @@
       0 8px 32px #1315250b;
   }
   .composer textarea {
-    max-height: min(26dvh, 176px);
+    max-height: min(calc(var(--available) * 0.28), 176px);
   }
   .composer-wrap {
-    padding-block: 6px 22px;
+    padding-block: 6px max(8px, calc(18px - var(--keyboard-inset)));
+  }
+  :root[data-home-screen] .composer-wrap {
+    padding-bottom: 8px;
   }
   .notice {
     left: calc((100% + var(--left) - var(--right)) / 2);
@@ -254,7 +298,7 @@
     border: 1px solid var(--border);
     text-align: left;
   }
-  @media (max-width: 759px) {
+  @media (max-width: 549px) {
     .start-content {
       justify-content: space-between;
       padding-block: 0;
@@ -284,7 +328,6 @@
       border-radius: 24px;
     }
     .composer-wrap {
-      width: calc(100% - 24px);
       padding-bottom: max(8px, calc(14px - var(--keyboard-inset)));
     }
     .panel {
@@ -298,20 +341,39 @@
       border-radius: 26px 26px 0 0;
       animation: slide-up 0.22s ease-out;
     }
+  }
+  /* Center a single pane on portrait foldables. */
+  @media (min-width: 550px) and (max-width: 759px) {
+    #root > main {
+      margin-inline: auto;
+      max-width: 620px;
+    }
+    .start-content {
+      justify-content: safe center;
+      padding-block: 20px clamp(30px, 8vh, 80px);
+    }
+    .start-inner h2 {
+      font-size: 36px;
+    }
+    .panel {
+      width: min(512px, calc(100% - var(--left) - var(--right) - 32px));
+    }
+  }
+  @media (max-width: 759px) {
     .sidebar {
       flex: 1;
       background: var(--background);
       border: 0;
       width: 100%;
     }
-    .room-avatar {
+    .room-list .room-avatar {
       width: 48px;
       height: 48px;
     }
-    .room-title {
+    .room-list .room-title {
       font-size: 16px;
     }
-    .room-preview {
+    .room-list .room-preview {
       font-size: 14px;
     }
     .room-list section > div + div {
@@ -369,12 +431,41 @@
 /* On the Duo cover, Safari and the software keyboard can leave less than
    200 CSS pixels for the page. Put the composer controls on one row. */
 @layer utilities {
-  :root[data-low-height] .sidebar:has(input:focus) > header,
-  :root[data-low-height] main:has(.sidebar input:focus) > .primary-nav {
+  .primary-nav button {
+    flex-direction: column;
+    gap: 4px;
+    height: 56px;
+    font-size: 12px;
+    border-radius: 16px;
+  }
+  @media (min-width: 550px) and (max-width: 759px) {
+    main > .primary-nav {
+      margin: 8px auto 10px;
+      width: min(400px, 100% - 24px);
+      padding: 5px;
+      border: 1px solid var(--border);
+      border-radius: 28px;
+      background: var(--secondary);
+      & button {
+        flex-direction: row;
+        gap: 8px;
+        height: 46px;
+        font-size: 14px;
+        border-radius: 24px;
+      }
+      & button[aria-current='page'] {
+        background: var(--background);
+        box-shadow: 0 1px 5px #12122514;
+      }
+    }
+  }
+  :root[data-low-height] main .sidebar:has(input[type='search']) > header,
+  :root[data-low-height] main:has(.sidebar input[type='search']) > .primary-nav {
     display: none;
   }
   :root[data-low-height] .desk {
     & > header,
+    & .route-warning,
     & .start-inner > :is(.hero-orb, h2, .suggestions) {
       display: none;
     }

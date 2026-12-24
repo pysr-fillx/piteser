@@ -231,6 +231,7 @@ export function Conversation({
     if (!target || scrolled) return
     const observer = new ResizeObserver(bottom)
     observer.observe(target)
+    if (pane.current) observer.observe(pane.current)
     return () => observer.disconnect()
   }, [scrolled, Boolean(last)])
   if (!last) return <Loading {...(retry ? { retry } : {})} />
@@ -244,13 +245,13 @@ export function Conversation({
           setScrolled(scrollHeight - scrollTop - clientHeight > 80)
         }}
       >
-        <div className="reading-column mx-auto space-y-6 pt-5 pb-6">
+        <div className="reading-column space-y-6 pt-3 pb-4">
           {messages.map((turn) => {
             const approval = state.approvals.find((a) => a.id === turn.approvalId)
             const provider = state.providers.find((p) => p.id === turn.provider)
             return (
-              <article key={turn.id} className="space-y-6">
-                <p className="ml-auto w-fit max-w-[88%] rounded-[22px] rounded-br-md bg-secondary px-4 py-2.5 text-[15px] leading-relaxed whitespace-pre-wrap">
+              <article key={turn.id} className="space-y-5">
+                <p className="ml-auto w-fit max-w-[84%] rounded-[22px] rounded-br-md bg-secondary px-4 py-2.5 text-base leading-relaxed whitespace-pre-wrap">
                   {turn.prompt}
                 </p>
                 <div>
@@ -283,7 +284,7 @@ export function Conversation({
                   ) : (
                     <p
                       className={cn(
-                        'text-[15px] leading-relaxed whitespace-pre-wrap',
+                        'text-base leading-relaxed whitespace-pre-wrap',
                         turn.status === 'failed' && 'text-destructive',
                       )}
                     >
