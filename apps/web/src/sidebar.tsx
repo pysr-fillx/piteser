@@ -20,6 +20,7 @@ import {
 import type { ThreadSummary, Workspace } from '@piteser/core'
 import { Button, cn, Menu, Panel } from '@piteser/ui'
 import { Orb } from './welcome.tsx'
+import { BotAvatar, BotShortcuts, botDraft, coordinator } from './bots.tsx'
 import { type Dispatch, type Tool, tools, sourceLabel } from './tools.tsx'
 
 export type Section = 'rooms' | 'board' | 'tools'
@@ -196,7 +197,7 @@ export function EditRoom({
 }
 
 function preview(room: ThreadSummary) {
-  return room.preview?.replace(/(\*\*|__|~~|`)(.+?)\1/g, '$2') || sourceLabel[room.source]
+  return room.preview?.replace(/(\*\*|__|~~|`)(.+?)\1/g, '$2') || 'No messages yet'
 }
 
 function time(stamp: number) {
@@ -206,30 +207,11 @@ function time(stamp: number) {
     : date.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })
 }
 
-function Avatar({ room }: { room: ThreadSummary }) {
-  // A stable tint keeps a room recognizable after a rename.
-  let hue = 0
-  for (const char of room.id) hue = (hue * 31 + char.charCodeAt(0)) % 360
-  return (
-    <span className="relative shrink-0" aria-hidden>
-      <img
-        src="/orb.svg"
-        alt=""
-        className="room-avatar block"
-        style={{ filter: 'hue-rotate(' + hue + 'deg)' }}
-      />
-      <span className="absolute inset-0 flex items-center justify-center gap-1.5">
-        <span className="h-2 w-[3px] rounded-full bg-black/75" />
-        <span className="h-2 w-[3px] rounded-full bg-black/75" />
-      </span>
-    </span>
-  )
-}
-
 export function Sidebar({
   state,
   active,
   select,
+  begin,
   open,
   close,
   compact,
@@ -241,6 +223,7 @@ export function Sidebar({
   state: Workspace
   active: string
   select: (id: string) => void
+  begin: (id: string) => void
   open: Open
   close: () => void
   compact: boolean
@@ -250,20 +233,29 @@ export function Sidebar({
 }) {
   const [filter, set] = useState('')
   const query = filter.trim().toLowerCase()
+  const names = new Map(state.bots.map((b) => [b.id, b.name]))
+  const recipient = (room: ThreadSummary) =>
+    names.get(room.botId ?? coordinator) ?? room.botName ?? 'Removed bot'
   const rooms = state.threads
     .filter((room) =>
-      [room.title, room.preview, sourceLabel[room.source], drafts[room.id]].some((item) =>
-        item?.toLowerCase().includes(query),
-      ),
+      [
+        room.title,
+        room.preview,
+        recipient(room),
+        room.source !== 'web' ? sourceLabel[room.source] : '',
+        drafts[room.id],
+      ].some((item) => item?.toLowerCase().includes(query)),
     )
     .toSorted((a, b) => b.updatedAt - a.updatedAt)
   const grouped = [
     { label: 'Pinned', items: rooms.filter((room) => room.pinned) },
     { label: 'Recent', items: rooms.filter((room) => !room.pinned) },
   ]
-  const draft = drafts['']?.trim()
-  const empty = !state.threads.length && !draft
-  const showDraft = draft && ('new chat ' + draft).toLowerCase().includes(query)
+  const pendingDrafts = state.bots.filter((b) => drafts[botDraft(b.id)]?.trim())
+  const empty = !state.threads.length && !pendingDrafts.length
+  const results = pendingDrafts.filter((b) =>
+    ('new chat ' + b.name + ' ' + drafts[botDraft(b.id)]).toLowerCase().includes(query),
+  )
   return (
     <aside className="sidebar flex min-h-0 flex-col" aria-label="Chat rooms">
       <header className="flex shrink-0 items-center gap-1 px-3 py-2">
@@ -289,7 +281,7 @@ export function Sidebar({
           </Button>
         ) : (
           !empty && (
-            <Button size="icon" aria-label="New chat" onClick={() => select('')}>
+            <Button size="icon" aria-label="New chat" onClick={() => begin(coordinator)}>
               <SquarePen className="size-5" />
             </Button>
           )
@@ -298,7 +290,7 @@ export function Sidebar({
       {!compact && (
         <div className="flex items-center justify-between px-4 pt-2 pb-3">
           <h2 className="text-2xl font-semibold tracking-tight">Rooms</h2>
-          <Button className="h-10 rounded-full" onClick={() => select('')}>
+          <Button className="h-10 rounded-full" onClick={() => begin(coordinator)}>
             <SquarePen />
             New chat
           </Button>
@@ -317,6 +309,9 @@ export function Sidebar({
           />
         </div>
       )}
+      {!query && (
+        <BotShortcuts bots={state.bots} drafts={drafts} begin={begin} manage={() => open('bots')} />
+      )}
       <div className="room-list min-h-0 flex-1 overflow-y-auto overscroll-contain px-2 pb-3">
         {empty ? (
           compact ? (
@@ -326,7 +321,7 @@ export function Sidebar({
               <p className="mt-2 text-sm text-muted-foreground">
                 Your conversations will appear here.
               </p>
-              <Button size="lg" className="mt-6 rounded-full" onClick={() => select('')}>
+              <Button size="lg" className="mt-6 rounded-full" onClick={() => begin(coordinator)}>
                 New chat
                 <ArrowRight className="size-5" />
               </Button>
@@ -338,7 +333,7 @@ export function Sidebar({
           )
         ) : (
           !rooms.length &&
-          !showDraft && (
+          !results.length && (
             <p
               role="status"
               className="flex flex-col items-center gap-3 px-2 py-8 text-center text-sm text-muted-foreground"
@@ -348,21 +343,24 @@ export function Sidebar({
             </p>
           )
         )}
-        {showDraft && (
+        {results.map((b) => (
           <button
+            key={b.id}
             className="flex w-full items-center gap-3 rounded-2xl px-2 py-3 text-left hover:bg-accent"
-            onClick={() => select('')}
-            aria-label="Resume draft"
+            onClick={() => begin(b.id)}
+            aria-label={'Resume draft with ' + b.name}
           >
             <span className="grid size-11 shrink-0 place-items-center rounded-full bg-accent">
               <Pencil className="size-5" />
             </span>
             <span className="min-w-0">
-              <span className="block text-sm font-semibold">New chat</span>
-              <span className="block truncate text-sm text-muted-foreground">{draft}</span>
+              <span className="block truncate text-sm font-semibold">New chat · {b.name}</span>
+              <span className="block truncate text-sm text-muted-foreground">
+                {drafts[botDraft(b.id)]}
+              </span>
             </span>
           </button>
-        )}
+        ))}
         {grouped.map(
           ({ label, items }) =>
             items.length > 0 && (
@@ -389,7 +387,11 @@ export function Sidebar({
                         aria-label={'Open room ' + room.title}
                         aria-current={selected ? 'page' : undefined}
                       >
-                        <Avatar room={room} />
+                        <BotAvatar
+                          id={room.botId ?? coordinator}
+                          name={recipient(room)}
+                          className="room-avatar shrink-0"
+                        />
                         <span className="min-w-0 flex-1">
                           <span className="flex items-center gap-2">
                             <span className="room-title min-w-0 flex-1 truncate font-semibold tracking-tight">
@@ -403,9 +405,8 @@ export function Sidebar({
                             </time>
                           </span>
                           <span className="room-preview mt-0.5 block truncate text-muted-foreground">
-                            {room.source !== 'web' && (unsent || room.running || room.preview) && (
-                              <span className="font-medium">{sourceLabel[room.source]} · </span>
-                            )}
+                            <span className="font-medium">{recipient(room)} · </span>
+                            {room.source !== 'web' && <span>{sourceLabel[room.source]} · </span>}
                             {unsent ? (
                               <>
                                 <span className="font-medium text-destructive">Draft · </span>
@@ -449,6 +450,7 @@ export function WorkspaceTools({
 }) {
   const openTasks = state.tasks.filter((item) => !item.done).length
   const descriptions = {
+    bots: state.bots.length + ' bots · Manage roles and models',
     tasks: openTasks ? openTasks + ' open' : 'Plan and track your work',
     memory: state.memories.length
       ? state.memories.length + ' saved'
@@ -457,6 +459,7 @@ export function WorkspaceTools({
     search: 'Search your connected apps',
   }
   const colors = {
+    bots: 'bg-rose-500/10 text-rose-600 dark:text-rose-300',
     tasks: 'bg-blue-500/10 text-blue-600 dark:text-blue-300',
     memory: 'bg-violet-500/10 text-violet-600 dark:text-violet-300',
     approvals: 'bg-amber-500/15 text-amber-700 dark:text-amber-300',

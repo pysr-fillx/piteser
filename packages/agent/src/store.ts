@@ -3,6 +3,7 @@ import { mkdirSync, chmodSync } from 'node:fs'
 import { join } from 'node:path'
 import {
   approval,
+  bot,
   discussion,
   discussionSummary,
   memory,
@@ -10,15 +11,17 @@ import {
   thread,
   threadSummary,
   type Approval,
+  type Bot,
   type Discussion,
   type Task,
   type Memory,
   type Thread,
 } from '@piteser/core'
 
-const schemas = { approval, task, memory, thread, discussion }
+const schemas = { approval, bot, task, memory, thread, discussion }
 type Records = {
   approval: Approval
+  bot: Bot
   task: Task
   memory: Memory
   thread: Thread
@@ -29,8 +32,21 @@ type Collection = keyof Records
 // Each fact carries the next projection. The journal keeps only metadata so
 // deleting a chat or forgetting a memory also removes its contents.
 export type DomainEvent =
-  | { type: 'task.created' | 'task.updated'; task: Task }
-  | { type: 'task.deleted'; id: string }
+  | { type: 'bot.created' | 'bot.updated'; bot: Bot }
+  | { type: 'bot.deleted' | 'task.deleted'; id: string }
+  | {
+      type:
+        | 'task.created'
+        | 'task.updated'
+        | 'task.assigned'
+        | 'task.work_requested'
+        | 'task.work_started'
+        | 'task.stop_requested'
+        | 'task.reported'
+        | 'task.failed'
+        | 'task.cancelled'
+      task: Task
+    }
   | { type: 'memory.saved'; memory: Memory }
   | { type: 'memory.forgotten'; id: string }
   | {
@@ -134,6 +150,18 @@ export class Store {
     return Number(this.db.prepare('SELECT coalesce(max(revision),0) AS n FROM events').get()?.n)
   }
 
+  // Install defaults as one atomic initial projection. Piteser cannot be
+  // removed, so restarting never recreates a specialist the owner deleted.
+  seedBots(initial: Bot[]) {
+    this.db
+      .prepare(`
+      INSERT INTO entities(kind, id, data, version)
+      SELECT 'bot', json_extract(value, '$.id'), value, 0
+      FROM json_each(?) WHERE NOT EXISTS (SELECT 1 FROM entities WHERE kind='bot')
+    `)
+      .run(JSON.stringify(bot.array().parse(initial)))
+  }
+
   has(requestId: string) {
     return Boolean(this.db.prepare('SELECT 1 FROM events WHERE command=?').get(requestId))
   }
@@ -200,6 +228,7 @@ export class Store {
             .run(kind, id, JSON.stringify(schemas[kind].parse(entity)), revision)
         }
         const notice: Notice = { revision, type: fact.type, id }
+        if (fact.type === 'task.work_requested' && fact.task.work) notice.runId = fact.task.work.id
         if (
           (fact.type === 'discussion.started' || fact.type === 'discussion.reply_posted') &&
           fact.discussion.run
@@ -232,12 +261,13 @@ export class Store {
 
 function projection(event: DomainEvent): [Collection, Records[Collection] | string] {
   if ('discussion' in event) return ['discussion', event.discussion]
+  if ('task' in event) return ['task', event.task]
+  if ('bot' in event) return ['bot', event.bot]
   switch (event.type) {
     case 'discussion.deleted':
       return ['discussion', event.id]
-    case 'task.created':
-    case 'task.updated':
-      return ['task', event.task]
+    case 'bot.deleted':
+      return ['bot', event.id]
     case 'task.deleted':
       return ['task', event.id]
     case 'memory.saved':

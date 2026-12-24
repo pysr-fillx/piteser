@@ -128,6 +128,45 @@ test('invite custom agents to reply to a comment across Duo display changes', as
   await expect(panel).toContainText('Up to 6 model calls')
 })
 
+test('inviting a saved bot copies its role and model without changing the team', async ({
+  page,
+  app,
+}) => {
+  await page.setViewportSize({ width: 402, height: 874 })
+  await open(page, app)
+  await button(page, 'Tools').click()
+  await button(page, 'Bots').click()
+  await button(page, 'New bot').click()
+  const role = 'Explain the operational risks and suggest one mitigation.'
+  await page.getByLabel('Name', { exact: true }).fill('Scout')
+  await page.getByLabel('Role', { exact: true }).fill(role)
+  await button(page, 'Choose bot model').click()
+  await button(page, 'deepseek-v4-flash').click()
+  await button(page, 'Create bot').click()
+  await expect(button(page, 'Edit Scout')).toBeVisible()
+  await button(page, 'Close').click()
+  await page.reload()
+  await button(page, 'Board').click()
+  await create(page, 'Operations review')
+  await button(page, 'Discuss post with agents').click()
+  const panel = page.getByRole('dialog')
+  await panel.getByRole('button', { name: /^Planner/ }).click()
+  const picker = panel.getByRole('combobox', { name: 'Team bot' })
+  await picker.selectOption({ label: 'Scout' })
+  await expect(panel.getByLabel('Name', { exact: true })).toHaveValue('Scout')
+  await expect(panel.getByLabel('Perspective')).toHaveValue(role)
+  await expect(button(page, 'Model · deepseek-v4-flash')).toBeVisible()
+  await panel.getByLabel('Perspective').fill('Focus this reply on staffing.')
+  await expect(picker).toHaveValue('')
+  await button(page, 'Start discussion').click()
+  await expect(comment(page, 'Scout')).toContainText('codeo · deepseek-v4-flash')
+  await expect(comment(page, 'Reviewer')).toContainText('Reviewer builds on Scout')
+  await button(page, 'Tools').click()
+  await button(page, 'Bots').click()
+  await button(page, 'Edit Scout').click()
+  await expect(page.getByRole('textbox', { name: 'Role', exact: true })).toHaveValue(role)
+})
+
 test('running discussions sync between devices, can be stopped, and recover from a failed turn', async ({
   page,
   app,

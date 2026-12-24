@@ -402,6 +402,8 @@ test('personal chat and follow-ups explain enabled Slack DMs without suggesting 
   assert.equal(prompts.length, 6)
   for (const prompt of prompts) {
     assert.match(prompt, /Slack bot DMs are enabled.*Messages tab and send ping.*Pong!/)
+    assert.match(prompt, /Available specialists .*Planner.*Reviewer/)
+    assert.match(prompt, /"kind":"delegate","botId":"planner"/)
     assert.match(prompt, /cannot test or recheck delivery/)
     assert.match(prompt, /do not provide Slack workspace search, channel or message history/)
     assert.match(prompt, /Telegram bot DMs are disabled/)
@@ -429,6 +431,54 @@ test('personal chat and follow-ups explain enabled Slack DMs without suggesting 
   assert.doesNotMatch(updated, /fixture-mail|fixture-notes|Messages tab/)
 })
 
+test('a specialist receives only its role and room or the single assigned task on each provider', async () => {
+  const prompts: string[] = []
+  const models = createModels(
+    config,
+    async (url, init) => {
+      const body = JSON.parse(await new Request(url, init).text())
+      assert.equal(body.tools, undefined)
+      assert.equal(body.store, false)
+      prompts.push(JSON.stringify(body))
+      return sse(completed('A report'))
+    },
+    async (_launch, prompt) => {
+      prompts.push(prompt)
+      return 'A report'
+    },
+  )
+  for (const provider of ['cod', 'claude', 'codeo'] as const) {
+    const sample = context(provider)
+    const specialist: ChatContext = {
+      ...sample,
+      bot: {
+        ...sample.selection,
+        coordinator: false,
+        id: 'writer',
+        name: 'Writer',
+        role: 'Make every word count.',
+      },
+      capabilities: { slack: true, telegram: true, search: ['gmail'] },
+      specialists: [{ name: 'Other', id: 'other', role: 'Other specialist' }],
+      prompt: 'Draft a menu',
+    }
+    await collect(models.generate(specialist, signal))
+    assert.match(prompts.at(-1)!, /Earlier question.*Earlier reply/s)
+    await collect(models.generate({ ...specialist, assignment: { taskId: 'job' } }, signal))
+    const prompt = prompts.at(-1)!
+    assert.match(prompt, /specialist reporting back to Piteser/)
+    assert.doesNotMatch(prompt, /Earlier question|Earlier reply/)
+  }
+  assert.equal(prompts.length, 6)
+  for (const prompt of prompts) {
+    assert.match(prompt, /Writer.*Make every word count.*Draft a menu/s)
+    assert.doesNotMatch(
+      prompt,
+      /Memory #1|Open task|Slack bot|Telegram bot|gmail|Other specialist|fixture-pool-key|personal assistant/i,
+    )
+  }
+})
+
 test('discussion prompts isolate the persona and post from personal chat across all model transports', async () => {
   const prompts: string[] = []
   const models = createModels(
@@ -452,6 +502,13 @@ test('discussion prompts isolate the persona and post from personal chat across 
     const value: ChatContext = {
       ...context(provider),
       discussion,
+      bot: {
+        ...context(provider).selection,
+        id: 'planner',
+        name: 'Planner',
+        role: 'Other role',
+        coordinator: false,
+      },
       capabilities: { slack: true, telegram: true, search: ['gmail', 'notion'] },
       prompt: 'Review the garden plan.',
     }
@@ -465,7 +522,7 @@ test('discussion prompts isolate the persona and post from personal chat across 
     assert.match(prompt, /garden plan/)
     assert.doesNotMatch(
       prompt,
-      /Earlier question|Earlier reply|Memory #1|Open task|personal assistant|fixture-pool-key|slack|telegram|gmail|notion/i,
+      /Earlier question|Earlier reply|Memory #1|Open task|personal assistant|fixture-pool-key|slack|telegram|gmail|notion|Planner|Other role/i,
     )
   }
 })

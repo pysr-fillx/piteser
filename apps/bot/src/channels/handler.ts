@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { AgentError, type Agent } from '@piteser/agent'
+import { AgentError, taskReport, type Agent } from '@piteser/agent'
 import { describeAction, type Command, type Source } from '@piteser/core'
 import { ZodError } from 'zod'
 
@@ -25,6 +25,8 @@ export type ChannelHandler = (
 const help = [
   'Ask with “ask <prompt>” (Codex) or choose “cod”, “codeo” or “claude” before your prompt.',
   'Tasks • task <title>, tasks, done <id>',
+  'Team • bots, delegate <bot> <work>, assign <id> <bot>',
+  'Specialists • work <id>, stop <id>, report <id>',
   'Memory • remember <text>, memories, forget <id>',
   'Request a search • github, notion or gmail followed by a query',
   'Review • approvals, approve <id>, deny <id>',
@@ -91,6 +93,28 @@ export function createChannelHandler(agent: Agent): ChannelHandler {
     const verb = match?.[1]?.toLowerCase()
     const arg = match?.[2]?.trim() ?? ''
     const dispatch = (command: Command) => agent.dispatch(requestId, command, source)
+    const botId = (handle: string) => {
+      const name = handle.replace(/^@/, '').normalize('NFKC').toLowerCase()
+      const bot = agent.store
+        .list('bot')
+        .find((b) => b.name.normalize('NFKC').toLowerCase() === name)
+      if (!bot) throw new AgentError('No bot with this name. Send “bots” for the list.')
+      return bot.id
+    }
+    const task = (prefix: string) => {
+      const taskId = resolveId(agent.store.list('task'), prefix)
+      return agent.store.read('task', taskId)!
+    }
+    const chat = async (prompt: string, provider: 'cod' | 'codeo' | 'claude', model: string) => {
+      const threadId = stableId(source, account, conversation)
+      const turn = await agent.run(
+        { runId: requestId, threadId, prompt, provider, model, botId: 'piteser' },
+        source,
+        () => {},
+        signal,
+      )
+      return turn.reply
+    }
 
     try {
       switch (verb) {
@@ -98,7 +122,7 @@ export function createChannelHandler(agent: Agent): ChannelHandler {
           return 'Pong!'
         case 'help':
         case 'start':
-          return help
+          return source === 'slack' ? 'Send a DM to chat with Piteser.\n' + help : help
         case 'ask':
         case 'cod':
         case 'codeo':
@@ -106,19 +130,68 @@ export function createChannelHandler(agent: Agent): ChannelHandler {
           const provider = verb === 'ask' ? 'cod' : verb
           const model = agent.models.providers().find((p) => p.id === provider)
           if (!model?.available) return 'That provider is unavailable. Choose another provider.'
-          const threadId = stableId(source, account, conversation)
-          const turn = await agent.run(
-            { runId: requestId, threadId, prompt: arg, provider, model: model.defaultModel },
-            source,
-            () => {},
-            signal,
-          )
-          return turn.reply
+          return await chat(arg, provider, model.defaultModel)
         }
-        case 'tasks':
+        case 'bots': {
+          const providers = agent.models.providers()
+          return agent.store
+            .list('bot')
+            .sort(
+              (a, b) =>
+                Number(b.coordinator) - Number(a.coordinator) || a.name.localeCompare(b.name),
+            )
+            .map((bot) => {
+              const online = providers.some(
+                (p) => p.id === bot.provider && p.available && p.models.includes(bot.model),
+              )
+              return [
+                bot.name,
+                bot.coordinator ? 'Coordinator' : 'Specialist',
+                bot.provider,
+                bot.model,
+                ...(online ? [] : ['Unavailable']),
+              ].join(' · ')
+            })
+            .join('\n')
+        }
+        case 'delegate': {
+          const parts = /^(\S+)\s+([\s\S]+)$/.exec(arg)
+          if (!parts) return 'Use “delegate <bot> <work>”.'
+          return await dispatch({
+            type: 'task.delegate',
+            botId: botId(parts[1]!),
+            title: parts[2]!,
+          })
+        }
+        case 'assign': {
+          const parts = /^(\S+)\s+(\S+)$/.exec(arg)
+          if (!parts) return 'Use “assign <id> <bot>”.'
+          return await dispatch({
+            type: 'task.assign',
+            id: task(parts[1]!).id,
+            botId: botId(parts[2]!),
+          })
+        }
+        case 'work':
+          return await dispatch({ type: 'task.run', id: task(arg).id })
+        case 'stop':
+          return await dispatch({ type: 'task.stop', id: task(arg).id })
+        case 'report':
+          return taskReport(task(arg))
+        case 'tasks': {
+          const names = new Map(agent.store.list('bot').map((b) => [b.id, b.name]))
           return listing(agent.store.list('task'), 'No tasks.', (task, id) =>
-            [task.done ? '✓' : '○', id, task.title].join(' '),
+            [
+              task.done ? '✓' : '○',
+              id,
+              task.title,
+              '·',
+              names.get(task.botId ?? 'piteser') ?? task.botName ?? 'Removed bot',
+              '·',
+              task.done ? 'done' : (task.work?.status ?? 'open'),
+            ].join(' '),
           )
+        }
         case 'task':
           return await dispatch({ type: 'task.create', title: arg })
         case 'done':
@@ -155,8 +228,13 @@ export function createChannelHandler(agent: Agent): ChannelHandler {
             id: resolveId(agent.store.list('approval'), arg),
             approve: verb === 'approve',
           })
-        default:
-          return null
+        default: {
+          // Ordinary Slack owner DMs go to the coordinator. Unknown commands
+          // and other transports never fall through into a model request.
+          if (source !== 'slack' || /^\s*[/!]/.test(text)) return null
+          const bot = agent.store.read('bot', 'piteser')!
+          return await chat(text, bot.provider, bot.model)
+        }
       }
     } catch (error) {
       if (signal?.aborted) return null

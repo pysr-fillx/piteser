@@ -126,7 +126,7 @@ test('a missing update asset leaves the current shell and draft usable', async (
   await expect(page.getByText('Couldn’t check for updates.', { exact: false })).toBeVisible()
   await expect(button(page, 'Update now')).toBeHidden()
   await page.getByRole('dialog').getByRole('button', { name: 'Close', exact: true }).click()
-  await button(page, 'Resume draft').click()
+  await button(page, 'Resume draft with Piteser').click()
   await expect(composer(page)).toHaveValue(draft)
   await expect(button(page, 'Send message')).toBeEnabled()
   // The server now serves v2. The controlling worker must still supply v1.

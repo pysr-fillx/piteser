@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict'
 import { execFileSync, spawn, type ChildProcess } from 'node:child_process'
 import { on, once } from 'node:events'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -50,6 +50,20 @@ await test(
     })
 
     const port = await availablePort()
+    const cod = join(home, 'fixture-cod')
+    await writeFile(
+      cod,
+      `#!/usr/bin/env node
+const fs = require('node:fs')
+const input = fs.readFileSync(0, 'utf8')
+fs.appendFileSync(process.env.HOME + '/model-calls', 'call\\n')
+if (!input.includes('specialist reporting back to Piteser') ||
+    !input.includes('Planner') || !input.includes('Plan the picnic') ||
+    input.includes('Collect parcel')) process.exit(1)
+console.log('Bring fruit and a picnic blanket.')
+`,
+      { mode: 0o700 },
+    )
     const origin = 'http://127.0.0.1:' + port
     const web = (path: string, init?: RequestInit) =>
       fetch(origin + path, { ...init, redirect: 'error', signal: AbortSignal.timeout(4000) })
@@ -58,7 +72,7 @@ await test(
       HOME: home,
       PITESER_DATA_DIR: join(home, 'data'),
       PITESER_WEB_PORT: String(port),
-      PITESER_COD_BIN: join(home, 'missing-cod'),
+      PITESER_COD_BIN: cod,
       PITESER_CLAUDE_BIN: join(home, 'missing-claude'),
       PITESER_POOL_KEY_FILE: join(home, 'missing-key'),
       MOCK_SLACK_PORT: String(address.port),
@@ -119,7 +133,11 @@ await test(
     const state = (await response.json()) as Workspace
     assert.equal(state.telegram, true)
     assert.equal(state.slack, true)
-    assert.ok(state.providers.every((p) => !p.available))
+    assert.deepEqual(
+      state.providers.filter((p) => p.available).map((p) => p.id),
+      ['cod'],
+    )
+    assert.equal(state.bots.find((b) => b.coordinator)?.name, 'Piteser')
     assert.deepEqual(
       state.tasks.map((task) => task.title),
       ['Collect parcel'],
@@ -134,8 +152,56 @@ await test(
       type: 'slack-reply',
       channel: dm.event.channel,
       thread: dm.event.ts,
-      text: '○ ' + state.tasks[0]!.id.slice(0, 8) + ' Collect parcel',
+      text: '○ ' + state.tasks[0]!.id.slice(0, 8) + ' Collect parcel · Piteser · open',
     })
+
+    const delivery = message(
+      { text: 'delegate Planner Plan the picnic', thread_ts: '1740000000.000123' },
+      { event_id: 'Ev-delegate' },
+    )
+    const deliver = (id: string) =>
+      socket.send(JSON.stringify({ type: 'events_api', envelope_id: id, payload: delivery }))
+    const replies: unknown[] = []
+    child.on('message', (value: unknown) => {
+      if (value && typeof value === 'object' && 'type' in value && value.type === 'slack-reply')
+        replies.push(value)
+    })
+    const completed = report(child, 'slack-reply')
+    deliver('delegate')
+    deliver('duplicate-while-running')
+    const sent = await completed
+    const after = (await (await web('/api/state', { headers: { cookie } })).json()) as Workspace
+    assert.equal(after.tasks.length, 2)
+    const picnic = after.tasks.find((task) => task.title === 'Plan the picnic')!
+    assert.equal(picnic.botId, 'planner')
+    assert.equal(picnic.work?.bot.name, 'Planner')
+    assert.equal(picnic.work?.status, 'completed')
+    assert.equal(picnic.work?.report, 'Bring fruit and a picnic blanket.')
+    assert.deepEqual(sent, {
+      type: 'slack-reply',
+      channel: delivery.event.channel,
+      thread: delivery.event.thread_ts,
+      text: 'Piteser · Planner · ' + picnic.id.slice(0, 8) + '\n' + picnic.work.report,
+    })
+    // A fresh event fences the replay, so we can check both responses without
+    // sleeping or assuming how long a duplicate takes to reach the router.
+    deliver('duplicate-after-report')
+    const check = report(child, 'slack-reply')
+    socket.send(
+      JSON.stringify({
+        type: 'events_api',
+        envelope_id: 'ping',
+        payload: message({}, { event_id: 'Ev-ping' }),
+      }),
+    )
+    assert.deepEqual(await check, {
+      type: 'slack-reply',
+      channel: dm.event.channel,
+      thread: dm.event.ts,
+      text: 'Pong! Slack is connected.',
+    })
+    assert.equal(replies.length, 2)
+    assert.equal(await readFile(join(home, 'model-calls'), 'utf8'), 'call\n')
 
     const stopped = Promise.all([
       once(child, 'exit', { signal: AbortSignal.timeout(4000) }),

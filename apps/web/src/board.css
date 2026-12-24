@@ -52,7 +52,12 @@
 /* Keep the action reachable as the roster grows. Let an open keyboard
    use the whole sheet for editing rather than pinning a button over it. */
 .panel > div:has(> .invite-start) {
-  scroll-padding-bottom: 64px;
+  padding-bottom: 0;
+  scroll-padding-bottom: 76px;
+}
+/* Keep the sheet's bottom spacing inside the opaque sticky footer. */
+.invite-start {
+  padding-bottom: 1.25rem;
 }
 :root[data-low-height] .invite-start {
   position: static;
