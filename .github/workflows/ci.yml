@@ -15,11 +15,15 @@ concurrency:
 
 jobs:
   test:
-    name: Test on ${{ matrix.os }}
+    name: Test on ${{ matrix.platform }}
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        include:
+          - os: ubuntu-latest
+            platform: Linux
+          - os: xcode-27
+            platform: macOS 27 (arm64)
     runs-on: ${{ matrix.os }}
     timeout-minutes: 10
     steps:
@@ -32,6 +36,14 @@ jobs:
           package-manager-cache: false
       - run: npm ci --ignore-scripts --no-audit --no-fund
       - run: npm test
+      - name: Validate the macOS service configuration
+        if: runner.os == 'macOS'
+        run: |
+          plist="$RUNNER_TEMP/io.github.piteser.bot.plist"
+          python3 ops/launchd.py > "$plist"
+          plutil -lint "$plist"
+          test "$(plutil -extract UserName raw -o - "$plist")" = "$(id -un)"
+          test "$(plutil -extract ProgramArguments.0 raw -o - "$plist")" = "$(command -v node)"
       - name: Check production dependencies
-        if: matrix.os == 'ubuntu-latest'
+        if: runner.os == 'Linux'
         run: npm audit --omit=dev --audit-level=high
