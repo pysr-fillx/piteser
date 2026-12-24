@@ -1,6 +1,7 @@
 import { z } from 'zod'
+import { SetupError } from '@piteser/core'
 
-export class SetupError extends Error {}
+export { SetupError }
 
 const settings = z
   .object({
