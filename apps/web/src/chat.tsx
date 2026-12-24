@@ -1,0 +1,304 @@
+import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { ArrowDown, ArrowUp, ChevronDown, Check, Copy, Plus, Square } from 'lucide-react'
+import { type Ask, type Model, type ProviderInfo, type Turn, type Workspace } from '@piteser/core'
+import { Button, cn, Menu } from '@piteser/ui'
+import { ApprovalCard, tools, type Dispatch, type Tool } from './tools.tsx'
+import { Loading, Orb } from './welcome.tsx'
+
+const Markdown = lazy(() => import('./markdown.tsx'))
+export function Composer({
+  selection,
+  provider,
+  running,
+  send,
+  stop,
+  open,
+  compact,
+  prompt,
+  setPrompt,
+}: {
+  prompt: string
+  setPrompt: (text: string) => void
+  selection: Model | undefined
+  provider: ProviderInfo | undefined
+  running: boolean
+  send: (prompt: string) => void
+  stop: () => void
+  open: (key: Tool) => void
+  compact: boolean
+}) {
+  const input = useRef<HTMLTextAreaElement>(null)
+  const ready = Boolean(prompt.trim() && selection && !running)
+  function submit() {
+    if (!ready) return
+    send(prompt.trim())
+    setPrompt('')
+    if (compact) input.current?.blur()
+    else input.current?.focus()
+  }
+  useLayoutEffect(() => {
+    if (!input.current) return
+    input.current.style.height = 'auto'
+    input.current.style.height = input.current.scrollHeight + 'px'
+  }, [prompt, compact])
+
+  return (
+    <form
+      className="composer"
+      onSubmit={(e) => {
+        e.preventDefault()
+        submit()
+      }}
+    >
+      <textarea
+        value={prompt}
+        maxLength={16000}
+        rows={1}
+        ref={input}
+        aria-label="Message Piteser"
+        onChange={(event) => setPrompt(event.currentTarget.value)}
+        placeholder={selection ? 'Message Piteser…' : 'Choose a model to start'}
+        className="block w-full resize-none border-none bg-transparent px-2 pt-1 pb-2 leading-6 outline-none placeholder:text-muted-foreground"
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing && !compact) {
+            e.preventDefault()
+            submit()
+          }
+        }}
+      />
+      <div className="mt-1 flex items-center gap-1">
+        <Menu
+          trigger={
+            <Button
+              type="button"
+              variant="outline"
+              className="rounded-full shadow-none"
+              size="icon"
+              aria-label="Quick actions"
+            >
+              <Plus className="size-5" />
+            </Button>
+          }
+          items={tools.map(({ label, icon: Icon, key }) => ({
+            label,
+            icon: <Icon />,
+            onSelect: () => open(key),
+          }))}
+        />
+        <Button
+          type="button"
+          variant="ghost"
+          className="min-w-0 shrink gap-1.5 rounded-full px-2.5 text-[13px]"
+          onClick={() => open('models')}
+          aria-label="Choose a model"
+        >
+          <Orb
+            className={cn(
+              'size-[18px]',
+              provider?.id === 'claude' && 'hue-rotate-145',
+              provider?.id === 'codeo' && 'hue-rotate-310',
+            )}
+          />
+          <span className="truncate">
+            {provider
+              ? provider.id === 'codeo'
+                ? 'Codeo · ' + selection?.model
+                : provider.label
+              : 'Choose a model'}
+          </span>
+          <ChevronDown className="size-3.5 text-muted-foreground" />
+        </Button>
+        {running ? (
+          <Button
+            type="button"
+            onClick={stop}
+            size="icon"
+            className="ml-auto"
+            aria-label="Stop reply"
+          >
+            <Square className="size-4 fill-current" />
+          </Button>
+        ) : (
+          <Button
+            type="submit"
+            disabled={!ready}
+            size="icon"
+            className="ml-auto disabled:opacity-30"
+            aria-label="Send message"
+          >
+            <ArrowUp className="size-[22px]" strokeWidth={2.4} />
+          </Button>
+        )}
+      </div>
+    </form>
+  )
+}
+
+export function Suggestions({ open }: { open: (key: Tool) => void }) {
+  return (
+    <div className="suggestions flex flex-wrap justify-center gap-2">
+      {tools
+        .filter((item) => item.key !== 'approvals')
+        .map(({ icon: Icon, key, label }) => (
+          <Button
+            type="button"
+            onClick={() => open(key)}
+            key={key}
+            className="rounded-full text-[13px] shadow-none"
+            variant="outline"
+          >
+            <Icon
+              className={cn(
+                'size-4',
+                key === 'tasks'
+                  ? 'text-blue-500'
+                  : key === 'memory'
+                    ? 'text-violet-500'
+                    : 'text-emerald-600',
+              )}
+            />
+            {label}
+          </Button>
+        ))}
+    </div>
+  )
+}
+
+function CopyButton({ text }: { text: string }) {
+  const [copied, set] = useState(false)
+  return (
+    <Button
+      className="text-muted-foreground"
+      variant="ghost"
+      size="icon-sm"
+      aria-label={copied ? 'Copied' : 'Copy reply'}
+      onClick={() => {
+        void navigator.clipboard
+          .writeText(text)
+          .then(() => {
+            set(true)
+            setTimeout(() => set(false), 1500)
+          })
+          .catch(() => {})
+      }}
+    >
+      {copied ? <Check /> : <Copy className="size-3.5" />}
+    </Button>
+  )
+}
+
+export type Streaming = Ask & { reply: string; createdAt: number }
+
+export function Conversation({
+  state,
+  turns,
+  live,
+  dispatch,
+  retry,
+}: {
+  state: Workspace
+  turns: Turn[] | undefined
+  live: Streaming | undefined
+  dispatch: Dispatch
+  retry: (() => void) | undefined
+}) {
+  const pane = useRef<HTMLDivElement>(null)
+  const [scrolled, setScrolled] = useState(false)
+  const messages: Turn[] = [...(turns ?? [])]
+  if (live) {
+    const existing = messages.findIndex((m) => m.id === live.runId)
+    const current: Turn = { ...live, id: live.runId, status: 'running' }
+    if (existing === -1) messages.push(current)
+    else if (messages[existing]?.status === 'running') messages[existing] = current
+  }
+  const last = messages.at(-1)
+  function bottom() {
+    if (pane.current) pane.current.scrollTop = pane.current.scrollHeight
+  }
+  useLayoutEffect(() => {
+    if (!scrolled) bottom()
+  }, [last?.reply, last?.status, last?.id, scrolled, turns])
+  useEffect(() => {
+    const target = pane.current?.firstElementChild
+    if (!target || scrolled) return
+    const observer = new ResizeObserver(bottom)
+    observer.observe(target)
+    return () => observer.disconnect()
+  }, [scrolled, Boolean(last)])
+  if (!last) return <Loading {...(retry ? { retry } : {})} />
+  return (
+    <div className="relative min-h-0 flex-1">
+      <div
+        className="h-full overflow-y-auto overscroll-contain"
+        ref={pane}
+        onScroll={(event) => {
+          const { scrollTop, scrollHeight, clientHeight } = event.currentTarget
+          setScrolled(scrollHeight - scrollTop - clientHeight > 80)
+        }}
+      >
+        <div className="reading-column mx-auto space-y-6 pt-5 pb-6">
+          {messages.map((turn) => {
+            const approval = state.approvals.find((a) => a.id === turn.approvalId)
+            const provider = state.providers.find((p) => p.id === turn.provider)
+            return (
+              <article key={turn.id} className="space-y-6">
+                <p className="ml-auto w-fit max-w-[88%] rounded-[22px] rounded-br-md bg-secondary px-4 py-2.5 text-[15px] leading-relaxed whitespace-pre-wrap">
+                  {turn.prompt}
+                </p>
+                <div>
+                  <div className="mb-2 flex items-center gap-2 text-sm font-semibold">
+                    <Orb className="size-6" />
+                    Piteser
+                    <span className="truncate text-xs font-normal text-muted-foreground">
+                      {provider?.label} · {turn.model}
+                    </span>
+                  </div>
+                  {turn.status === 'running' && !turn.reply ? (
+                    <div
+                      className="flex items-center gap-2 py-2 text-sm text-muted-foreground"
+                      role="status"
+                    >
+                      <span className="thinking" aria-hidden="true" />
+                      Thinking…
+                    </div>
+                  ) : approval ? (
+                    <ApprovalCard item={approval} dispatch={dispatch} />
+                  ) : turn.status === 'completed' ? (
+                    <div className="prose">
+                      <Suspense fallback={<p className="whitespace-pre-wrap">{turn.reply}</p>}>
+                        <Markdown text={turn.reply} />
+                      </Suspense>
+                      <div className="-ml-2 mt-2">
+                        <CopyButton text={turn.reply} />
+                      </div>
+                    </div>
+                  ) : (
+                    <p
+                      className={cn(
+                        'text-[15px] leading-relaxed whitespace-pre-wrap',
+                        turn.status === 'failed' && 'text-destructive',
+                      )}
+                    >
+                      {turn.reply}
+                    </p>
+                  )}
+                </div>
+              </article>
+            )
+          })}
+        </div>
+      </div>
+      {scrolled && (
+        <Button
+          size="icon"
+          variant="outline"
+          className="absolute bottom-2 left-1/2 -translate-x-1/2 shadow-md"
+          aria-label="Scroll to latest"
+          onClick={bottom}
+        >
+          <ArrowDown />
+        </Button>
+      )}
+    </div>
+  )
+}

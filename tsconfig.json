@@ -14,5 +14,13 @@
     "resolveJsonModule": true,
     "checkJs": true
   },
-  "include": ["**/*.ts", "**/*.mts", "src/main.js", ".husky/*.ts"]
+  "include": ["**/*.ts", "**/*.mts", "src/main.js", ".husky/*.ts"],
+  "exclude": [
+    "node_modules",
+    "apps/web",
+    "packages/ui",
+    "**/dist",
+    "playwright.config.ts",
+    "e2e/*.spec.ts"
+  ]
 }

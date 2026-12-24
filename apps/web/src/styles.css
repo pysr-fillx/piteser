@@ -1,0 +1,414 @@
+@import 'tailwindcss';
+@import 'tw-animate-css';
+@source "../../../packages/ui/src";
+@custom-variant dark (&:is(.dark *));
+
+@font-face {
+  font-family: Geist;
+  font-style: normal;
+  font-display: swap;
+  font-weight: 100 900;
+  src: url('@fontsource-variable/geist/files/geist-latin-wght-normal.woff2') format('woff2');
+}
+@theme inline {
+  --font-sans: Geist, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-primary: var(--foreground);
+  --color-primary-foreground: var(--background);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--foreground);
+  --color-muted-foreground: var(--muted);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--foreground);
+  --color-destructive: var(--destructive);
+  --color-border: var(--border);
+  --color-input: var(--border);
+  --color-ring: #839bf2;
+}
+:root {
+  --background: #fff;
+  --foreground: #171719;
+  --muted: #686971;
+  --secondary: #f5f5f7;
+  --accent: #ededf0;
+  --border: #e5e5e9;
+  --sidebar: #fafafa;
+  --destructive: #c2313d;
+  --viewport-height: 100dvh;
+  --viewport-top: 0px;
+  --top: env(safe-area-inset-top, 0px);
+  --left: env(safe-area-inset-left, 0px);
+  --right: env(safe-area-inset-right, 0px);
+  --keyboard-inset: env(safe-area-inset-bottom, 0px);
+  --available: calc(var(--viewport-height) - var(--top) - var(--keyboard-inset));
+  color-scheme: light;
+  -webkit-text-size-adjust: 100%;
+}
+:root.dark {
+  --background: #141416;
+  --foreground: #f7f7f8;
+  --muted: #aaaab4;
+  --secondary: #232326;
+  --accent: #2b2b30;
+  --border: #36363c;
+  --sidebar: #19191c;
+  --destructive: #f56574;
+  color-scheme: dark;
+}
+@layer base {
+  * {
+    @apply border-border;
+    -webkit-tap-highlight-color: transparent;
+  }
+  html,
+  body {
+    @apply overflow-hidden bg-background font-sans text-foreground antialiased;
+    overscroll-behavior: none;
+  }
+  body,
+  #root {
+    width: 100%;
+    overflow-wrap: anywhere;
+  }
+  #root {
+    display: flex;
+    position: fixed;
+    inset: var(--viewport-top) 0 auto;
+    height: var(--viewport-height);
+    padding: var(--top) var(--right) var(--keyboard-inset) var(--left);
+    isolation: isolate;
+  }
+  button {
+    cursor: pointer;
+    touch-action: manipulation;
+  }
+  button:disabled {
+    cursor: default;
+  }
+  button:focus-visible,
+  a:focus-visible,
+  input:focus-visible {
+    @apply outline-2 outline-offset-2 outline-ring;
+  }
+  strong {
+    font-weight: 600;
+  }
+  svg {
+    stroke-width: 1.8;
+  }
+  @media (pointer: coarse) {
+    input:not([type='checkbox']),
+    textarea {
+      font-size: max(16px, 1em);
+    }
+  }
+}
+@layer components {
+  .field {
+    @apply min-w-0 w-full rounded-xl border bg-background px-4 text-base shadow-xs transition-shadow placeholder:text-muted-foreground focus:border-ring focus:ring-[3px] focus:ring-ring/15 focus:outline-none;
+  }
+  .welcome h1 {
+    @apply text-[30px] leading-tight font-semibold tracking-[-.04em];
+  }
+  .section-label {
+    @apply text-[13px] font-medium text-muted-foreground;
+  }
+  .hero-orb {
+    filter: drop-shadow(0 6px 14px #899bff26);
+  }
+  .reading-column {
+    width: min(calc(100% - 36px), 692px);
+  }
+  .sidebar {
+    width: clamp(230px, 22vw, 284px);
+    flex-shrink: 0;
+    background: var(--sidebar);
+    border-right: 1px solid var(--border);
+  }
+  .desk {
+    container-type: inline-size;
+  }
+  .start-content {
+    justify-content: center;
+    overflow-y: auto;
+    padding-block: 24px clamp(50px, 14vh, 150px);
+  }
+  .start-inner h2 {
+    font-size: clamp(30px, 5cqw, 42px);
+    line-height: 1.15;
+  }
+  .suggestions {
+    margin-top: 20px;
+  }
+  .composer {
+    @apply rounded-[26px] border bg-background p-3;
+    box-shadow:
+      0 2px 5px #13152506,
+      0 6px 32px #13152508;
+    border-color: color-mix(in srgb, var(--foreground) 16%, transparent);
+    transition:
+      border-color 0.18s,
+      box-shadow 0.18s;
+  }
+  .composer:focus-within {
+    border-color: color-mix(in srgb, var(--foreground) 32%, transparent);
+    box-shadow:
+      0 2px 6px #13152509,
+      0 8px 32px #1315250b;
+  }
+  .composer textarea {
+    max-height: min(26dvh, 176px);
+  }
+  .composer-wrap {
+    padding-block: 6px 22px;
+  }
+  .notice {
+    left: calc((100% + var(--left) - var(--right)) / 2);
+    transform: translateX(-50%);
+    max-width: calc(100% - 36px - var(--right) - var(--left));
+    width: max-content;
+    top: calc(var(--viewport-top) + var(--top) + 12px);
+  }
+  .panel {
+    width: min(480px, calc(100% - var(--right) - var(--left) - 32px));
+    max-height: min(760px, calc(var(--available) - 44px));
+    left: calc((100% + var(--left) - var(--right)) / 2);
+    top: calc(var(--viewport-top) + var(--top) + var(--available) / 2);
+    transform: translate(-50%, -50%);
+    border-radius: 24px;
+    animation: appear 0.16s ease-out;
+  }
+  .overlay {
+    backdrop-filter: blur(3px);
+    animation: appear 0.18s ease-out;
+  }
+  .menu {
+    animation: appear 0.12s ease-out;
+  }
+  .thinking {
+    display: inline-block;
+    width: 6px;
+    height: 6px;
+    margin-inline: 10px;
+    border-radius: 50%;
+    background: currentColor;
+    box-shadow:
+      -9px 0 currentColor,
+      9px 0 currentColor;
+    animation: thinking 1.25s ease-in-out infinite;
+  }
+  .prose {
+    font-size: 15px;
+    line-height: 1.7;
+  }
+  .prose > * + * {
+    margin-top: 0.85em;
+  }
+  .prose :is(h1, h2, h3, h4) {
+    font-weight: 600;
+    line-height: 1.4;
+    margin-top: 1em;
+  }
+  .prose h1 {
+    font-size: 1.35em;
+  }
+  .prose h2 {
+    font-size: 1.2em;
+  }
+  .prose :is(ul, ol) {
+    padding-inline-start: 1.4em;
+    list-style: revert;
+  }
+  .prose li + li {
+    margin-top: 0.3em;
+  }
+  .prose a {
+    text-decoration: underline;
+    text-underline-offset: 3px;
+  }
+  .prose code {
+    font-size: 0.89em;
+    background: var(--secondary);
+    padding: 0.08em 0.25em;
+    border-radius: 0.35em;
+  }
+  .prose pre {
+    background: var(--secondary);
+    overflow: auto;
+    padding: 1em;
+    border-radius: 14px;
+  }
+  .prose blockquote {
+    padding-left: 1em;
+    border-left: 3px solid var(--border);
+    color: var(--muted);
+  }
+  .prose table {
+    font-size: 14px;
+    width: 100%;
+    overflow-wrap: normal;
+  }
+  .prose :is(td, th) {
+    padding: 0.5em 0.7em;
+    border: 1px solid var(--border);
+    text-align: left;
+  }
+  @media (max-width: 759px) {
+    .start-content {
+      justify-content: space-between;
+      padding-block: 0;
+      overflow: hidden;
+    }
+    .start-inner {
+      flex: 1;
+      min-height: 0;
+      justify-content: safe center;
+      overflow-y: auto;
+      padding-block: 16px 8%;
+    }
+    .start-inner .hero-orb {
+      width: 72px;
+      height: 72px;
+    }
+    .suggestions {
+      gap: 6px;
+      margin-top: 24px;
+    }
+    .suggestions button {
+      padding-inline: 12px;
+      gap: 6px;
+    }
+    .composer {
+      padding: 10px;
+      border-radius: 24px;
+    }
+    .composer-wrap {
+      width: calc(100% - 24px);
+      padding-bottom: max(8px, calc(14px - var(--keyboard-inset)));
+    }
+    .panel {
+      top: auto;
+      bottom: calc(100% - var(--viewport-top) - var(--viewport-height));
+      transform: none;
+      width: 100%;
+      left: 0;
+      max-height: calc(var(--viewport-height) - var(--top) - 12px);
+      padding: 0 var(--right) var(--keyboard-inset) var(--left);
+      border-radius: 26px 26px 0 0;
+      animation: slide-up 0.22s ease-out;
+    }
+    .drawer {
+      border-radius: 0 20px 20px 0;
+      width: min(336px, calc(100% - var(--right) - 40px));
+      max-height: none;
+      height: var(--viewport-height);
+      padding: var(--top) 0 var(--keyboard-inset) var(--left);
+      background: var(--sidebar);
+      animation: slide-right 0.2s ease-out;
+    }
+    .sidebar {
+      border: 0;
+      width: 100%;
+    }
+    .sidebar button {
+      min-height: 44px;
+    }
+    .sidebar nav button {
+      font-size: 15px;
+    }
+  }
+  @media (max-width: 380px) {
+    .suggestions button {
+      padding-inline: 9px;
+      font-size: 12px;
+    }
+  }
+  @media (max-height: 690px) {
+    .start-content {
+      padding-bottom: 0;
+    }
+    .hero-orb {
+      width: 64px;
+      height: 64px;
+    }
+  }
+}
+@keyframes thinking {
+  50% {
+    opacity: 0.35;
+  }
+}
+@keyframes appear {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes slide-up {
+  from {
+    transform: translateY(22px);
+    opacity: 0;
+  }
+}
+@keyframes slide-right {
+  from {
+    transform: translateX(-20px);
+    opacity: 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.001ms !important;
+    transition-duration: 0.001ms !important;
+  }
+}
+
+/* On the Duo cover, Safari and the software keyboard can leave less than
+   200 CSS pixels for the page. Put the composer controls on one row. */
+@layer components {
+  :root[data-low-height] .desk:has(textarea:focus) {
+    & > header,
+    & .start-inner > :is(.hero-orb, h2, .suggestions) {
+      display: none;
+    }
+    & .start-content {
+      padding-block: 0;
+      justify-content: flex-end;
+    }
+    & .start-inner {
+      justify-content: flex-end;
+      padding: 0;
+    }
+    & .composer-wrap {
+      padding-block: 3px 5px;
+    }
+    & .composer {
+      display: flex;
+      gap: 5px;
+      align-items: flex-end;
+      padding: 5px;
+      border-radius: 28px;
+    }
+    & .composer textarea {
+      flex: 1;
+      min-width: 0;
+      order: 1;
+      max-height: 74px;
+      padding: 10px 2px;
+    }
+    & .composer > div {
+      display: contents;
+    }
+    & .composer button[aria-label='Choose a model'] {
+      display: none;
+    }
+    & .composer button:last-child {
+      order: 2;
+    }
+    & .reading-column:has(article) {
+      padding-block: 5px;
+    }
+  }
+}
