@@ -216,3 +216,36 @@ test('push permission is explicit and granted opt-in can be reversed', async ({ 
   const response = await page.request.get(app.origin + '/api/notifications')
   expect(await response.json()).toMatchObject({ subscribed: false })
 })
+
+test('the Duo cover keeps the input and send control on one row with the keyboard open', async ({
+  app,
+  page,
+}) => {
+  await page.setViewportSize({ width: 466, height: 678 })
+  await open(page, app)
+  const input = page.getByRole('textbox', { name: 'Message Piteser' })
+  await input.focus()
+  await page.evaluate(() => {
+    document.documentElement.style.setProperty('--right', '84px')
+    Object.defineProperty(window.visualViewport, 'height', { value: 174, configurable: true })
+    window.visualViewport?.dispatchEvent(new Event('resize'))
+  })
+  await expect(button(page, 'Choose a model')).toBeHidden()
+  await expect(button(page, 'Open sidebar')).toBeHidden()
+  await input.fill('Show my tasks')
+  const send = button(page, 'Send message')
+  const entry = await input.boundingBox()
+  const action = await send.boundingBox()
+  expect(entry).toBeTruthy()
+  expect(action).toBeTruthy()
+  expect(entry!.width).toBeGreaterThan(195)
+  expect(entry!.x + entry!.width).toBeLessThanOrEqual(action!.x)
+  expect(action!.y + action!.height).toBeLessThanOrEqual(174)
+  expect(action!.x + action!.width).toBeLessThanOrEqual(466 - 84)
+  await send.click()
+  await page.evaluate(() => {
+    Reflect.deleteProperty(window.visualViewport!, 'height')
+    window.visualViewport?.dispatchEvent(new Event('resize'))
+  })
+  await expect(button(page, 'Copy reply')).toBeVisible()
+})
