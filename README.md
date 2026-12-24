@@ -1,0 +1,43 @@
+# Piteser
+
+Piteser is a personal Slack bot for one owner in one workspace. It uses the Slack Bolt SDK with an outbound Socket Mode connection. It needs no inbound web server.
+
+| Your message | Threaded reply |
+| --- | --- |
+| `ping` | Pong! Slack is connected. |
+| `help` | Send ping to test the Slack connection. |
+
+Send the bot a DM or mention it at the start of a message in a channel it has joined. Other members can see and message the app. Only the configured owner can trigger replies. Channel replies are visible to the channel.
+
+## Develop offline
+
+Use Node.js 24 with npm. The demo runs the real Bolt client against a local WebSocket and a simulated Slack API. Neither the demo nor the tests need Slack credentials.
+
+```sh
+npm ci --ignore-scripts
+npm test
+npm run demo
+```
+
+Change the command behavior in [src/handler.js](src/handler.js). Slack authentication and delivery live in [src/slack.js](src/slack.js). [src/router.js](src/router.js) checks the workspace, app, bot identity, owner, event type and original reply destination. It ignores edits and bot messages. It suppresses active events and the last 1,000 completed event IDs in memory. A restart clears this cache. Use durable deduplication before adding commands with external side effects.
+
+## Connect a separate development app
+
+Use a dedicated Slack app for development. Two processes listening with the same app token can split events between them.
+
+1. Open [setup.html](setup.html) locally or use [Slack app settings](https://api.slack.com/apps) to create an app from [manifest.json](manifest.json). Choose the intended workspace.
+2. Create an app-level token with only `connections:write`. Install the app to the workspace. Its bot scopes are `app_mentions:read`, `chat:write` and `im:history`. Reinstall after changing scopes.
+3. Run `npm run init` to create a private `.env`. Fill in the five values from the table. Keep this file out of Git, logs, screenshots and chat.
+4. Run `npm run doctor` to verify the workspace and bot. Run `npm start`, DM the bot `ping` and open the thread. Stop it with Ctrl+C.
+
+| Setting | Source |
+| --- | --- |
+| `SLACK_TEAM_ID` | The workspace ID starting with T in the Slack web client URL |
+| `SLACK_OWNER_ID` | Your Slack profile → More → Copy member ID |
+| `SLACK_APP_ID` | Slack app settings → Basic Information |
+| `SLACK_BOT_TOKEN` | Bot User OAuth Token from OAuth & Permissions |
+| `SLACK_APP_TOKEN` | App-level token from Basic Information |
+
+## Continuous integration
+
+[GitHub Actions](.github/workflows/ci.yml) tests pull requests and pushes to `main` on Linux and macOS. It also checks production dependencies for high-severity advisories. The workflow uses read-only repository permissions and synthetic Slack events. Runtime credentials stay on the deployment host.

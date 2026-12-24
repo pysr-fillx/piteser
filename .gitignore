@@ -1,0 +1,12 @@
+.env
+.env.*
+!.env.example
+node_modules/
+.DS_Store
+*.log
+
+# Deployment state and local tools
+.piteser/
+*.pem
+*.key
+coverage/

@@ -1,0 +1,23 @@
+{
+  "name": "personal-slack-connector",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "exports": "./src/slack.js",
+  "scripts": {
+    "test": "node --test",
+    "demo": "node demo/run.js",
+    "init": "node src/init.js",
+    "doctor": "node --env-file-if-exists=.env src/main.js --doctor",
+    "start": "node --env-file-if-exists=.env src/main.js"
+  },
+  "dependencies": {
+    "@slack/bolt": "5.2.1"
+  },
+  "devDependencies": {
+    "ws": "8.23.4"
+  }
+}
