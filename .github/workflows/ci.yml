@@ -15,16 +15,33 @@ concurrency:
 
 jobs:
   test:
-    name: Test on ${{ matrix.platform }}
+    name: Node ${{ matrix.node }} on Linux
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - os: ubuntu-latest
-            platform: Linux
-          - os: xcode-27
-            platform: macOS 27 (arm64)
-    runs-on: ${{ matrix.os }}
+        node: [24, 26]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ matrix.node }}
+          package-manager-cache: false
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: npm test
+      - name: Check production dependencies
+        if: matrix.node == 24
+        run: npm audit --omit=dev --audit-level=high
+
+  macos:
+    # The deployment host runs these checks on every staged main release.
+    # Pull requests never run on the deployment host.
+    if: github.event_name != 'push'
+    name: macOS 27 (arm64)
+    runs-on: xcode-27
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -35,15 +52,4 @@ jobs:
           node-version-file: .nvmrc
           package-manager-cache: false
       - run: npm ci --ignore-scripts --no-audit --no-fund
-      - run: npm test
-      - name: Validate the macOS service configuration
-        if: runner.os == 'macOS'
-        run: |
-          plist="$RUNNER_TEMP/io.github.piteser.bot.plist"
-          python3 ops/launchd.py > "$plist"
-          plutil -lint "$plist"
-          test "$(plutil -extract UserName raw -o - "$plist")" = "$(id -un)"
-          test "$(plutil -extract ProgramArguments.0 raw -o - "$plist")" = "$(command -v node)"
-      - name: Check production dependencies
-        if: runner.os == 'Linux'
-        run: npm audit --omit=dev --audit-level=high
+      - run: bash ops/check-macos.sh

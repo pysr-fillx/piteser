@@ -40,10 +40,10 @@ Use a dedicated Slack app for development. Two processes listening with the same
 
 ## Continuous integration
 
-[GitHub Actions](.github/workflows/ci.yml) tests pull requests and pushes to `main` on Linux and macOS. It also checks production dependencies for high-severity advisories. The workflow uses read-only repository permissions and synthetic Slack events. Runtime credentials stay on the deployment host.
+[GitHub Actions](.github/workflows/ci.yml) tests pull requests and pushes to `main` on Linux with Node.js 24 and 26. It also checks production dependencies for high-severity advisories. Pull requests and manual runs include macOS 27 on arm64. The workflow uses read-only repository permissions and synthetic Slack events. Runtime credentials stay on the deployment host.
 
 ## Continuous deployment
 
-Merge a change into `main` to release it. The deployment host checks the exact commit against the successful push workflow every two minutes. It prepares dependencies, checks Slack access and replaces the running process only after preflight. A failed Socket Mode startup restores the preceding release.
+Merge a change into `main` to release it. The deployment host checks the exact commit against the successful push workflow every two minutes. Before switching, it runs the full offline suite on macOS, validates the launchd configuration, installs production dependencies and checks Slack access. A failed Socket Mode startup restores the preceding release.
 
 See the [deployment guide](ops/README.md) for setup, health checks, rollback and supervisor upgrades. The deployment host runs the bot with its own private configuration. Keep the development checkout free of production tokens.

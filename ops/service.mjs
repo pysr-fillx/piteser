@@ -68,7 +68,7 @@ async function main() {
     throw new Error('The Slack configuration must be private to the service account')
   }
   await mkdir(root, { recursive: true, mode: 0o700 })
-  const releases = releaseStore(root, secrets)
+  const releases = releaseStore(root, secrets, log)
   const state = join(root, 'current.json')
   if (process.argv.includes('--prepare')) {
     const sha = await releases.latest()

@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
-import { approved, isCommit, releaseStore } from '../ops/releases.mjs'
+import { approved, checkCandidate, isCommit, releaseStore } from '../ops/releases.mjs'
 import { ready, stop, switchRelease } from '../ops/service.mjs'
 
 const sha = 'a'.repeat(40)
@@ -30,6 +30,27 @@ test('invalid release paths are rejected before disk or network access', () => {
     assert.equal(isCommit(name), false)
     assert.throws(() => store.folder(name))
   }
+})
+
+test('native staging installs production dependencies only after the platform checks pass', async () => {
+  const calls = []
+  const stage = '/tmp/stage'
+  await checkCandidate(async (command, args, cwd) => {
+    assert.equal(cwd, stage)
+    calls.push([command, ...args])
+  }, stage)
+  assert.deepEqual(calls.map(call => call.slice(0, 3)), [
+    ['npm', 'ci', '--include=dev'],
+    ['/bin/bash', 'ops/check-macos.sh'],
+    ['npm', 'ci', '--omit=dev']
+  ])
+  assert.ok(calls[0].includes('--ignore-scripts') && calls[2].includes('--ignore-scripts'))
+  let attempted = 0
+  await assert.rejects(checkCandidate(async program => {
+    attempted++
+    if (program === '/bin/bash') throw new Error('failed native checks')
+  }, stage), /failed native checks/)
+  assert.equal(attempted, 2)
 })
 
 function child(script) {

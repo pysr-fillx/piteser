@@ -36,7 +36,16 @@ export async function passedCI(sha) {
   return approved((await res.json()).workflow_runs?.[0], sha)
 }
 
-export function releaseStore(root, secrets) {
+// The native test process gets no Slack environment. Only verified main can
+// reach this step. Reinstall from the lock before running the release.
+export async function checkCandidate(run, directory) {
+  const flags = ['--ignore-scripts', '--no-fund', '--no-audit']
+  await run('npm', ['ci', '--include=dev', ...flags], directory, 180000)
+  await run('/bin/bash', ['ops/check-macos.sh'], directory, 120000)
+  await run('npm', ['ci', '--omit=dev', ...flags], directory, 180000)
+}
+
+export function releaseStore(root, secrets, report = () => {}) {
   const releases = join(root, 'releases')
   // Do not pass application credentials, interactive Git helpers or personal npm
   // settings to the checkout and install commands.
@@ -72,7 +81,8 @@ export function releaseStore(root, secrets) {
         const { stdout } = await run('git', ['rev-parse', 'HEAD'], tmp)
         if (stdout.trim() !== sha) return false
         await rm(join(tmp, '.git'), { recursive: true })
-        await run('npm', ['ci', '--omit=dev', '--ignore-scripts', '--no-fund', '--no-audit'], tmp, 180000)
+        await checkCandidate(run, tmp)
+        report('Native tests and launchd validation passed for ' + sha)
         await rename(tmp, target)
       } finally {
         await rm(tmp, { recursive: true, force: true })
