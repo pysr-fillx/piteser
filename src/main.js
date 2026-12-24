@@ -13,7 +13,6 @@ try {
     const slack = await createSlackConnector(settings, onMessage)
     await slack.start()
     console.log('Socket Mode started. Send ping in the Slack app’s Messages tab.')
-    process.send?.({ type: 'ready' })
     let stopping = false
     const stop = async () => {
       if (stopping) return
@@ -23,6 +22,10 @@ try {
     }
     process.once('SIGINT', stop)
     process.once('SIGTERM', stop)
+    if (process.send) {
+      process.once('disconnect', stop)
+      process.send({ type: 'ready' })
+    }
   }
 } catch (error) {
   console.error(error instanceof SetupError ? error.message :
