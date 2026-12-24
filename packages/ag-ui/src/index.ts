@@ -1,6 +1,6 @@
 import { EventType, type RunAgentInput, type AGUIEvent } from '@ag-ui/core'
 import { EventSchema, RunAgentInputSchema } from '@ag-ui/core/schemas'
-import { ask, model, type Ask } from '@piteser/core'
+import { ask, type Ask } from '@piteser/core'
 
 export function runInput(input: Ask): RunAgentInput {
   return {
@@ -10,7 +10,11 @@ export function runInput(input: Ask): RunAgentInput {
     tools: [],
     context: [],
     state: {},
-    forwardedProps: { provider: input.provider, model: input.model },
+    forwardedProps: {
+      provider: input.provider,
+      model: input.model,
+      ...(input.botId ? { botId: input.botId } : {}),
+    },
   }
 }
 
@@ -25,7 +29,7 @@ export function parseInput(value: unknown): Ask {
     threadId: input.threadId,
     runId: input.runId,
     prompt: last.content,
-    ...model.parse(input.forwardedProps),
+    ...ask.pick({ provider: true, model: true, botId: true }).parse(input.forwardedProps),
   })
 }
 

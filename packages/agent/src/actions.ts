@@ -1,5 +1,12 @@
 import { randomUUID } from 'node:crypto'
-import { action, describeAction, type Action, type Approval, type Source } from '@piteser/core'
+import {
+  action,
+  proposal,
+  describeAction,
+  type Action,
+  type Approval,
+  type Source,
+} from '@piteser/core'
 import type { Connectors } from './connectors.ts'
 import { AgentError, type DomainEvent, type Store } from './store.ts'
 
@@ -27,7 +34,7 @@ export function parseProposal(output: string) {
       !('piteser' in value)
     )
       return
-    const parsed = action.safeParse(value.piteser)
+    const parsed = proposal.safeParse(value.piteser)
     if (parsed.success) return parsed.data
   } catch {
     /* Normal prose, including JSON examples, remains a message. */
@@ -41,6 +48,7 @@ export async function decide(
   id: string,
   accept: boolean,
   signal: AbortSignal,
+  delegate: (record: Approval) => string | Promise<string>,
 ) {
   const record = store.read('approval', id)
   if (!record || record.status !== 'pending')
@@ -50,6 +58,7 @@ export async function decide(
     return 'Request denied.'
   }
   const value = record.action
+  if (value.kind === 'delegate') return delegate(record)
   const accepted: DomainEvent = {
     type: 'approval.accepted',
     approval: { ...record, status: 'running' },
@@ -59,7 +68,16 @@ export async function decide(
     const created = { id: randomUUID(), createdAt: Date.now() }
     const change: DomainEvent =
       value.kind === 'task'
-        ? { type: 'task.created', task: { ...created, title: value.title, done: false } }
+        ? {
+            type: 'task.created',
+            task: {
+              ...created,
+              title: value.title,
+              done: false,
+              botId: 'piteser',
+              botName: 'Piteser',
+            },
+          }
         : { type: 'memory.saved', memory: { ...created, text: value.text } }
     store.commit(requestId, accepted, change, { type: 'action.completed', approval: completed })
     return 'Approved. ' + describeAction(value)

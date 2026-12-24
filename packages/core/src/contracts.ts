@@ -13,12 +13,50 @@ export type Service = z.infer<typeof service>
 const source = z.enum(['web', 'slack', 'telegram'])
 export type Source = z.infer<typeof source>
 
-export const task = z.object({ id, title: text(300), done: z.boolean(), createdAt: z.number() })
+// A name doubles as a one-word handle in owner DMs. The permanent ID binds
+// rooms and assignments even when the owner changes the display name.
+const botFields = model.extend({
+  name: text(32).regex(/^[\p{L}][\p{L}\p{M}\p{N}_-]*$/u),
+  role: text(600),
+})
+export const bot = botFields.extend({ id, coordinator: z.boolean() })
+export type Bot = z.infer<typeof bot>
+export const taskWork = z.object({
+  id,
+  status: z.enum(['running', 'stopping', 'completed', 'failed', 'cancelled']),
+  bot,
+  startedAt: z.number(),
+  finishedAt: z.number().optional(),
+  report: text(8000).optional(),
+  error: z.string().optional(),
+  approvalId: id.optional(),
+})
+export type TaskWork = z.infer<typeof taskWork>
+export const task = z.object({
+  id,
+  title: text(300),
+  done: z.boolean(),
+  createdAt: z.number(),
+  botId: id.optional(),
+  botName: bot.shape.name.optional(),
+  work: taskWork.optional(),
+  workHistory: z.array(taskWork).max(3).optional(),
+})
 export const memory = z.object({ id, text: text(2000), createdAt: z.number() })
-export const action = z.discriminatedUnion('kind', [
+const personalActions = [
   z.object({ kind: z.literal('search'), service, query: text(300) }).strict(),
   z.object({ kind: z.literal('task'), title: text(300) }).strict(),
   z.object({ kind: z.literal('memory'), text: text(2000) }).strict(),
+] as const
+// A model can name a specialist by ID. Only the server can attach a trusted
+// snapshot of the actual recipient, instructions and provider for review.
+export const proposal = z.discriminatedUnion('kind', [
+  ...personalActions,
+  z.object({ kind: z.literal('delegate'), title: task.shape.title, botId: id }).strict(),
+])
+export const action = z.discriminatedUnion('kind', [
+  ...personalActions,
+  z.object({ kind: z.literal('delegate'), title: task.shape.title, bot }).strict(),
 ])
 export const resultItem = z.object({
   title: z.string(),
@@ -31,6 +69,7 @@ export const approval = z.object({
   createdAt: z.number(),
   source,
   threadId: id.optional(),
+  taskId: id.optional(),
   status: z.enum(['pending', 'running', 'completed', 'denied', 'failed']),
   results: z.array(resultItem).optional(),
   error: z.string().optional(),
@@ -42,6 +81,7 @@ export const turn = model.extend({
   createdAt: z.number(),
   status: z.enum(['running', 'completed', 'failed', 'cancelled']),
   approvalId: id.optional(),
+  botName: bot.shape.name.optional(),
 })
 export const threadSummary = z.object({
   id,
@@ -49,6 +89,8 @@ export const threadSummary = z.object({
   pinned: z.boolean().optional(),
   preview: z.string().max(120).optional(),
   source,
+  botId: id.optional(),
+  botName: bot.shape.name.optional(),
   updatedAt: z.number(),
   running: z.boolean(),
 })
@@ -62,20 +104,46 @@ export type Turn = z.infer<typeof turn>
 export type Thread = z.infer<typeof thread>
 export type ThreadSummary = z.infer<typeof threadSummary>
 
-export const agentCommand = z.discriminatedUnion('type', [
-  z.object({ type: z.literal('task.create'), title: task.shape.title }),
+export const teamCommand = z.discriminatedUnion('type', [
+  botFields.extend({ type: z.literal('bot.create') }),
+  botFields.extend({ type: z.literal('bot.update'), id }),
+  z.object({ type: z.literal('bot.delete'), id }),
+  z.object({ type: z.literal('task.create'), title: task.shape.title, botId: id.optional() }),
+  z.object({ type: z.literal('task.assign'), id, botId: id }),
+  z.object({
+    type: z.literal('task.delegate'),
+    title: task.shape.title,
+    botId: id,
+    expectedBot: bot.optional(),
+  }),
+  z.object({ type: z.literal('task.run'), id, expectedBot: bot.optional() }),
+  z.object({ type: z.literal('task.stop'), id }),
   z.object({ type: z.literal('task.set'), id, done: z.boolean() }),
   z.object({ type: z.literal('task.delete'), id }),
+])
+export type TeamCommand = z.infer<typeof teamCommand>
+export const agentCommand = z.discriminatedUnion('type', [
+  ...teamCommand.options,
   z.object({ type: z.literal('memory.save'), text: memory.shape.text }),
   z.object({ type: z.literal('memory.forget'), id }),
   z.object({ type: z.literal('lookup.request'), service, query: text(300) }),
-  z.object({ type: z.literal('approval.decide'), id, approve: z.boolean() }),
+  z.object({
+    type: z.literal('approval.decide'),
+    id,
+    approve: z.boolean(),
+    confirmDelegation: z.boolean().optional(),
+  }),
   z.object({ type: z.literal('thread.rename'), id, title: text(80) }),
   z.object({ type: z.literal('thread.pin'), id, pinned: z.boolean() }),
   z.object({ type: z.literal('thread.delete'), id }),
   z.object({ type: z.literal('run.cancel'), id }),
 ])
-export const ask = model.extend({ runId: id, threadId: id, prompt: turn.shape.prompt })
+export const ask = model.extend({
+  runId: id,
+  threadId: id,
+  prompt: turn.shape.prompt,
+  botId: id.optional(),
+})
 export type Ask = z.infer<typeof ask>
 export type ProviderInfo = {
   id: Provider
@@ -88,6 +156,7 @@ export type Connection = { id: Service; available: boolean; description: string 
 export type MessagingChannels = { slack: boolean; telegram: boolean }
 export type Workspace = MessagingChannels & {
   revision: number
+  bots: Bot[]
   tasks: Task[]
   memories: Memory[]
   approvals: Approval[]
@@ -98,6 +167,10 @@ export type Workspace = MessagingChannels & {
 }
 export type ChatContext = {
   discussion?: { name: string; role: string }
+  bot?: Bot
+  assignment?: { taskId: string }
+  specialists?: Pick<Bot, 'id' | 'name' | 'role'>[]
+  taskOwners?: { name: string; status: string }[]
   capabilities?: MessagingChannels & { search: Service[] }
   threadId: string
   runId: string
@@ -114,6 +187,8 @@ export function describeAction(value: Action) {
       return `Add task “${value.title}”`
     case 'memory':
       return `Remember “${value.text}”`
+    case 'delegate':
+      return `Delegate “${value.title}” to ${value.bot.name} via ${value.bot.provider} · ${value.bot.model} for one reply`
     case 'search':
       return `Search ${{ github: 'GitHub', notion: 'Notion', gmail: 'Gmail' }[value.service]} for “${value.query}”`
   }
