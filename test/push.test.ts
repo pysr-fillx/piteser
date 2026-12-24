@@ -4,9 +4,10 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
-import { AgentError, Store, type DomainEvent } from '@piteser/agent'
+import { Agent, AgentError, Store, type DomainEvent } from '@piteser/agent'
 import { generateRequestDetails, generateVAPIDKeys, WebPushError } from 'web-push'
 import { Notifications } from '../apps/bot/src/push.ts'
+import { Sessions } from '../apps/bot/src/http/sessions.ts'
 
 const apple = 'https://web.push.apple.com/QP-Test_1'
 const google = 'https://fcm.googleapis.com/fcm/send/example:test'
@@ -104,7 +105,7 @@ test('push is opt-in and scoped to a paired session, including test notification
   assert.equal(sent.length, 2)
 })
 
-test('only generic approval and reply alerts leave the agent, with one alert per proposal', async (t) => {
+test('chat alerts are generic, with one alert per proposal', async (t) => {
   const sent: unknown[] = []
   const { store, push } = setup(t, async (_, payload) => {
     sent.push(JSON.parse(payload))
@@ -247,3 +248,100 @@ test('shutdown drains in-flight work and a late rejection cannot remove a renewe
   await closing
   assert.equal(push.isSubscribed('laptop'), true)
 })
+
+test(
+  'a full board exchange alerts subscribed devices once; interruptions and failures stay silent',
+  { timeout: 5000 },
+  async (t) => {
+    const store = new Store(':memory:')
+    const sessions = new Sessions(store)
+    const pair = () => sessions.current(sessions.pair(sessions.issue(), false), false)!
+    const sent: { endpoint: string; payload: unknown; topic: string | undefined }[] = []
+    const agent = new Agent(
+      store,
+      {
+        providers: () => [
+          { id: 'cod', label: 'Test', available: true, models: ['local'], defaultModel: 'local' },
+        ],
+        async *generate({ discussion }) {
+          if (discussion?.name === 'Fail') throw new Error('synthetic error')
+          yield 'Private comment'
+        },
+      },
+      { connections: [], lookup: async () => assert.fail('Unexpected lookup') },
+    )
+    const push = new Notifications(store, undefined, async (target, payload, options) => {
+      sent.push({ endpoint: target.endpoint, payload: JSON.parse(payload), topic: options.topic })
+    })
+    t.after(async () => {
+      await push.close()
+      await agent.close()
+    })
+    const id = 'private-post'
+    const participants = ['A', 'B', 'C'].map((name) => ({
+      name,
+      role: 'Private role',
+      model: 'local',
+      provider: 'cod' as const,
+    }))
+    const start = { type: 'discussion.start', id, participants, rounds: 2 } as const
+    const wait = (type: DomainEvent['type']) => {
+      const event = Promise.withResolvers<void>()
+      const detach = store.subscribe((notice) => {
+        if (notice.type === type) {
+          detach()
+          event.resolve()
+        }
+      })
+      return event.promise
+    }
+    await agent.dispatch(
+      'post',
+      { type: 'discussion.create', id, title: 'Private title', body: 'Private body' },
+      'web',
+    )
+    const first = wait('discussion.completed')
+    await agent.dispatch('first', start, 'web')
+    await first
+    assert.equal(sent.length, 0)
+    const phone = pair()
+    push.subscribe(phone, device())
+    push.subscribe(pair(), device(google))
+    const done = wait('discussion.completed')
+    await agent.dispatch('full', start, 'web')
+    await done
+    assert.equal(store.read('discussion', id)?.run?.completed, 6)
+    const expected = {
+      title: 'Piteser',
+      body: 'A discussion is complete.',
+      url: '/#board',
+      tag: 'piteser-board',
+    }
+    assert.deepEqual(sent.map((item) => item.endpoint).sort(), [apple, google].sort())
+    for (const item of sent) {
+      assert.deepEqual(item.payload, expected)
+      assert.equal(item.topic, 'piteser-board')
+    }
+    push.unsubscribe(phone)
+    const cancelled = wait('discussion.cancelled')
+    await Promise.all([
+      agent.dispatch('again', start, 'web'),
+      agent.dispatch('stop', { type: 'discussion.stop', id }, 'web'),
+    ])
+    await cancelled
+    const failed = wait('discussion.failed')
+    await agent.dispatch(
+      'fail',
+      { ...start, participants: [{ ...participants[0]!, name: 'Fail' }] },
+      'web',
+    )
+    await failed
+    assert.equal(sent.length, 2)
+    const next = wait('discussion.completed')
+    await agent.dispatch('retry', start, 'web')
+    await next
+    assert.deepEqual(sent.slice(2), [
+      { endpoint: google, payload: expected, topic: 'piteser-board' },
+    ])
+  },
+)

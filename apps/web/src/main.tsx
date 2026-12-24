@@ -104,6 +104,7 @@ function Desk({
   const [view, setView] = useState<View>(() => lastView(compact))
   const [tool, open] = useState<Tool | null>(null)
   const [edit, setEdit] = useState<Edit | null>(null)
+  const [boardKey, resetBoard] = useState(0)
   const [notice, notify] = useState('')
   const [preferred, prefer] = useState<Model | undefined>(loadModel)
   const [active, setActive] = useState(() => sessionStorage.getItem('thread') ?? '')
@@ -166,6 +167,16 @@ function Desk({
   useEffect(() => {
     const activate = async (target: string) => {
       if (target === 'approvals') open('approvals')
+      if (target === 'board') {
+        // A notification must not unmount an editor with unsaved input.
+        if (document.querySelector('[role="dialog"]')) {
+          notify('A Board discussion is ready.')
+          return
+        }
+        sessionStorage.removeItem('discussion')
+        resetBoard((value) => value + 1)
+        navigate('board')
+      }
       if (target === 'latest') {
         await refresh()
         select(queries.getQueryData<Workspace>(['workspace'])?.threads[0]?.id ?? '')
@@ -178,7 +189,7 @@ function Desk({
     const listener = (event: MessageEvent) => void activate(event.data?.open)
     navigator.serviceWorker?.addEventListener('message', listener)
     return () => navigator.serviceWorker?.removeEventListener('message', listener)
-  }, [select])
+  }, [navigate, select])
   async function dispatch(command: Command) {
     try {
       await api.dispatch(command)
@@ -332,7 +343,7 @@ function Desk({
           </div>
         )}
         {view === 'board' ? (
-          <Board state={state} dispatch={dispatch} />
+          <Board key={boardKey} state={state} dispatch={dispatch} />
         ) : view === 'tools' ? (
           <WorkspaceTools state={state} pending={pending} open={open} settings={!sidebar} />
         ) : !chat ? (
