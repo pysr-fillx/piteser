@@ -3,6 +3,7 @@ import { once } from 'node:events'
 import { cp, mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { createInterface } from 'node:readline'
 
 type ServerOptions = {
   slack?: boolean
@@ -43,15 +44,63 @@ export async function serve(
         },
       })
     let child = start('0')
+    let started = false
+    const running = () =>
+      child.pid !== undefined && child.exitCode === null && child.signalCode === null
+    const status = () => child.signalCode ?? 'code ' + child.exitCode
+    const forceStop = async () => {
+      if (!running()) return
+      const exited = once(child, 'exit', { signal: AbortSignal.timeout(2000) })
+      child.kill('SIGKILL')
+      await exited.catch((cause) => {
+        throw new Error('PWA fixture did not exit within 2s of SIGKILL.', { cause })
+      })
+    }
     const ready = async () => {
-      const [line] = await once(child.stdout, 'data', { signal: AbortSignal.timeout(8000) })
-      return String(line).trim()
+      let stderr = ''
+      child.stderr.setEncoding('utf8').on('data', (chunk: string) => {
+        stderr = (stderr + chunk).slice(-2048)
+      })
+      const lines = createInterface({ input: child.stdout })
+      const done = new AbortController()
+      const signal = AbortSignal.any([done.signal, AbortSignal.timeout(15000)])
+      try {
+        const [origin] = await Promise.race([
+          once(lines, 'line', { signal }),
+          once(child, 'close', { signal }).then(() => {
+            throw new Error('server exited before readiness with ' + status())
+          }),
+        ])
+        if (typeof origin !== 'string' || !/^http:\/\/127\.0\.0\.1:\d+$/.test(origin))
+          throw new Error('server reported an invalid origin')
+        started = true
+        return origin
+      } catch (cause) {
+        const reason = signal.aborted
+          ? 'timed out after 15s'
+          : cause instanceof Error
+            ? cause.message
+            : String(cause)
+        await forceStop()
+        throw new Error(('PWA fixture startup ' + reason + '\n' + stderr).trim(), { cause })
+      } finally {
+        done.abort()
+        lines.close()
+      }
     }
     const stop = async () => {
-      if (child.exitCode !== null || child.signalCode !== null) return
-      const stopped = once(child, 'exit', { signal: AbortSignal.timeout(3000) })
+      if (!started) return
+      started = false
+      if (!running()) throw new Error('PWA fixture exited unexpectedly with ' + status())
+      const signal = AbortSignal.timeout(6000)
+      const stopped = once(child, 'exit', { signal })
       child.kill('SIGTERM')
-      await stopped
+      await stopped.catch(async (cause) => {
+        await forceStop()
+        const failure = signal.aborted ? 'timed out 6s' : 'failed'
+        throw new Error('PWA fixture shutdown ' + failure + ' after SIGTERM.', { cause })
+      })
+      if (child.exitCode !== 0) throw new Error('PWA fixture shutdown exited with ' + status())
     }
     try {
       const origin = await ready()
