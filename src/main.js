@@ -19,6 +19,10 @@ try {
       stopping = true
       try { await slack.stop() }
       catch { console.error('Slack shutdown failed.'); process.exitCode = 1 }
+      finally {
+        // An active disconnect listener keeps Node's IPC channel referenced.
+        if (process.connected) process.disconnect()
+      }
     }
     process.once('SIGINT', stop)
     process.once('SIGTERM', stop)
