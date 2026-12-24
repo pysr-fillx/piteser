@@ -1,0 +1,303 @@
+import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
+import { readFile } from 'node:fs/promises'
+import { extname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { z, ZodError } from 'zod'
+import { parseInput, replyStream } from '@piteser/ag-ui'
+import { AgentError, type Agent } from '@piteser/agent'
+import { id, request, SetupError } from '@piteser/core'
+import { Notifications } from '../push.ts'
+import { Sessions } from './sessions.ts'
+
+type Options = {
+  port: number
+  publicOrigin?: string
+  directory?: string
+  slack?: boolean
+  telegram?: boolean
+  refresh?: () => Promise<void>
+  subject?: string
+}
+const media = new Map(
+  Object.entries({
+    '.html': 'text/html; charset=utf-8',
+    '.js': 'text/javascript; charset=utf-8',
+    '.css': 'text/css; charset=utf-8',
+    '.woff2': 'font/woff2',
+    '.svg': 'image/svg+xml',
+    '.webmanifest': 'application/manifest+json',
+    '.png': 'image/png',
+  }),
+)
+
+async function asset(res: ServerResponse, path: string, directory: string) {
+  const name = path === '/' ? '/index.html' : path
+  const mime = media.get(extname(name))
+  if (!mime || !/^\/(?:assets\/)?[A-Za-z0-9_-][A-Za-z0-9_.-]*$/.test(name))
+    throw new AgentError('Not found.', 404)
+  const contents = await readFile(join(directory, name)).catch(() => {
+    throw new AgentError('Not found.', 404)
+  })
+  res.setHeader('Content-Type', mime)
+  if (name.startsWith('/assets/'))
+    res.setHeader('Cache-Control', 'public, max-age=31536000, immutable')
+  res.end(contents)
+}
+
+function json(res: ServerResponse, value: unknown, status = 200) {
+  res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' })
+  res.end(JSON.stringify(value))
+}
+
+async function body(req: IncomingMessage) {
+  if (req.headers['content-type']?.split(';')[0]?.trim() !== 'application/json')
+    throw new AgentError('Expected JSON.', 415)
+  const chunks: Buffer[] = []
+  let length = 0
+  for await (const chunk of req.iterator({ destroyOnReturn: false })) {
+    const bytes = Buffer.from(chunk)
+    length += bytes.length
+    if (length > 128 * 1024) throw new AgentError('Request is too large.', 413)
+    chunks.push(bytes)
+  }
+  try {
+    return JSON.parse(Buffer.concat(chunks).toString()) as unknown
+  } catch {
+    throw new AgentError('Expected valid JSON.')
+  }
+}
+
+function startEvents(res: ServerResponse) {
+  res.writeHead(200, {
+    'Content-Type': 'text/event-stream; charset=utf-8',
+    'Cache-Control': 'no-store, no-transform',
+    'X-Accel-Buffering': 'no',
+  })
+  res.flushHeaders()
+}
+
+function problem(error: unknown) {
+  if (error instanceof AgentError) return error
+  if (error instanceof ZodError) return new AgentError('Check your input and try again.')
+  return new AgentError('The request could not be completed.', 500)
+}
+
+// The public origin is the exact HTTPS origin of a user-managed reverse proxy.
+// Requiring its Host header prevents accepting arbitrary forwarded origins.
+export function webOptions(env: NodeJS.ProcessEnv): Options {
+  const port = Number(env.PITESER_WEB_PORT?.trim() || '47197')
+  if (!Number.isInteger(port) || port <= 0 || port > 65535)
+    throw new SetupError('Check PITESER_WEB_PORT.')
+  const options: Options = { port }
+  if (env.PITESER_PUBLIC_ORIGIN) {
+    const url = URL.parse(env.PITESER_PUBLIC_ORIGIN)
+    if (url?.protocol !== 'https:' || url.href !== url.origin + '/')
+      throw new SetupError('Set PITESER_PUBLIC_ORIGIN to an HTTPS origin.')
+    options.publicOrigin = url.origin
+  }
+  const subject = env.PITESER_PUSH_SUBJECT?.trim()
+  if (subject) {
+    const url = URL.parse(subject)
+    if (!url || !['https:', 'mailto:'].includes(url.protocol))
+      throw new SetupError('Check PITESER_PUSH_SUBJECT.')
+    options.subject = subject
+  }
+  return options
+}
+
+export async function listen(agent: Agent, options: Options) {
+  const directory =
+    options.directory ?? fileURLToPath(new URL('../../../web/dist', import.meta.url))
+  await readFile(join(directory, 'index.html')).catch(() => {
+    throw new SetupError('Build the PWA with npm run build before starting the web interface.')
+  })
+  const sessions = new Sessions(agent.store)
+  const notifications = new Notifications(agent.store, options.subject)
+  const streams = new Map<ServerResponse, { owner: string; reply: boolean }>()
+  const origins = new Map<string, string>()
+  const retain = (res: ServerResponse, owner: string, reply = false) => {
+    streams.set(res, { owner, reply })
+    res.once('close', () => streams.delete(res))
+  }
+  const closeSession = (session: string) => {
+    for (const [stream, { owner }] of streams) if (owner === session) stream.end()
+  }
+
+  async function handle(req: IncomingMessage, res: ServerResponse) {
+    res.setHeader('X-Content-Type-Options', 'nosniff')
+    res.setHeader('Referrer-Policy', 'no-referrer')
+    res.setHeader('Cache-Control', 'no-store')
+    res.setHeader(
+      'Content-Security-Policy',
+      [
+        "default-src 'self'",
+        "object-src 'none'",
+        "base-uri 'none'",
+        "frame-ancestors 'none'",
+        "form-action 'self'",
+        "style-src 'self' 'unsafe-inline'",
+        "img-src 'self' data:",
+      ].join('; '),
+    )
+    const origin = origins.get(req.headers.host ?? '')
+    if (
+      !origin ||
+      (req.headers.origin && req.headers.origin !== origin) ||
+      (req.method !== 'GET' && req.headers.origin !== origin)
+    ) {
+      throw new AgentError('Unexpected origin.', 403)
+    }
+    const secure = origin.startsWith('https:')
+    if (secure) {
+      res.setHeader('Strict-Transport-Security', 'max-age=31536000')
+      if (req.headers['x-forwarded-proto'] === 'http') {
+        if (req.method !== 'GET') throw new AgentError('HTTPS required.', 403)
+        res.writeHead(308, { Location: origin + '/' })
+        res.end()
+        return
+      }
+    }
+    const path = req.url ?? '/'
+    if (!path.startsWith('/api/')) {
+      if (req.method !== 'GET') throw new AgentError('Not found.', 404)
+      return asset(res, path, directory)
+    }
+
+    const route = req.method + ' ' + path
+    const session = sessions.current(req.headers.cookie, secure)
+    if (route === 'GET /api/session') return json(res, { paired: Boolean(session) })
+    if (route === 'POST /api/session') {
+      const { code } = z.object({ code: z.string().max(60) }).parse(await body(req))
+      const cookie = sessions.pair(code, secure)
+      if (session) {
+        sessions.revoke(session, secure)
+        closeSession(session)
+      }
+      res.setHeader('Set-Cookie', cookie)
+      return json(res, { paired: true })
+    }
+    if (!session) throw new AgentError('Pair this device to continue.', 401)
+    switch (route) {
+      case 'DELETE /api/session':
+        res.setHeader('Set-Cookie', sessions.revoke(session, secure))
+        closeSession(session)
+        return json(res, { paired: false })
+      case 'GET /api/state':
+        return json(res, agent.snapshot(options.slack, options.telegram))
+      case 'GET /api/events':
+        startEvents(res)
+        retain(res, session)
+        res.write('event: revision\ndata: ' + agent.store.revision + '\n\n')
+        return
+      case 'GET /api/notifications':
+        return json(res, {
+          subscribed: notifications.isSubscribed(session),
+          publicKey: notifications.publicKey,
+        })
+      case 'POST /api/notifications':
+        notifications.subscribe(session, await body(req))
+        return json(res, { subscribed: true })
+      case 'DELETE /api/notifications':
+        notifications.unsubscribe(session)
+        return json(res, { subscribed: false })
+      case 'POST /api/notifications/test':
+        return json(res, { accepted: await notifications.test(session) })
+      case 'POST /api/commands': {
+        const { requestId, command } = request.parse(await body(req))
+        return json(res, { message: await agent.dispatch(requestId, command, 'web') })
+      }
+      case 'POST /api/agent': {
+        const payload = await body(req)
+        let input
+        try {
+          input = parseInput(payload)
+        } catch {
+          throw new AgentError('Invalid AG-UI run.')
+        }
+        startEvents(res)
+        retain(res, session, true)
+        const stream = replyStream(input, (frame) => {
+          if (!res.destroyed && !res.writableEnded) res.write(frame)
+        })
+        // Mobile Safari can suspend a tab at any time. Keep the durable run
+        // going until the owner explicitly stops it or the deadline expires.
+        try {
+          await agent.run(input, 'web', (delta) => stream.delta(delta))
+          stream.finish()
+        } catch (error) {
+          stream.error(problem(error).message)
+        }
+        res.end()
+        return
+      }
+      default:
+        if (route.startsWith('GET /api/threads/')) {
+          const thread = agent.store.read('thread', id.parse(path.slice('/api/threads/'.length)))
+          if (thread) return json(res, thread)
+        }
+        throw new AgentError('Not found.', 404)
+    }
+  }
+
+  const server = createServer({ requestTimeout: 15000, headersTimeout: 10000 }, (req, res) => {
+    void handle(req, res).catch((error) => {
+      if (res.headersSent || res.destroyed) {
+        res.end()
+        return
+      }
+      const failure = problem(error)
+      json(res, { error: failure.message }, failure.status)
+    })
+  })
+  await new Promise<void>((resolve, reject) => {
+    server.once('error', reject)
+    server.listen(options.port, '127.0.0.1', () => {
+      server.off('error', reject)
+      resolve()
+    })
+  }).catch(async () => {
+    await notifications.close()
+    throw new SetupError('Cannot listen on the Piteser web port. Check PITESER_WEB_PORT.')
+  })
+  const address = server.address()
+  if (!address || typeof address === 'string') throw new SetupError('No local address.')
+  const origin = 'http://127.0.0.1:' + address.port
+  for (const url of [origin, 'http://localhost:' + address.port, options.publicOrigin]) {
+    if (url) origins.set(new URL(url).host, url)
+  }
+  function broadcast(frame: string) {
+    for (const [stream, { owner, reply }] of streams) {
+      if (!sessions.active(owner)) {
+        stream.end()
+        continue
+      }
+      if (stream.writableEnded || stream.destroyed || (reply && !frame.startsWith(':'))) continue
+      if (!stream.write(frame)) stream.end()
+    }
+  }
+  const detach = agent.store.subscribe((notice) =>
+    broadcast('event: revision\ndata: ' + notice.revision + '\n\n'),
+  )
+  const heartbeat = setInterval(() => {
+    sessions.expire()
+    broadcast(': keep-alive\n\n')
+  }, 20000)
+  const refresh = () =>
+    void options
+      .refresh?.()
+      .then(() => broadcast('event: models\ndata: ready\n\n'))
+      .catch(() => {})
+  refresh()
+  const catalog = setInterval(refresh, 300000)
+  return {
+    origin,
+    async stop() {
+      clearInterval(heartbeat)
+      clearInterval(catalog)
+      detach()
+      const stopped = new Promise<void>((resolve) => server.close(() => resolve()))
+      server.closeAllConnections()
+      await Promise.all([notifications.close(), stopped])
+    },
+  }
+}

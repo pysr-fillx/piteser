@@ -22,7 +22,12 @@ async function launch(t: TestContext) {
   assert.ok(address && typeof address === 'object')
   const worker = spawn(process.execPath, ['--import', './demo/mock-slack.ts', 'src/main.js'], {
     stdio: ['ignore', 'ignore', 'ignore', 'ipc'],
-    env: { ...env, MOCK_SLACK_PORT: String(address.port) },
+    env: {
+      ...env,
+      PITESER_DATA_DIR: ':memory:',
+      PITESER_POOL_KEY_FILE: '/dev/null',
+      MOCK_SLACK_PORT: String(address.port),
+    },
   })
   t.after(() => {
     if (worker.exitCode === null && worker.signalCode === null) worker.kill('SIGKILL')
