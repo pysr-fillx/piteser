@@ -212,6 +212,7 @@ test(
       assert.deepEqual(context.history, [])
       assert.deepEqual(context.tasks, [])
       assert.deepEqual(context.memories, [])
+      assert.equal(context.capabilities, undefined)
       assert.doesNotMatch(context.prompt, /personal/)
       const input = JSON.parse(context.prompt)
       assert.equal(input.post.body, create.body)

@@ -44,7 +44,7 @@ function fixture(
       },
     },
     {
-      connections: [],
+      connections: [{ id: 'github', available: true, description: 'Public issues and PRs' }],
       lookup: options.lookup ?? (async () => assert.fail('Unexpected external lookup')),
     },
   )
@@ -401,6 +401,25 @@ test('forgetting a memory removes its contents from storage and subsequent model
     JSON.stringify(store.db.prepare('SELECT * FROM events').all()),
     /private preference|Complete this/,
   )
+})
+
+test('a model cannot propose an unavailable search even after an earlier turn recommended it', async (t) => {
+  const { agent, store, calls } = fixture(t, {
+    async *generate({ prompt }) {
+      if (prompt === 'check slack') yield 'I could try Gmail.'
+      else yield JSON.stringify({ piteser: { kind: 'search', service: 'gmail', query: 'private' } })
+    },
+  })
+  await agent.run(ask('first', 'chat', 'check slack'), 'web', ignore)
+  const chunks: string[] = []
+  const retry = await agent.run(ask('retry', 'chat', 'check again'), 'web', (text) =>
+    chunks.push(text),
+  )
+  assert.deepEqual(calls[1]?.capabilities, { slack: false, telegram: false, search: ['github'] })
+  assert.deepEqual(chunks, ['That search service is not connected on this server.'])
+  assert.equal(retry.reply, chunks[0])
+  assert.equal(retry.approvalId, undefined)
+  assert.deepEqual(store.list('approval'), [])
 })
 
 test('conversation deletion waits for running lookups then purges only its own approval history', async (t) => {

@@ -370,6 +370,65 @@ test('CLI execution rejects empty, oversized, unsuccessful and cancelled output'
   })
 })
 
+test('personal chat and follow-ups explain enabled Slack DMs without suggesting unavailable searches', async (t) => {
+  const prompts: string[] = []
+  const models = createModels(
+    config,
+    async (url, init) => {
+      const body = JSON.parse(await new Request(url, init).text())
+      assert.equal(body.tools, undefined)
+      prompts.push(body.instructions)
+      return sse(completed('Test reply'))
+    },
+    async (_launch, prompt) => {
+      prompts.push(prompt)
+      return 'Test reply'
+    },
+  )
+  const agent = new Agent(new Store(':memory:'), models, connectors({}, noHttp), {
+    slack: true,
+    telegram: false,
+  })
+  t.after(() => agent.close())
+  for (const provider of ['cod', 'claude', 'codeo'] as const) {
+    const { selection } = context(provider)
+    for (const [index, prompt] of ['check slack', 'check again'].entries())
+      await agent.run(
+        { ...selection, threadId: provider, runId: provider + index, prompt },
+        'web',
+        () => {},
+      )
+  }
+  assert.equal(prompts.length, 6)
+  for (const prompt of prompts) {
+    assert.match(prompt, /Slack bot DMs are enabled.*Messages tab and send ping.*Pong!/)
+    assert.match(prompt, /cannot test or recheck delivery/)
+    assert.match(prompt, /do not provide Slack workspace search, channel or message history/)
+    assert.match(prompt, /Telegram bot DMs are disabled/)
+    assert.match(prompt, /"service":"github"/)
+    assert.match(prompt, /Searches require owner approval/)
+    assert.doesNotMatch(prompt, /gmail|notion|fixture-pool-key/i)
+  }
+  const configured = new Agent(
+    new Store(':memory:'),
+    models,
+    connectors(
+      { PITESER_GMAIL_ACCESS_TOKEN: 'fixture-mail', PITESER_NOTION_TOKEN: 'fixture-notes' },
+      noHttp,
+    ),
+    { slack: false, telegram: true },
+  )
+  t.after(() => configured.close())
+  const { selection, threadId, runId, prompt } = context('cod')
+  await configured.run({ ...selection, threadId, runId, prompt }, 'telegram', () => {})
+  const updated = prompts.at(-1)!
+  assert.match(updated, /Slack bot DMs are disabled/)
+  assert.match(updated, /Telegram bot DMs are enabled/)
+  assert.match(updated, /"service":"gmail"/)
+  assert.match(updated, /"service":"notion"/)
+  assert.doesNotMatch(updated, /fixture-mail|fixture-notes|Messages tab/)
+})
+
 test('discussion prompts isolate the persona and post from personal chat across all model transports', async () => {
   const prompts: string[] = []
   const models = createModels(
@@ -390,7 +449,12 @@ test('discussion prompts isolate the persona and post from personal chat across 
   for (const provider of ['cod', 'claude', 'codeo'] as const) {
     const discussion = { name: 'Mina', role: 'Consider access for wheelchair users.' }
     // Supply personal data intentionally. The adapter also enforces isolation.
-    const value = { ...context(provider), discussion, prompt: 'Review the garden plan.' }
+    const value: ChatContext = {
+      ...context(provider),
+      discussion,
+      capabilities: { slack: true, telegram: true, search: ['gmail', 'notion'] },
+      prompt: 'Review the garden plan.',
+    }
     assert.deepEqual(await collect(models.generate(value, signal)), ['A reply'])
   }
   assert.equal(prompts.length, 3)
@@ -401,7 +465,7 @@ test('discussion prompts isolate the persona and post from personal chat across 
     assert.match(prompt, /garden plan/)
     assert.doesNotMatch(
       prompt,
-      /Earlier question|Earlier reply|Memory #1|Open task|personal assistant|fixture-pool-key/,
+      /Earlier question|Earlier reply|Memory #1|Open task|personal assistant|fixture-pool-key|slack|telegram|gmail|notion/i,
     )
   }
 })

@@ -7,6 +7,7 @@ import {
   type Ask,
   type ChatContext,
   type Command,
+  type MessagingChannels,
   type ProviderInfo,
   type Source,
   type Thread,
@@ -30,16 +31,23 @@ export class Agent {
   readonly store: Store
   readonly models: Models
   readonly services: Connectors
+  readonly channels: MessagingChannels
   readonly shutdown = new AbortController()
   private readonly board: DiscussionBoard
   private readonly running = new Map<string, { controller: AbortController; thread: Thread }>()
   private readonly work = new Set<Promise<unknown>>()
 
-  constructor(store: Store, models: Models, services: Connectors) {
+  constructor(
+    store: Store,
+    models: Models,
+    services: Connectors,
+    channels: MessagingChannels = { slack: false, telegram: false },
+  ) {
     store.acquireRuntime()
     this.store = store
     this.models = models
     this.services = services
+    this.channels = { slack: channels.slack, telegram: channels.telegram }
     this.board = new DiscussionBoard(store, models, this.shutdown.signal)
     // A terminated process cannot confirm a partially completed action.
     for (const approval of store.list('approval')) {
@@ -67,7 +75,7 @@ export class Agent {
     }
   }
 
-  snapshot(slack = false, telegram = false): Workspace {
+  snapshot(): Workspace {
     return {
       revision: this.store.revision,
       tasks: this.store.list('task'),
@@ -77,8 +85,7 @@ export class Agent {
       discussions: this.store.discussions(),
       providers: this.models.providers(),
       connections: this.services.connections,
-      slack,
-      telegram,
+      ...this.channels,
     }
   }
 
@@ -227,7 +234,9 @@ export class Agent {
     this.store.commit(key, { type: 'run.started', thread })
     this.running.set(runId, { controller, thread })
     try {
+      const search = this.services.connections.filter((c) => c.available).map((c) => c.id)
       const context: ChatContext = {
+        capabilities: { ...this.channels, search },
         selection: { provider, model },
         prompt,
         threadId,
@@ -263,7 +272,10 @@ export class Agent {
       abort.throwIfAborted()
       if (!output.trim()) throw new Error('Empty response')
       const suggestion = parseProposal(output)
-      const approval = suggestion && propose(suggestion, source, threadId)
+      const unavailable = suggestion?.kind === 'search' && !search.includes(suggestion.service)
+      const approval =
+        suggestion && !unavailable ? propose(suggestion, source, threadId) : undefined
+      if (unavailable) output = 'That search service is not connected on this server.'
       const reply = approval ? this.review(approval) : output
       if (!streamed) send(reply)
       const completed: Turn = {

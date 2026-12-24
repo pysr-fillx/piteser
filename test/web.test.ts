@@ -45,13 +45,12 @@ async function fixture(t: TestContext, generate?: Models['generate']) {
       },
     },
     { connections: [], lookup: async () => assert.fail('Unexpected lookup') },
+    { slack: true, telegram: true },
   )
   const server = await listen(agent, {
     port: 0,
     directory,
     publicOrigin,
-    slack: true,
-    telegram: true,
   })
   const sessions = new Sessions(store)
   t.after(async () => {
@@ -250,7 +249,7 @@ test('revision events reflect commands from every channel and stop when the sess
   assert.equal(await next(), 'event: revision\ndata: 3')
   const snapshot = await call('/api/state', cookie)
   assert.equal(snapshot.headers.get('cache-control'), 'no-store')
-  assert.deepEqual(await snapshot.json(), agent.snapshot(true, true))
+  assert.deepEqual(await snapshot.json(), agent.snapshot())
   assert.equal(store.list('task').length, 2)
   await call('/api/session', cookie, 'DELETE')
   assert.equal(await next(), null)
@@ -301,7 +300,10 @@ test('the PWA decoder reads a complete AG-UI reply from the real HTTP listener',
   const response = await post('/api/agent', cookie, {
     ...run,
     messages: [{ id: 'earlier', role: 'assistant', content: 'provided history' }, ...run.messages],
-    state: { memories: ['provided context'] },
+    state: {
+      memories: ['provided context'],
+      capabilities: { slack: false, telegram: false, search: ['gmail'] },
+    },
   })
   assert.equal(response.status, 200)
   assert.match(response.headers.get('content-type') ?? '', /^text\/event-stream/)
@@ -324,6 +326,9 @@ test('the PWA decoder reads a complete AG-UI reply from the real HTTP listener',
   assert.equal(calls[0]?.prompt, 'Hello')
   assert.deepEqual(calls[0]?.history, [])
   assert.deepEqual(calls[0]?.memories, [])
+  const channels = { slack: true, telegram: true }
+  assert.partialDeepStrictEqual(await (await call('/api/state', cookie)).json(), channels)
+  assert.deepEqual(calls[0]?.capabilities, { ...channels, search: [] })
   const thread = await call('/api/threads/chat', cookie)
   assert.deepEqual(await thread.json(), store.read('thread', 'chat'))
   assert.equal(store.read('thread', 'chat')?.turns[0]?.reply, 'Hi 👋')

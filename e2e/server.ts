@@ -65,24 +65,28 @@ const models: Models = {
 }
 const directory = process.env.PITESER_TEST_DIR
 if (!directory) throw new Error('Set a temporary PITESER_TEST_DIR.')
-const agent = new Agent(new Store(directory), models, {
-  connections: [
-    { id: 'github', available: true, description: 'Public issues and pull requests' },
-    { id: 'notion', available: false, description: 'Shared pages by title' },
-    { id: 'gmail', available: false, description: 'Message subjects and senders' },
-  ],
-  lookup: async () => [
-    {
-      title: 'Prepare the next release',
-      detail: 'open',
-      url: 'https://github.com/pysr-fillx/piteser',
-    },
-  ],
-})
+const agent = new Agent(
+  new Store(directory),
+  models,
+  {
+    connections: [
+      { id: 'github', available: true, description: 'Public issues and pull requests' },
+      { id: 'notion', available: false, description: 'Shared pages by title' },
+      { id: 'gmail', available: false, description: 'Message subjects and senders' },
+    ],
+    lookup: async () => [
+      {
+        title: 'Prepare the next release',
+        detail: 'open',
+        url: 'https://github.com/pysr-fillx/piteser',
+      },
+    ],
+  },
+  { slack: process.env.PITESER_TEST_SLACK === '1', telegram: false },
+)
 const server = await listen(agent, {
   ...(process.env.PITESER_TEST_BUILD ? { directory: process.env.PITESER_TEST_BUILD } : {}),
   port: Number(process.env.PITESER_TEST_PORT ?? 47191),
-  slack: process.env.PITESER_TEST_SLACK === '1',
 })
 console.log(server.origin)
 async function stop() {

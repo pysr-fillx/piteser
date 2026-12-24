@@ -85,7 +85,8 @@ export type ProviderInfo = {
   defaultModel: string
 }
 export type Connection = { id: Service; available: boolean; description: string }
-export type Workspace = {
+export type MessagingChannels = { slack: boolean; telegram: boolean }
+export type Workspace = MessagingChannels & {
   revision: number
   tasks: Task[]
   memories: Memory[]
@@ -94,11 +95,10 @@ export type Workspace = {
   discussions: DiscussionSummary[]
   providers: ProviderInfo[]
   connections: Connection[]
-  slack: boolean
-  telegram: boolean
 }
 export type ChatContext = {
   discussion?: { name: string; role: string }
+  capabilities?: MessagingChannels & { search: Service[] }
   threadId: string
   runId: string
   selection: Model

@@ -398,6 +398,7 @@ test('a reconnect refreshes channel availability without a workspace revision ch
   await app.restart({ slack: true })
   expect(await revision()).toBe(initial)
   await expect(panel.getByText('Web and messaging')).toBeVisible({ timeout: 12000 })
-  await expect(channel('Slack')).toContainText('Enabled')
+  await expect(channel('Slack')).toContainText('Enabled · Bot messages')
+  await expect(panel).toContainText('It can’t search your Slack workspace.')
   await expect(channel('Telegram')).toContainText('Off in this process')
 })

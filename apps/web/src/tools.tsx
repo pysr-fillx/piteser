@@ -350,10 +350,19 @@ function Settings({ state, appearance }: { state: Workspace; appearance: Appeara
           <div key={channel} className="flex items-center justify-between border-b py-3 text-sm">
             <span className="font-medium">{sourceLabel[channel]}</span>
             <span className="text-muted-foreground">
-              {state[channel] ? 'Enabled' : 'Off in this process'}
+              {state[channel]
+                ? channel === 'slack'
+                  ? 'Enabled · Bot messages'
+                  : 'Enabled'
+                : 'Off in this process'}
             </span>
           </div>
         ))}
+        {state.slack && (
+          <p className="mt-2 text-sm leading-relaxed text-muted-foreground">
+            Message the Slack bot directly to talk to Piteser. It can’t search your Slack workspace.
+          </p>
+        )}
       </section>
       <section>
         <h3 className="section-label mb-2">Personal data</h3>

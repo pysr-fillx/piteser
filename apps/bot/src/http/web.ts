@@ -13,8 +13,6 @@ type Options = {
   port: number
   publicOrigin?: string
   directory?: string
-  slack?: boolean
-  telegram?: boolean
   refresh?: () => Promise<void>
   subject?: string
 }
@@ -183,7 +181,7 @@ export async function listen(agent: Agent, options: Options) {
         closeSession(session)
         return json(res, { paired: false })
       case 'GET /api/state':
-        return json(res, agent.snapshot(options.slack, options.telegram))
+        return json(res, agent.snapshot())
       case 'GET /api/events':
         startEvents(res)
         retain(res, session)
