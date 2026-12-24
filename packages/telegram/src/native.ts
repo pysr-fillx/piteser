@@ -1,0 +1,367 @@
+/// <reference types="@prebuilt-tdlib/types" />
+import type { Client } from 'tdl'
+import type * as Td from 'tdlib-types'
+import {
+  ScribeError,
+  type Account,
+  type Delivery,
+  type Message,
+  type RoomInfo,
+  type TelegramClient,
+} from './types.ts'
+
+export async function bounded<T>(request: Promise<T>, timeout = 15000) {
+  let timer: NodeJS.Timeout | undefined
+  try {
+    return await Promise.race([
+      request,
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(
+          () => reject(new ScribeError('Telegram did not reply in time.', 504)),
+          timeout,
+        )
+      }),
+    ])
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+function person(user: Td.user) {
+  return [user.first_name, user.last_name].filter(Boolean).join(' ') || 'Telegram user'
+}
+
+function supported(m: Td.message, chatId: string) {
+  return (
+    String(m.chat_id) === chatId &&
+    m.id > 0 &&
+    !m.self_destruct_type &&
+    !m.self_destruct_in &&
+    !m.auto_delete_in &&
+    !m.sending_state &&
+    !m.scheduling_state &&
+    !m.is_channel_post &&
+    !m.restriction_info
+  )
+}
+
+function authorship(m: Td.message, accountId: string) {
+  return (
+    m.is_outgoing &&
+    m.sender_id._ === 'messageSenderUser' &&
+    String(m.sender_id.user_id) === accountId &&
+    m.can_be_saved &&
+    !m.forward_info &&
+    !m.import_info &&
+    !m.reply_to &&
+    !m.is_from_offline &&
+    !m.via_bot_user_id &&
+    !m.sender_business_bot_user_id &&
+    !m.guest_bot_caller_id &&
+    !m.author_signature &&
+    !m.suggested_post_info &&
+    (!m.media_album_id || m.media_album_id === '0')
+  )
+}
+
+function member(status: Td.ChatMemberStatus) {
+  return (
+    status._ === 'chatMemberStatusMember' ||
+    status._ === 'chatMemberStatusAdministrator' ||
+    ((status._ === 'chatMemberStatusCreator' || status._ === 'chatMemberStatusRestricted') &&
+      status.is_member)
+  )
+}
+
+export class NativeAccount implements TelegramClient {
+  private readonly client: Client
+  private readonly timeout: number
+  private owner: string | undefined
+  private closing = false
+  private reset: (() => void) | undefined
+  private changed: ((accountId: string, roomId: string) => void) | undefined
+  private readonly waiting = new Map<string, (delivery: Delivery) => void>()
+  private readonly early = new Map<string, Delivery>()
+  private readonly sending = new Map<string, number>()
+
+  constructor(client: Client, timeout = 30000) {
+    this.client = client
+    this.timeout = timeout
+    client.on('update', (event) => this.update(event))
+  }
+
+  onActivity(listener: (accountId: string, roomId: string) => void) {
+    this.changed = listener
+  }
+  onReset(listener: () => void) {
+    this.reset = listener
+  }
+
+  private update(event: Td.Update) {
+    if (this.closing) return
+    if (
+      event._ === 'updateAuthorizationState' &&
+      event.authorization_state._ !== 'authorizationStateReady'
+    ) {
+      if (this.owner) this.reset?.()
+      this.owner = undefined
+      this.interrupt()
+    } else if (
+      event._ === 'updateNewMessage' &&
+      this.owner &&
+      !event.message.is_outgoing &&
+      event.message.content._ === 'messageText' &&
+      supported(event.message, String(event.message.chat_id))
+    ) {
+      this.changed?.(this.owner, String(event.message.chat_id))
+    } else if (event._ === 'updateMessageSendSucceeded' || event._ === 'updateMessageSendFailed') {
+      const id = String(event.message.chat_id)
+      const key = id + ':' + event.old_message_id
+      const result: Delivery =
+        event._ === 'updateMessageSendFailed'
+          ? { status: 'failed' }
+          : { status: 'sent', messageId: String(event.message.id) }
+      const finish = this.waiting.get(key)
+      if (finish) finish(result)
+      // TDLib may emit the completion before sendMessage resolves. Hold
+      // only the temporary key and outcome for active rooms, never the update.
+      else if (this.sending.has(id) && this.early.size < 128) this.early.set(key, result)
+    }
+  }
+
+  private interrupt() {
+    for (const finish of this.waiting.values()) finish({ status: 'unknown' })
+    this.waiting.clear()
+    this.early.clear()
+    this.sending.clear()
+  }
+
+  async account(): Promise<Account | undefined> {
+    const state = await bounded(this.client.invoke({ _: 'getAuthorizationState' }))
+    if (state._ !== 'authorizationStateReady') return
+    const me = await bounded(this.client.invoke({ _: 'getMe' }))
+    if (me.type._ !== 'userTypeRegular')
+      throw new ScribeError('Sign in with a personal Telegram account.', 403)
+    const id = String(me.id)
+    if (this.owner && this.owner !== id) {
+      this.interrupt()
+      this.reset?.()
+    }
+    this.owner = id
+    return { id, name: person(me) }
+  }
+
+  async rooms(offset: number, limit: number) {
+    const count = offset + limit
+    const list = () =>
+      bounded(
+        this.client.invoke({ _: 'getChats', chat_list: { _: 'chatListMain' }, limit: count + 1 }),
+      )
+    let chats = await list()
+    let ended = false
+    // TDLib can return a partial batch before the end. Use the raw chat
+    // count for the cursor even when every item in a batch is unsupported.
+    for (let attempt = 0; attempt < 5 && chats.chat_ids.length <= count; attempt++) {
+      const previous = chats.chat_ids.length
+      try {
+        await bounded(
+          this.client.invoke({
+            _: 'loadChats',
+            chat_list: { _: 'chatListMain' },
+            limit: limit + 1,
+          }),
+        )
+      } catch (error) {
+        if (!(error && typeof error === 'object' && 'code' in error && error.code === 404))
+          throw error
+        ended = true
+      }
+      chats = await list()
+      if (ended || chats.chat_ids.length <= previous) break
+    }
+    const ids = chats.chat_ids.slice(offset, count)
+    const entries = await Promise.all(ids.map((id) => this.room(String(id))))
+    const more = ids.length > 0 && (!ended || chats.chat_ids.length > count)
+    return {
+      rooms: entries.filter((item): item is RoomInfo => Boolean(item)),
+      more,
+      ...(more ? { nextOffset: offset + ids.length } : {}),
+    }
+  }
+
+  async room(id: string): Promise<RoomInfo | undefined> {
+    const chat = await bounded(this.client.invoke({ _: 'getChat', chat_id: Number(id) }))
+    if (
+      String(chat.id) !== id ||
+      chat.has_protected_content ||
+      chat.view_as_topics ||
+      chat.is_marked_as_spam ||
+      chat.block_list
+    )
+      return
+    if (
+      chat.message_sender_id &&
+      (chat.message_sender_id._ !== 'messageSenderUser' ||
+        String(chat.message_sender_id.user_id) !== this.owner)
+    )
+      return
+    const type = chat.type
+    if (type._ === 'chatTypePrivate') {
+      if (String(type.user_id) === this.owner) return { id, name: 'Saved Messages', type: 'saved' }
+      const user = await bounded(this.client.invoke({ _: 'getUser', user_id: type.user_id }))
+      if (user.type._ !== 'userTypeRegular') return
+      return { id, name: chat.title, type: 'private' }
+    }
+    if (type._ === 'chatTypeSupergroup' && !type.is_channel) {
+      const group = await bounded(
+        this.client.invoke({ _: 'getSupergroup', supergroup_id: type.supergroup_id }),
+      )
+      if (
+        !group.is_channel &&
+        !group.is_forum &&
+        !group.is_broadcast_group &&
+        !group.is_direct_messages_group &&
+        member(group.status)
+      )
+        return { id, name: chat.title, type: 'group' }
+    }
+    if (type._ === 'chatTypeBasicGroup') {
+      const group = await bounded(
+        this.client.invoke({ _: 'getBasicGroup', basic_group_id: type.basic_group_id }),
+      )
+      if (group.is_active && member(group.status)) return { id, name: chat.title, type: 'group' }
+    }
+    return
+  }
+
+  private async text(m: Td.message, roomId: string): Promise<Message | undefined> {
+    if (!this.owner || !supported(m, roomId) || m.content._ !== 'messageText') return
+    let sender = 'Group'
+    if (m.sender_id._ === 'messageSenderUser') {
+      sender =
+        String(m.sender_id.user_id) === this.owner
+          ? 'You'
+          : person(
+              await bounded(this.client.invoke({ _: 'getUser', user_id: m.sender_id.user_id })),
+            )
+    }
+    return {
+      id: String(m.id),
+      text: m.content.text.text,
+      sender,
+      outgoing: m.is_outgoing,
+      createdAt: m.date * 1000,
+      editedAt: m.edit_date * 1000,
+      eligible: authorship(m, this.owner),
+    }
+  }
+
+  async history(roomId: string, before?: string) {
+    const read = () =>
+      bounded(
+        this.client.invoke({
+          _: 'getChatHistory',
+          chat_id: Number(roomId),
+          from_message_id: Number(before ?? 0),
+          offset: 0,
+          limit: 40,
+          only_local: false,
+        }),
+      )
+    let batch = await read()
+    // A short local page may contain just the inclusive anchor while
+    // TDLib is fetching the older page. Never return the same cursor.
+    if (before && batch.messages.length === 1 && String(batch.messages[0]?.id) === before)
+      batch = await read()
+    const rows = batch.messages.filter((m): m is Td.message =>
+      Boolean(m && String(m.id) !== before),
+    )
+    const messages = await Promise.all(rows.reverse().map((m) => this.text(m, roomId)))
+    const oldest = rows[0]
+    return {
+      messages: messages.filter((m): m is Message => Boolean(m)),
+      ...(oldest ? { next: String(oldest.id) } : {}),
+    }
+  }
+
+  async message(roomId: string, id: string) {
+    const m = await bounded(
+      this.client.invoke({ _: 'getMessage', chat_id: Number(roomId), message_id: Number(id) }),
+    )
+    return this.text(m, roomId)
+  }
+
+  async view(roomId: string, ids: string[]) {
+    await bounded(
+      this.client.invoke({
+        _: 'viewMessages',
+        chat_id: Number(roomId),
+        message_ids: ids.map(Number),
+        source: { _: 'messageSourceChatHistory' },
+        force_read: true,
+      }),
+    )
+  }
+
+  async send(roomId: string, text: string, replyTo?: string): Promise<Delivery> {
+    const owner = this.owner
+    if (!owner || this.closing) return { status: 'failed' }
+    this.sending.set(roomId, (this.sending.get(roomId) ?? 0) + 1)
+    let key = ''
+    try {
+      const result = await bounded(
+        this.client.invoke({
+          _: 'sendMessage',
+          chat_id: Number(roomId),
+          ...(replyTo
+            ? {
+                reply_to: { _: 'inputMessageReplyToMessage' as const, message_id: Number(replyTo) },
+              }
+            : {}),
+          input_message_content: {
+            _: 'inputMessageText',
+            text: { _: 'formattedText', text, entities: [] },
+            link_preview_options: { _: 'linkPreviewOptions', is_disabled: true },
+            clear_draft: false,
+          },
+        }),
+        this.timeout,
+      )
+      if (this.owner !== owner || this.closing || String(result.chat_id) !== roomId)
+        return { status: 'unknown' }
+      if (!result.sending_state) return { status: 'sent', messageId: String(result.id) }
+      if (result.sending_state._ === 'messageSendingStateFailed') return { status: 'failed' }
+      key = roomId + ':' + result.id
+      const done = this.early.get(key)
+      if (done) return done
+      return await bounded(
+        new Promise<Delivery>((resolve) => this.waiting.set(key, resolve)),
+        this.timeout,
+      )
+    } catch (error) {
+      // A transport failure cannot prove non-delivery. Do not retry.
+      return {
+        status:
+          error && typeof error === 'object' && '_' in error && error._ === 'error'
+            ? 'failed'
+            : 'unknown',
+      }
+    } finally {
+      this.waiting.delete(key)
+      this.early.delete(key)
+      const left = (this.sending.get(roomId) ?? 1) - 1
+      if (left) this.sending.set(roomId, left)
+      else {
+        this.sending.delete(roomId)
+        for (const early of this.early.keys())
+          if (early.startsWith(roomId + ':')) this.early.delete(early)
+      }
+    }
+  }
+
+  async close() {
+    this.closing = true
+    this.interrupt()
+    await bounded(this.client.close(), 5000)
+  }
+}
