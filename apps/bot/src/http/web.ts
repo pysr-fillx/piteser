@@ -9,12 +9,16 @@ import { id, request, SetupError } from '@piteser/core'
 import { ScribeError, type ScribeService } from '@piteser/telegram'
 import { Notifications } from '../push.ts'
 import { Sessions } from './sessions.ts'
+import { AttachmentError } from '@piteser/core/file-check'
+import { binary, fileRequest, fileDraft, jsonBody as body } from './files.ts'
+import type { ChannelFiles } from '../channels/files.ts'
 
 type Options = {
   port: number
   publicOrigin?: string
   directory?: string
   scribe?: ScribeService
+  channelFiles?: ChannelFiles
   refresh?: () => Promise<void>
   subject?: string
 }
@@ -49,24 +53,6 @@ function json(res: ServerResponse, value: unknown, status = 200) {
   res.end(JSON.stringify(value))
 }
 
-async function body(req: IncomingMessage) {
-  if (req.headers['content-type']?.split(';')[0]?.trim() !== 'application/json')
-    throw new AgentError('Expected JSON.', 415)
-  const chunks: Buffer[] = []
-  let length = 0
-  for await (const chunk of req.iterator({ destroyOnReturn: false })) {
-    const bytes = Buffer.from(chunk)
-    length += bytes.length
-    if (length > 128 * 1024) throw new AgentError('Request is too large.', 413)
-    chunks.push(bytes)
-  }
-  try {
-    return JSON.parse(Buffer.concat(chunks).toString()) as unknown
-  } catch {
-    throw new AgentError('Expected valid JSON.')
-  }
-}
-
 function startEvents(res: ServerResponse) {
   res.writeHead(200, {
     'Content-Type': 'text/event-stream; charset=utf-8',
@@ -78,7 +64,8 @@ function startEvents(res: ServerResponse) {
 
 function problem(error: unknown) {
   if (error instanceof AgentError) return error
-  if (error instanceof ScribeError) return new AgentError(error.message, error.status)
+  if (error instanceof ScribeError || error instanceof AttachmentError)
+    return new AgentError(error.message, error.status)
   if (error instanceof ZodError) return new AgentError('Check your input and try again.')
   return new AgentError('The request could not be completed.', 500)
 }
@@ -123,7 +110,9 @@ export async function listen(agent: Agent, options: Options) {
     res.once('close', () => streams.delete(res))
   }
   const closeSession = (session: string) => {
+    agent.files.forget(session)
     scribe?.forget(session)
+    options.channelFiles?.forget(session)
     for (const [stream, { owner }] of streams) if (owner === session) stream.end()
   }
 
@@ -181,6 +170,19 @@ export async function listen(agent: Agent, options: Options) {
       return json(res, { paired: true })
     }
     if (!session) throw new AgentError('Pair this device to continue.', 401)
+    if (/^\/api\/(attachments|channel-files)(?:[/?]|$)/.test(path)) {
+      const site = req.headers['sec-fetch-site']
+      if (site && site !== 'same-origin') throw new AgentError('Unexpected origin.', 403)
+      return fileRequest(
+        route,
+        req,
+        res,
+        agent,
+        { session, active: () => sessions.active(session) },
+        json,
+        options.channelFiles,
+      )
+    }
     if (/^\/api\/telegram(?:[/?]|$)/.test(path)) {
       const site = req.headers['sec-fetch-site']
       if (site && site !== 'same-origin') throw new AgentError('Unexpected origin.', 403)
@@ -196,12 +198,15 @@ export async function listen(agent: Agent, options: Options) {
         return
       }
       const active = () => sessions.active(session)
-      const result = await scribe.request(
-        route,
-        req.method === 'POST' ? await body(req) : undefined,
-        { session, active },
-      )
+      let payload: unknown
+      if (route === 'POST /api/telegram/file-draft') {
+        const { target, file } = await fileDraft(req)
+        payload = { ...target, file }
+      } else if (req.method === 'POST') payload = await body(req)
+      const result = await scribe.request(route, payload, { session, active })
       if (!active()) throw new AgentError('Pair this device again.', 401)
+      if ('bytes' in result && result.bytes)
+        return binary(res, { bytes: result.bytes, attachment: result.attachment })
       return json(res, result)
     }
     switch (route) {
@@ -231,7 +236,7 @@ export async function listen(agent: Agent, options: Options) {
         return json(res, { accepted: await notifications.test(session) })
       case 'POST /api/commands': {
         const { requestId, command } = request.parse(await body(req))
-        return json(res, { message: await agent.dispatch(requestId, command, 'web') })
+        return json(res, { message: await agent.dispatch(requestId, command, 'web', session) })
       }
       case 'POST /api/agent': {
         const payload = await body(req)
@@ -249,7 +254,7 @@ export async function listen(agent: Agent, options: Options) {
         // Mobile Safari can suspend a tab at any time. Keep the durable run
         // going until the owner explicitly stops it or the deadline expires.
         try {
-          await agent.run(input, 'web', (delta) => stream.delta(delta))
+          await agent.run(input, 'web', (delta) => stream.delta(delta), undefined, session)
           stream.finish()
         } catch (error) {
           stream.error(problem(error).message)
@@ -302,8 +307,7 @@ export async function listen(agent: Agent, options: Options) {
   function broadcast(frame: string, scope: StreamKind = 'workspace') {
     for (const [stream, { owner, kind }] of streams) {
       if (!sessions.active(owner)) {
-        scribe?.forget(owner)
-        stream.end()
+        closeSession(owner)
         continue
       }
       if (stream.writableEnded || stream.destroyed || (scope !== kind && !frame.startsWith(':')))
@@ -311,9 +315,10 @@ export async function listen(agent: Agent, options: Options) {
       if (!stream.write(frame)) stream.end()
     }
   }
-  const detach = agent.store.subscribe((notice) =>
-    broadcast('event: revision\ndata: ' + notice.revision + '\n\n'),
-  )
+  const detach = agent.store.subscribe((notice) => {
+    if (notice.type === 'thread.deleted') options.channelFiles?.remove(notice.id)
+    broadcast('event: revision\ndata: ' + notice.revision + '\n\n')
+  })
   const detachScribe = scribe?.subscribe(({ type }) => {
     if (type === 'room.approved' || type === 'room.revoked' || type === 'account.reset')
       broadcast('event: access\ndata: 1\n\n', 'scribe')
@@ -322,6 +327,7 @@ export async function listen(agent: Agent, options: Options) {
   const heartbeat = setInterval(() => {
     sessions.expire()
     scribe?.expire((session) => sessions.active(session))
+    options.channelFiles?.expire((session) => sessions.active(session))
     broadcast(': keep-alive\n\n')
   }, 20000)
   const refresh = () =>
@@ -340,7 +346,12 @@ export async function listen(agent: Agent, options: Options) {
       detachScribe?.()
       const stopped = new Promise<void>((resolve) => server.close(() => resolve()))
       server.closeAllConnections()
-      await Promise.all([notifications.close(), scribe?.close(), stopped])
+      await Promise.all([
+        notifications.close(),
+        scribe?.close(),
+        options.channelFiles?.close(),
+        stopped,
+      ])
     },
   }
 }

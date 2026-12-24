@@ -10,6 +10,7 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import { WebSocketServer } from 'ws'
 import type { Workspace } from '@piteser/core'
+import type { ChannelFiles } from '../apps/bot/src/channels/files.ts'
 import { env, message, settings } from '../demo/fixture.ts'
 import { ready } from '../ops/service.mts'
 
@@ -202,6 +203,23 @@ console.log('Bring fruit and a picnic blanket.')
     })
     assert.equal(replies.length, 2)
     assert.equal(await readFile(join(home, 'model-calls'), 'utf8'), 'call\n')
+
+    // Ordinary owner messages create destinations even before a file is sent.
+    // This fixture uses only the original three Slack scopes.
+    const inbox = await web('/api/channel-files', { headers: { cookie } })
+    assert.equal(inbox.status, 200)
+    const list = (await inbox.json()) as ReturnType<ChannelFiles['list']>
+    assert.deepEqual(list.capabilities, {
+      slack: { enabled: true, read: false, send: false },
+      telegram: { enabled: true, read: true, send: true },
+    })
+    assert.deepEqual(list.conversations.map((room) => room.thread).sort(), [
+      'DDM · thread ' + dm.event.ts,
+      'DDM · thread ' + delivery.event.thread_ts,
+      'Direct chat',
+    ])
+    assert.ok(list.conversations.every((room) => !room.files.length))
+    assert.doesNotMatch(JSON.stringify(list), /Collect parcel|Plan the picnic|fixture/)
 
     const stopped = Promise.all([
       once(child, 'exit', { signal: AbortSignal.timeout(4000) }),
