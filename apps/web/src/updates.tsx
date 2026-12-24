@@ -213,8 +213,11 @@ export function UpdateSettings() {
       <p className="mb-3 text-sm text-muted-foreground" role="status">
         {messages[phase] || 'Piteser checks for updates automatically.'}
       </p>
+      {/* Another tab can finish installing while Check is pressed. A new
+          element prevents that same press from activating the update. */}
       {phase !== 'unavailable' && (
         <Button
+          key={ready ? 'apply' : 'check'}
           variant={ready ? 'default' : 'outline'}
           className="w-full"
           disabled={busy}
