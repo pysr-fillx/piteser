@@ -18,6 +18,7 @@ import {
 import { decide, parseProposal, propose } from './actions.ts'
 import { DiscussionBoard } from './board.ts'
 import type { Connectors } from './connectors.ts'
+import { checkSupport, type Files } from './files.ts'
 import { AgentError, Store, type DomainEvent } from './store.ts'
 import { coordinator, Team } from './team.ts'
 
@@ -30,8 +31,11 @@ export type Models = {
   generate: (context: ChatContext, signal: AbortSignal) => AsyncIterable<string>
 }
 
+const runKey = (source: Source, runId: string) => source + ':' + runId
+
 export class Agent {
   readonly store: Store
+  readonly files: Files
   readonly models: Models
   readonly services: Connectors
   readonly channels: MessagingChannels
@@ -49,6 +53,7 @@ export class Agent {
   ) {
     store.acquireRuntime()
     this.store = store
+    this.files = store.files
     this.models = models
     this.services = services
     this.channels = { slack: channels.slack, telegram: channels.telegram }
@@ -100,7 +105,7 @@ export class Agent {
     return operation.finally(() => this.work.delete(operation))
   }
 
-  async dispatch(requestId: string, input: Command, source: Source) {
+  async dispatch(requestId: string, input: Command, source: Source, session?: string) {
     const cmd = command.parse(input)
     const key = source + ':' + id.parse(requestId)
     if (this.shutdown.signal.aborted) throw new AgentError('Stopping.', 503)
@@ -113,7 +118,12 @@ export class Agent {
       case 'discussion.start':
       case 'discussion.stop':
       case 'discussion.delete':
-        return this.board.dispatch(key, cmd, this.running.size + this.team.assignments.running)
+        return this.board.dispatch(
+          key,
+          cmd,
+          this.running.size + this.team.assignments.running,
+          source === 'web' ? session : undefined,
+        )
       case 'bot.create':
       case 'bot.update':
       case 'bot.delete':
@@ -198,8 +208,18 @@ export class Agent {
     return `${describeAction(approval.action)}\nReview in Approvals, or reply “approve ${approval.id.slice(0, 8)}” or “deny ${approval.id.slice(0, 8)}”.`
   }
 
-  run(input: Ask, source: Source, send: (delta: string) => void, signal?: AbortSignal) {
-    return this.track(this.generate(ask.parse(input), source, send, signal))
+  hasRun(source: Source, runId: string) {
+    return this.store.has(runKey(source, runId))
+  }
+
+  run(
+    input: Ask,
+    source: Source,
+    send: (delta: string) => void,
+    signal?: AbortSignal,
+    session?: string,
+  ) {
+    return this.track(this.generate(ask.parse(input), source, send, signal, session))
   }
 
   private async generate(
@@ -207,13 +227,14 @@ export class Agent {
     source: Source,
     send: (delta: string) => void,
     signal?: AbortSignal,
+    session?: string,
   ) {
     const { threadId, runId, prompt, provider, model } = input
     if (signal?.aborted) throw new AgentError('Run stopped.', 409)
     const selected = this.models.providers().find((p) => p.id === provider)
     if (!selected?.available || !selected.models.includes(model))
       throw new AgentError('Choose an available model.', 422)
-    const key = source + ':' + runId
+    const key = runKey(source, runId)
     if (this.store.has(key)) throw new AgentError('Already processed.', 409)
     if (this.running.size + this.board.running + this.team.assignments.running >= 4)
       throw new AgentError('Too many simultaneous runs.', 429)
@@ -228,10 +249,14 @@ export class Agent {
       throw new AgentError('Only Piteser can receive messages on this channel.', 409)
     if (previous?.running || this.running.has(runId))
       throw new AgentError('A reply is already in progress.', 409)
+    const files = this.files.prepare(input.attachmentIds, source === 'web' ? session : undefined)
+    checkSupport(selected, model, files?.attachments)
+    const label = prompt || files?.attachments[0]?.name || 'New conversation'
     const pending: Turn = {
       id: runId,
       botName: bot.name,
       prompt,
+      ...(files ? { attachments: files.attachments } : {}),
       reply: '',
       status: 'running',
       provider,
@@ -242,9 +267,9 @@ export class Agent {
       id: threadId,
       botId,
       botName: bot.name,
-      title: previous?.title ?? prompt.slice(0, 80),
+      title: previous?.title ?? label.slice(0, 80).toWellFormed(),
       pinned: previous?.pinned,
-      preview: preview(prompt),
+      preview: preview(label),
       source: previous?.source ?? source,
       updatedAt: now,
       running: true,
@@ -257,7 +282,7 @@ export class Agent {
       AbortSignal.timeout(120000),
       ...(signal ? [signal] : []),
     ])
-    this.store.commit(key, { type: 'run.started', thread })
+    this.store.commit(key, { type: 'run.started', thread, files })
     this.running.set(runId, { controller, thread })
     try {
       const search = this.services.connections.filter((c) => c.available).map((c) => c.id)
@@ -273,6 +298,9 @@ export class Agent {
         : []
       const context: ChatContext = {
         bot,
+        ...(files
+          ? { attachments: this.files.forModel(files.attachments, 'thread', threadId) }
+          : {}),
         selection: { provider, model },
         prompt,
         threadId,

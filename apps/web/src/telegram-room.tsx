@@ -24,6 +24,8 @@ import {
   type Target,
 } from './telegram-api.ts'
 import { GuideEditor, GuideSummary, RoomCounts, useOwnerGuide } from './telegram-writing.tsx'
+import { DownloadFile, FileButton, FileReview, SelectedFiles, useFiles } from './attachments.tsx'
+import { matchesReview } from './file-transfer.ts'
 
 function Messages({
   visible,
@@ -129,9 +131,20 @@ function Messages({
                 })}
               </time>
             </div>
-            <p dir="auto" className="text-[15px] leading-relaxed whitespace-pre-wrap">
-              {message.text}
-            </p>
+            {visible && message.attachment && (
+              <DownloadFile
+                file={message.attachment}
+                source={(operation) =>
+                  telegram.download(AbortSignal.any([signal, operation]), target, message.id)
+                }
+                fail={fail}
+              />
+            )}
+            {message.text && (
+              <p dir="auto" className="text-[15px] leading-relaxed whitespace-pre-wrap">
+                {message.text}
+              </p>
+            )}
           </div>
           <Button
             size="icon"
@@ -240,10 +253,12 @@ function Samples({
 
 function Review({
   preview,
+  file,
   decide,
   busy,
 }: {
   preview: Preview
+  file: File | undefined
   decide: (action: 'send' | 'edit' | 'cancel') => void
   busy: boolean
 }) {
@@ -267,17 +282,23 @@ function Review({
       {preview.replyTo && (
         <section className="border-l-2 border-sky-500 pl-3">
           <h3 className="font-semibold">Reply to {preview.replyTo.sender}</h3>
+          {preview.replyTo.attachment && (
+            <p className="break-all">{preview.replyTo.attachment.name}</p>
+          )}
           <p dir="auto" className="whitespace-pre-wrap text-muted-foreground">
             {preview.replyTo.text}
           </p>
         </section>
       )}
-      <section>
-        <h3 className="mb-2 font-semibold">Message to send</h3>
-        <p dir="auto" className="rounded-2xl bg-secondary p-4 text-base whitespace-pre-wrap">
-          {preview.text}
-        </p>
-      </section>
+      {preview.file && file && <FileReview file={preview.file} source={file} />}
+      {preview.text && (
+        <section>
+          <h3 className="mb-2 font-semibold">Message to send</h3>
+          <p dir="auto" className="rounded-2xl bg-secondary p-4 text-base whitespace-pre-wrap">
+            {preview.text}
+          </p>
+        </section>
+      )}
       <p role="status" className="text-muted-foreground">
         {expired
           ? 'This review has expired. Start a new review before sending.'
@@ -328,6 +349,7 @@ type Props = {
   activity: boolean
   refreshed: () => void
 }
+const sentNotice = 'Sent. Refresh to see the latest messages.'
 const titles = {
   chat: '',
   guide: 'My writing guide',
@@ -357,10 +379,14 @@ export function TelegramRoom({
   const [reply, respond] = useState<Message>()
   const [preview, review] = useState<Preview>()
   const [status, report] = useState('')
+  const lastUnknown = useRef(false)
   const [busy, setBusy] = useState(false)
   const pending = useRef(false)
   const revision = useRef<string | undefined>(undefined)
   const guide = useOwnerGuide(profileScope)
+  const files = useFiles('personal', undefined, 1)
+  const file = files.files[0]
+  const tooLong = file && text.length > 1024
   const target = useMemo(() => ({ accountId: account.id, roomId: room.id }), [account.id, room.id])
   const [controller] = useState(() => new AbortController())
   const { signal } = controller
@@ -381,8 +407,9 @@ export function TelegramRoom({
         .then((page) => {
           setHistory(page)
           isOlder(Boolean(before))
+          if (!before) report((current) => (current === sentNotice ? '' : current))
         })
-        .catch(fail)
+        .catch((error) => fail(lastUnknown.current ? new Error(uncertain) : error))
         .finally(() => {
           pending.current = false
         })
@@ -417,8 +444,14 @@ export function TelegramRoom({
   }
 
   async function prepare() {
-    if (!text.trim()) return
-    const next = await run(() => telegram.prepare(signal, target, text, reply?.id))
+    if ((!text.trim() && !file) || tooLong) return
+    const next = await run(async () => {
+      const result = await telegram.prepare(signal, target, text, reply?.id, file)
+      revision.current = result.revision
+      if (!(await matchesReview(file, result.file)))
+        throw new Error('The file changed. Reopen Scribe and review it again.')
+      return result
+    })
     if (!next || signal.aborted) return
     if (
       next.account.id !== account.id ||
@@ -431,12 +464,14 @@ export function TelegramRoom({
       next.text !== text ||
       next.replyTo?.id !== reply?.id ||
       next.replyTo?.text !== reply?.text ||
+      next.replyTo?.attachment?.name !== reply?.attachment?.name ||
+      next.replyTo?.attachment?.type !== reply?.attachment?.type ||
+      next.replyTo?.attachment?.size !== reply?.attachment?.size ||
       next.replyTo?.sender !== reply?.sender
     ) {
       reset('The account, destination or message changed. Review it again.')
       return
     }
-    revision.current = next.revision
     review(next)
     open('review')
   }
@@ -457,14 +492,17 @@ export function TelegramRoom({
       if (action === 'cancel') {
         write('')
         respond(undefined)
+        files.forget()
       }
       open('chat')
       return
     }
     write('')
+    files.forget()
     respond(undefined)
     open('chat')
-    if (send && result.status === 'sent') report('Sent. Refresh to see the latest messages.')
+    lastUnknown.current = result.status === 'unknown'
+    if (send && result.status === 'sent') report(sentNotice)
     else if (result.status === 'failed')
       report('Telegram could not send this message. Review a new draft to try again.')
     else report(uncertain)
@@ -546,7 +584,12 @@ export function TelegramRoom({
           done={leave}
         />
       ) : mode === 'review' && preview ? (
-        <Review preview={preview} busy={busy} decide={(action) => void decide(action)} />
+        <Review
+          preview={preview}
+          file={file}
+          busy={busy}
+          decide={(action) => void decide(action)}
+        />
       ) : (
         <>
           {activity && (
@@ -579,7 +622,7 @@ export function TelegramRoom({
               Loading messages…
             </p>
           )}
-          <div className="shrink-0 space-y-1 border-t px-3 pt-1 pb-2">
+          <div className="scribe-composer shrink-0 space-y-1 border-t px-3 pt-1 pb-2">
             {status && (
               <p role="status" className="py-1 text-sm font-medium">
                 {status}
@@ -588,7 +631,7 @@ export function TelegramRoom({
             {reply && (
               <div className="flex items-center gap-2 rounded-xl bg-secondary pl-3">
                 <p className="min-w-0 flex-1 truncate text-sm">
-                  Reply to {reply.sender} · {reply.text}
+                  Reply to {reply.sender} · {reply.text || reply.attachment?.name}
                 </p>
                 <Button
                   variant="ghost"
@@ -601,6 +644,12 @@ export function TelegramRoom({
               </div>
             )}
             <GuideSummary guide={guide.guide} text={text} />
+            <SelectedFiles draft={files} disabled={busy} />
+            {tooLong && (
+              <p role="alert" className="text-sm text-destructive">
+                Shorten the caption to 1,024 characters.
+              </p>
+            )}
             <textarea
               className="field block max-h-36 resize-none px-3 py-2"
               autoComplete="off"
@@ -609,7 +658,7 @@ export function TelegramRoom({
               placeholder="Write a Telegram message"
               value={text}
               rows={2}
-              maxLength={4096}
+              maxLength={file ? 1024 : 4096}
               disabled={busy}
               onChange={(e) => {
                 report('')
@@ -617,6 +666,7 @@ export function TelegramRoom({
               }}
             />
             <div className="flex items-center gap-1">
+              <FileButton draft={files} disabled={busy} />
               <Button
                 variant="ghost"
                 size="icon"
@@ -638,7 +688,7 @@ export function TelegramRoom({
               </Button>
               <Button
                 className="ml-auto h-11 rounded-full"
-                disabled={!text.trim() || busy || !history}
+                disabled={(!text.trim() && !file) || tooLong || busy || !history}
                 onPointerDown={(event) => event.preventDefault()}
                 onClick={() => void prepare()}
               >

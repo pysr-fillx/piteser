@@ -42,15 +42,31 @@ async function publish(build: string, current: string) {
   return next
 }
 
-async function checkForUpdate(page: Page, build: string, current: string) {
+async function checkForUpdate(page: Page, build: string, current: string, other?: Page) {
+  const before = await page.evaluate(() => performance.timeOrigin)
   await button(page, 'Settings').click()
   const dialog = page.getByRole('dialog')
   await expect(dialog.getByText('Build ' + current)).toBeVisible()
   const check = button(page, 'Check for updates')
+  const apply = dialog.getByRole('button', { name: 'Update now' })
   await expect(check).toBeEnabled()
+  if (other) {
+    // Hold the original press while the second tab discovers an update.
+    // Releasing it must never activate a newly displayed Update now button.
+    await check.hover()
+    await page.mouse.down()
+  }
   const next = await publish(build, current)
-  await check.click()
-  await expect(dialog.getByRole('button', { name: 'Update now' })).toBeVisible()
+  if (other) {
+    await other.evaluate(async () => {
+      const registration = await navigator.serviceWorker.ready
+      await registration.update()
+    })
+    await expect(apply).toBeVisible()
+    await apply.hover()
+    await page.mouse.up()
+  } else await check.click()
+  await expect(apply).toBeVisible()
   await expect
     .poll(() =>
       page.evaluate(async () => (await navigator.serviceWorker.getRegistration())?.waiting?.state),
@@ -60,6 +76,7 @@ async function checkForUpdate(page: Page, build: string, current: string) {
   await expect(button(page, 'Later')).toBeVisible()
   await expect(button(page, 'Update now')).toBeVisible()
   await expect(meta(page)).toHaveAttribute('content', current)
+  expect(await page.evaluate(() => performance.timeOrigin)).toBe(before)
   return next
 }
 
@@ -84,6 +101,32 @@ async function expectShell(page: Page, version: string, retained?: string) {
   await expect(composer(page)).toBeVisible()
   await expect(button(page, 'Update now')).toBeHidden()
 }
+
+test('updating waits for unsent files without persisting their bytes or names', async ({
+  app,
+  page,
+}) => {
+  const current = await open(page, app)
+  await composer(page).fill('Save this text')
+  await button(page, 'Attach files').click()
+  await page.getByLabel('Choose files').setInputFiles({
+    name: 'private-notes.txt',
+    mimeType: 'text/plain',
+    buffer: Buffer.from('No automatic upload'),
+  })
+  const next = await checkForUpdate(page, app.build, current)
+  await button(page, 'Update now').click()
+  await expect(page.getByText(/Send or remove selected files/)).toBeVisible()
+  await expect(meta(page)).toHaveAttribute('content', current)
+  await expect(composer(page)).toHaveValue('Save this text')
+  const stored = await page.evaluate(() => JSON.stringify([localStorage, sessionStorage]))
+  expect(stored).not.toContain('private-notes.txt')
+  expect(stored).not.toContain('No automatic upload')
+  await button(page, 'Remove private-notes.txt').click()
+  await button(page, 'Update now').click()
+  await expectShell(page, next)
+  await expect(composer(page)).toHaveValue('Save this text')
+})
 
 test('deferring an update leaves the chat live and applying it restores the latest draft', async ({
   app,
@@ -148,7 +191,7 @@ test('applying the banner update keeps an older tab and its cached shell availab
     const draft = 'Draft in a second tab'
     await composer(other).fill(draft)
     const before = await other.evaluate(() => performance.timeOrigin)
-    const next = await checkForUpdate(page, app.build, current)
+    const next = await checkForUpdate(page, app.build, current, other)
     await button(page, 'Update now').click()
     await expectShell(page, next, current)
     await expect(button(other, 'Update now')).toBeVisible()

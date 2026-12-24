@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import { setPaired } from './api.ts'
+import { fileInfo, privateForm, reviewedFile } from './file-transfer.ts'
 
 const id = z.string().regex(/^-?[1-9]\d*$/)
 const account = z.object({ id, name: z.string() })
@@ -20,6 +21,7 @@ const message = z.object({
   createdAt: z.number(),
   editedAt: z.number().optional(),
   eligible: z.boolean(),
+  attachment: fileInfo.optional(),
 })
 const draft = z.object({
   revision: z.uuid(),
@@ -28,6 +30,7 @@ const draft = z.object({
   room,
   text: z.string(),
   replyTo: message.optional(),
+  file: reviewedFile.optional(),
 })
 const directory = z.union([
   z.object({ status: z.enum(['off', 'login', 'unavailable']) }),
@@ -67,12 +70,7 @@ export const uncertain = 'Delivery is uncertain. Check Telegram before composing
 
 // This private client bypasses the workspace query cache, event feed and
 // automatic retries. Never reflect a transport error or payload into logs.
-async function read<T>(
-  schema: z.ZodType<T>,
-  path: string,
-  signal: AbortSignal,
-  body?: unknown,
-): Promise<T> {
+async function request(path: string, signal: AbortSignal, body?: unknown) {
   if (!navigator.onLine) throw new Error('Scribe needs a connection. No messages are queued.')
   const response = await fetch('/api/telegram' + path, {
     credentials: 'same-origin',
@@ -82,11 +80,13 @@ async function read<T>(
     signal: AbortSignal.any([signal, AbortSignal.timeout(60000)]),
     ...(body === undefined
       ? {}
-      : {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(body),
-        }),
+      : body instanceof FormData
+        ? { method: 'POST', body }
+        : {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(body),
+          }),
   }).catch(() => {
     throw new Error('Couldn’t reach Scribe. Check your connection.')
   })
@@ -96,6 +96,15 @@ async function read<T>(
       throw new Error('The account, permissions or message changed. Reopen Scribe to continue.')
     throw new Error('Scribe couldn’t complete this request. Check your connection and try again.')
   }
+  return response
+}
+async function read<T>(
+  schema: z.ZodType<T>,
+  path: string,
+  signal: AbortSignal,
+  body?: unknown,
+): Promise<T> {
+  const response = await request(path, signal, body)
   const result = schema.safeParse(await response.json().catch(() => null))
   if (!result.success)
     throw new Error('Scribe returned an unexpected response. Check for an app update.')
@@ -116,8 +125,12 @@ export const telegram = {
     read(receipt, '/view', signal, { ...target, messageIds }),
   style: (signal: AbortSignal, target: Target, messageIds: string[]) =>
     read(counts, '/style', signal, { ...target, messageIds, original: true }),
-  prepare: (signal: AbortSignal, target: Target, text: string, replyTo?: string) =>
-    read(draft, '/draft', signal, { ...target, text, replyTo }),
+  download: (signal: AbortSignal, target: Target, messageId: string) =>
+    request('/file', signal, { ...target, messageId }),
+  prepare: (signal: AbortSignal, target: Target, text: string, replyTo?: string, file?: File) =>
+    file
+      ? read(draft, '/file-draft', signal, privateForm(file, { ...target, text, replyTo }))
+      : read(draft, '/draft', signal, { ...target, text, replyTo }),
   decide: (signal: AbortSignal, target: Target, revision: string, approve: boolean) =>
     read(decision, '/decide', signal, { ...target, revision, approve }),
 }

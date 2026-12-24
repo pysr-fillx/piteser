@@ -1,12 +1,28 @@
 import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { ArrowDown, ArrowUp, ChevronDown, Check, Copy, Plus, Square } from 'lucide-react'
-import { type Ask, type Model, type ProviderInfo, type Turn, type Workspace } from '@piteser/core'
+import { ArrowDown, ArrowUp, ChevronDown, Check, Copy, Plus, Square, Paperclip } from 'lucide-react'
+import {
+  type Ask,
+  type Attachment,
+  type Model,
+  type ProviderInfo,
+  type Turn,
+  type Workspace,
+} from '@piteser/core'
 import { Button, cn, Menu } from '@piteser/ui'
 import { ApprovalCard, tools, type Dispatch, type Tool } from './tools.tsx'
 import { Loading, Orb } from './welcome.tsx'
 import { BotAvatar, coordinator } from './bots.tsx'
+import { Attachments, FileButton, SelectedFiles, type FileDraft } from './attachments.tsx'
 
 const Markdown = lazy(() => import('./markdown.tsx'))
+
+function fitDraft(node: HTMLTextAreaElement) {
+  node.style.height = 'auto'
+  // Let rows=1 size an empty input. Its placeholder can wrap into many
+  // lines while iOS is moving the app between the cover and inner display.
+  if (node.value && node.clientWidth) node.style.height = node.scrollHeight + 'px'
+}
+
 export function Composer({
   name,
   selection,
@@ -19,7 +35,11 @@ export function Composer({
   compact,
   prompt,
   setPrompt,
+  files,
+  channel,
 }: {
+  files: FileDraft
+  channel: boolean
   name: string
   prompt: string
   setPrompt: (text: string) => void
@@ -33,19 +53,41 @@ export function Composer({
   compact: boolean
 }) {
   const input = useRef<HTMLTextAreaElement>(null)
-  const ready = Boolean(prompt.trim() && selection && !running)
+  const ready = Boolean(
+    (prompt.trim() || files.files.length) &&
+    selection &&
+    !running &&
+    !files.busy &&
+    !files.unsupported,
+  )
   function submit() {
     if (!ready) return
     send(prompt.trim())
-    setPrompt('')
     if (compact) input.current?.blur()
     else input.current?.focus()
   }
   useLayoutEffect(() => {
-    if (!input.current) return
-    input.current.style.height = 'auto'
-    input.current.style.height = input.current.scrollHeight + 'px'
-  }, [prompt, compact])
+    if (input.current) fitDraft(input.current)
+  }, [prompt])
+  useLayoutEffect(() => {
+    const node = input.current
+    if (!node) return
+    let width = node.clientWidth
+    let frame = 0
+    const observer = new ResizeObserver(() => {
+      if (node.clientWidth === width) return
+      width = node.clientWidth
+      // Writing the observed height during delivery triggers another WebKit
+      // resize in the same frame. Measure once after the layout settles.
+      cancelAnimationFrame(frame)
+      frame = requestAnimationFrame(() => fitDraft(node))
+    })
+    observer.observe(node)
+    return () => {
+      observer.disconnect()
+      cancelAnimationFrame(frame)
+    }
+  }, [])
 
   return (
     <form
@@ -55,6 +97,7 @@ export function Composer({
         submit()
       }}
     >
+      <SelectedFiles draft={files} />
       {unavailable && (
         <p role="status" className="route-warning mb-2 px-2 text-sm text-destructive">
           {unavailable} is unavailable. Choose another model to send.
@@ -62,6 +105,7 @@ export function Composer({
       )}
       <textarea
         value={prompt}
+        readOnly={files.busy}
         maxLength={16000}
         rows={1}
         ref={input}
@@ -95,6 +139,19 @@ export function Composer({
             onSelect: () => open(key),
           }))}
         />
+        {channel ? (
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon"
+            aria-label="Channel files"
+            onClick={() => open('channel-files')}
+          >
+            <Paperclip className="size-[19px]" />
+          </Button>
+        ) : (
+          <FileButton draft={files} switchModel={() => open('models')} />
+        )}
         <Button
           type="button"
           variant="ghost"
@@ -198,7 +255,12 @@ function CopyButton({ text }: { text: string }) {
   )
 }
 
-export type Streaming = Ask & { reply: string; createdAt: number; botName: string }
+export type Streaming = Ask & {
+  reply: string
+  createdAt: number
+  botName: string
+  attachments?: Attachment[]
+}
 
 export function Conversation({
   state,
@@ -256,9 +318,16 @@ export function Conversation({
             const provider = state.providers.find((p) => p.id === turn.provider)
             return (
               <article key={turn.id} className="space-y-5">
-                <p className="ml-auto w-fit max-w-[84%] rounded-[22px] rounded-br-md bg-secondary px-4 py-2.5 text-base leading-relaxed whitespace-pre-wrap">
-                  {turn.prompt}
-                </p>
+                {turn.prompt && (
+                  <p className="ml-auto w-fit max-w-[84%] rounded-[22px] rounded-br-md bg-secondary px-4 py-2.5 text-base leading-relaxed whitespace-pre-wrap">
+                    {turn.prompt}
+                  </p>
+                )}
+                {turn.attachments && (
+                  <div className="ml-auto w-full max-w-[min(92%,340px)]">
+                    <Attachments items={turn.attachments} />
+                  </div>
+                )}
                 <div>
                   <div className="mb-2 flex items-center gap-2 text-sm font-semibold">
                     <BotAvatar

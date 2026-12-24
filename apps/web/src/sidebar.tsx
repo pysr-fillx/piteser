@@ -7,6 +7,7 @@ import {
   Ellipsis,
   LayoutList,
   MessagesSquare,
+  Paperclip,
   PanelLeftClose,
   Pencil,
   Pin,
@@ -503,6 +504,23 @@ export function WorkspaceTools({
             </button>
           ))}
         </nav>
+        <div className="mt-3 border-t pt-4">
+          <h2 className="section-label mb-1 px-2">Messaging channels</h2>
+          <button
+            className="flex w-full items-center gap-3 rounded-2xl px-2 py-3 text-left hover:bg-secondary"
+            aria-label="Channel files"
+            onClick={() => open('channel-files')}
+          >
+            <span className="grid size-11 shrink-0 place-items-center rounded-2xl bg-indigo-500/10 text-indigo-700 dark:text-indigo-300">
+              <Paperclip className="size-5" />
+            </span>
+            <span className="min-w-0 flex-1">
+              <span className="block font-semibold">Channel files</span>
+              <span className="text-sm text-muted-foreground">Slack and Telegram bot messages</span>
+            </span>
+            <ChevronRight className="size-4 shrink-0 text-muted-foreground" />
+          </button>
+        </div>
         <div className="mt-3 border-t pt-4">
           <h2 className="section-label mb-1 px-2">Private account</h2>
           <button

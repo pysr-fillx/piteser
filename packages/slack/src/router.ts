@@ -15,6 +15,7 @@ export type SlackMessage = Readonly<{
   channelId: string
   threadTs: string
   text: string
+  files?: Array<{ ref: string; name: string; type: string; size: number }>
 }>
 
 export type MessageHandler = (message: SlackMessage) => string | null | Promise<string | null>
@@ -50,12 +51,23 @@ const callback = z.object({
     channel_type: z.string().optional(),
     ts: id,
     thread_ts: id.optional(),
-    text: z.string().trim().min(1),
-    subtype: z.never().optional(),
+    text: z.string().trim().optional(),
+    subtype: z.literal('file_share').optional(),
+    files: z.array(z.unknown()).max(100).optional(),
     bot_id: z.never().optional(),
     bot_profile: z.never().optional(),
     hidden: z.literal(false).optional(),
   }),
+})
+
+const hostedFile = z.object({
+  id: z.string().regex(/^F[A-Z0-9]+$/),
+  mode: z.literal('hosted'),
+  is_external: z.literal(false).optional(),
+  user: id,
+  name: id,
+  mimetype: z.string(),
+  size: z.int().positive(),
 })
 
 // Only pass the normalized owner message to the handler, never the envelope or tokens.
@@ -78,14 +90,26 @@ export function normalize(body: unknown, identity: Identity): SlackMessage | und
   const matches = bots.some((a) => a.user_id === botUserId && (!a.team_id || a.team_id === teamId))
   if (!matches && (!appVerified || bots.length > 0)) return
 
-  let text = event.text
+  let text = event.text ?? ''
   const dm = event.type === 'message' && event.channel_type === 'im'
+  if (dm && !/^D[A-Z0-9]+$/.test(event.channel)) return
+  const hasFiles = Boolean(event.files?.length) || event.subtype === 'file_share'
+  if (hasFiles && (!dm || !event.files?.length)) return
+  const files = event.files?.flatMap((item) => {
+    const decoded = hostedFile.safeParse(item)
+    if (!decoded.success || decoded.data.user !== ownerId) return []
+    const { id: ref, name, mimetype: type, size } = decoded.data
+    return [{ ref, name, type, size }]
+  })
+  // Captions never become agent prompts or commands, even when the provider
+  // omitted a file or shared a format that this client cannot handle.
+  if (hasFiles) text = ''
   const mention = '<@' + botUserId + '>'
   if (!dm) {
     if (event.type !== 'app_mention' || !text.startsWith(mention)) return
     text = text.slice(mention.length).trim()
   }
-  if (!text) return
+  if (!text && !files?.length) return
   return Object.freeze({
     id: event_id,
     teamId,
@@ -95,6 +119,7 @@ export function normalize(body: unknown, identity: Identity): SlackMessage | und
     channelId: event.channel,
     threadTs: event.thread_ts ?? event.ts,
     text,
+    ...(files?.length ? { files } : {}),
   })
 }
 

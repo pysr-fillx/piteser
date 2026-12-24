@@ -27,6 +27,8 @@ import type {
 } from '@piteser/core'
 import { Button, cn, Panel } from '@piteser/ui'
 import { api } from './api.ts'
+import { Attachments, FileButton, SelectedFiles, useFiles } from './attachments.tsx'
+import { discardUploads } from './file-transfer.ts'
 import { Invite, Person } from './invite.tsx'
 import type { Dispatch } from './tools.tsx'
 import './board.css'
@@ -158,20 +160,36 @@ function Write({
   const [title, setTitle] = useState('')
   const [body, setBody] = useState('')
   const [busy, setBusy] = useState(false)
-  const disabled = busy || !body.trim() || (!post && !title.trim())
+  const files = useFiles('board')
+  const disabled = busy || (!body.trim() && !files.files.length) || (!post && !title.trim())
   async function send() {
     if (disabled) return
     setBusy(true)
     const id = post?.id ?? crypto.randomUUID()
+    const staged = files.files.length ? await files.upload() : []
+    if (!staged) {
+      setBusy(false)
+      return
+    }
+    const attachments = staged.length ? { attachmentIds: staged.map((item) => item.id) } : {}
     const ok = await dispatch(
       post
-        ? { type: 'discussion.comment', id, body, ...(parent ? { parentId: parent.id } : {}) }
-        : { type: 'discussion.create', id, title, body },
+        ? {
+            type: 'discussion.comment',
+            id,
+            body,
+            ...attachments,
+            ...(parent ? { parentId: parent.id } : {}),
+          }
+        : { type: 'discussion.create', id, title, body, ...attachments },
     )
     if (ok) {
       close()
       created?.(id)
-    } else setBusy(false)
+    } else {
+      void discardUploads(staged)
+      setBusy(false)
+    }
   }
   return (
     <Panel title={post ? (parent ? 'Reply to comment' : 'Add comment') : 'New post'} close={close}>
@@ -184,7 +202,7 @@ function Write({
       >
         {post ? (
           <blockquote className="line-clamp-2 border-l-2 pl-3 text-sm text-muted-foreground">
-            {parent?.body ?? post.title}
+            {parent?.body || parent?.attachments?.[0]?.name || post.title}
           </blockquote>
         ) : (
           <label className="section-label">
@@ -192,6 +210,7 @@ function Write({
             <input
               className="field mt-1.5 h-12 font-medium text-foreground"
               maxLength={200}
+              readOnly={busy}
               value={title}
               onChange={(e) => setTitle(e.target.value)}
               placeholder="What’s on your mind?"
@@ -205,12 +224,15 @@ function Write({
             className="field mt-1.5 resize-y py-3 font-normal text-foreground"
             rows={post ? 4 : 6}
             maxLength={post ? 8000 : 12000}
+            readOnly={busy}
             value={body}
             onChange={(e) => setBody(e.target.value)}
             placeholder={post ? 'Share your thoughts…' : 'Add context for the discussion…'}
-            required
+            required={!files.files.length}
           />
         </label>
+        <SelectedFiles draft={files} disabled={busy} />
+        <FileButton draft={files} disabled={busy} expanded />
         <Button
           size="lg"
           type="submit"
@@ -315,8 +337,11 @@ function Comments({
                   </Suspense>
                 </div>
               ) : (
-                <p className="text-[15px] leading-relaxed whitespace-pre-wrap">{comment.body}</p>
+                comment.body && (
+                  <p className="text-[15px] leading-relaxed whitespace-pre-wrap">{comment.body}</p>
+                )
               )}
+              <Attachments items={comment.attachments} />
               <div className="board-actions">
                 <Votes post={post} comment={comment} dispatch={dispatch} />
                 <Button variant="ghost" onClick={() => act({ kind: 'reply', parent: comment })}>
@@ -390,7 +415,10 @@ function Detail({ state, dispatch, id, back }: Props & { id: string; back: () =>
             <article className="space-y-3 pt-2 pb-4">
               <Byline at={post.createdAt} />
               <h1 className="text-2xl leading-tight font-semibold tracking-tight">{post.title}</h1>
-              <p className="text-[15px] leading-relaxed whitespace-pre-wrap">{post.body}</p>
+              {post.body && (
+                <p className="text-[15px] leading-relaxed whitespace-pre-wrap">{post.body}</p>
+              )}
+              <Attachments items={post.attachments} />
               <div className="board-actions">
                 <Votes post={post} dispatch={dispatch} />
                 <Button variant="ghost" onClick={() => act({ kind: 'reply' })}>

@@ -1,6 +1,7 @@
 import { DatabaseSync } from 'node:sqlite'
 import { mkdirSync, chmodSync } from 'node:fs'
 import { join } from 'node:path'
+import { Files, type FileClaim } from './files.ts'
 import {
   approval,
   bot,
@@ -104,6 +105,7 @@ export type Notice = {
 
 export class Store {
   readonly db: DatabaseSync
+  readonly files: Files
   private readonly directory: string
   private runtime: DatabaseSync | undefined
   private readonly bus = new EventBus<Notice>()
@@ -126,6 +128,7 @@ export class Store {
         command TEXT UNIQUE, created INTEGER NOT NULL
       ) STRICT;
     `)
+    this.files = new Files(this.db)
   }
 
   // A second application could mistake live work for interrupted work during
@@ -191,7 +194,7 @@ export class Store {
   discussions() {
     return this.db
       .prepare(
-        "SELECT json_remove(data, '$.body', '$.comments', '$.run') AS summary FROM entities WHERE kind='discussion' ORDER BY version DESC",
+        "SELECT json_remove(data, '$.body', '$.comments', '$.attachments', '$.run') AS summary FROM entities WHERE kind='discussion' ORDER BY version DESC",
       )
       .all()
       .map((row) => discussionSummary.parse(JSON.parse(String(row.summary))))
@@ -208,7 +211,7 @@ export class Store {
 
   // A command receipt and all facts it produces commit together. Observers only
   // see committed changes. No provider or connector I/O runs in this transaction.
-  commit(requestId: string | null, ...facts: DomainEvent[]) {
+  commit(requestId: string | null, ...facts: (DomainEvent & { files?: FileClaim | undefined })[]) {
     const notices: Notice[] = []
     this.db.exec('BEGIN IMMEDIATE')
     try {
@@ -216,6 +219,10 @@ export class Store {
       for (const fact of facts) {
         const [kind, entity] = projection(fact)
         const id = typeof entity === 'string' ? entity : entity.id
+        if (kind === 'thread' || kind === 'discussion') {
+          if (typeof entity === 'string') this.files.deleteEntity(kind, id)
+          else if (fact.files) this.files.claim(fact.files, kind, id)
+        }
         const result = this.db
           .prepare('INSERT INTO events(type,entity,command,created) VALUES(?,?,?,?)')
           .run(fact.type, id, notices.length === 0 ? requestId : null, Date.now())
@@ -247,6 +254,7 @@ export class Store {
   }
   close() {
     this.bus.clear()
+    this.files.close()
     this.db.close()
     this.runtime?.close()
   }

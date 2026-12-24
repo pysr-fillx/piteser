@@ -1,7 +1,8 @@
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { z } from 'zod'
 import { Ledger, type ScribeNotice } from './ledger.ts'
 import { writingStats } from '@piteser/core'
+import { validateAttachment } from '@piteser/core/file-check'
 import {
   ScribeError,
   type Account,
@@ -9,6 +10,7 @@ import {
   type Message,
   type RoomInfo,
   type TelegramClient,
+  type TelegramFile,
 } from './types.ts'
 
 const numeric = z
@@ -30,6 +32,18 @@ const selection = z
 const command = z.discriminatedUnion('op', [
   roomRef.extend({ op: z.literal('access'), approve: z.boolean() }).strict(),
   roomRef.extend({ op: z.literal('messages'), before: numeric.optional() }).strict(),
+  roomRef.extend({ op: z.literal('file'), messageId: numeric }).strict(),
+  roomRef
+    .extend({
+      op: z.literal('file-draft'),
+      text: z
+        .string()
+        .max(1024)
+        .refine((s) => s.isWellFormed() && !s.includes('\0') && !s.includes('\r')),
+      replyTo: numeric.optional(),
+      file: z.strictObject({ name: z.string(), type: z.string(), bytes: z.instanceof(Uint8Array) }),
+    })
+    .strict(),
   roomRef.extend({ op: z.literal('view'), messageIds: selection }).strict(),
   roomRef
     .extend({ op: z.literal('style'), messageIds: selection, original: z.literal(true) })
@@ -62,6 +76,7 @@ type Draft = {
   expiresAt: number
   text: string
   replyTo?: Message
+  file?: NonNullable<Message['attachment']> & { sha256: string }
 }
 type Discovered = {
   info: RoomInfo
@@ -70,6 +85,7 @@ type Discovered = {
   intent: number
   key?: string
   preview?: Draft
+  file?: TelegramFile
 }
 type Device = Map<string, Discovered>
 type Authorization = { session: string; active: () => boolean }
@@ -154,6 +170,7 @@ export class Scribe {
     const key = state.key
     delete state.key
     delete state.preview
+    delete state.file
     if (key) this.ledger.decide(key, false)
   }
 
@@ -253,7 +270,10 @@ export class Scribe {
       this.ledger.revokeAll()
       return { ok: true }
     }
-    const path = /^POST \/api\/telegram\/(access|messages|view|style|draft|decide)$/.exec(route)
+    const path =
+      /^POST \/api\/telegram\/(access|messages|view|style|draft|decide|file|file-draft)$/.exec(
+        route,
+      )
     if (!path) throw new ScribeError('Not found.', 404)
     const input = command.parse({ ...z.record(z.string(), z.unknown()).parse(data), op: path[1] })
     const { roomId, accountId } = input
@@ -285,7 +305,7 @@ export class Scribe {
     if (input.op === 'access') this.permissions.set(roomId, permission)
     if (input.op !== 'access' && !generation)
       throw new ScribeError('Approve this room before reading or sending.', 403)
-    if (input.op === 'draft') this.invalidate(state)
+    if (input.op === 'draft' || input.op === 'file-draft') this.invalidate(state)
     const intent = state.intent
     const account = await current()
     if (input.op === 'access' && this.permissions.get(roomId) !== permission)
@@ -334,6 +354,19 @@ export class Scribe {
       return message
     }
     switch (input.op) {
+      case 'file': {
+        if (!this.client.download) throw new ScribeError('File downloads are unavailable.', 503)
+        const { attachment } = await fresh(input.messageId)
+        if (!attachment) throw new ScribeError('This message has no downloadable attachment.', 404)
+        const bytes = await this.client.download(roomId, input.messageId)
+        check()
+        await fresh(input.messageId)
+        await current()
+        if (bytes.byteLength !== attachment.size)
+          throw new ScribeError('This attachment changed. Refresh the room.')
+        validateAttachment({ ...attachment, bytes })
+        return { attachment, bytes }
+      }
       case 'messages': {
         if (input.before && !state.before.has(input.before))
           throw new ScribeError('Load the previous page first.', 400)
@@ -357,15 +390,26 @@ export class Scribe {
           throw new ScribeError('Choose only original messages you wrote yourself.', 403)
         return writingStats(selected.map((m) => m.text))
       }
+      case 'file-draft':
       case 'draft': {
         const replyTo = input.replyTo ? await fresh(input.replyTo) : undefined
         await current()
         if (intent !== state.intent) throw new ScribeError('The draft changed. Review it again.')
+        let file: Draft['file']
+        if (input.op === 'file-draft') {
+          const metadata = validateAttachment(input.file)
+          // Keep at most one staged file per paired session, across rooms.
+          for (const entry of device.values()) if (entry.file) this.invalidate(entry)
+          const bytes = Uint8Array.from(input.file.bytes)
+          state.file = { name: metadata.name, type: metadata.type, bytes }
+          file = { ...metadata, sha256: createHash('sha256').update(bytes).digest('hex') }
+        }
         const preview: Draft = {
           account,
           room: this.approved(room, generation),
           text: input.text,
           ...(replyTo ? { replyTo } : {}),
+          ...(file ? { file } : {}),
           expiresAt: this.now() + 300000,
           revision: randomUUID(),
         }
@@ -389,6 +433,8 @@ export class Scribe {
           check()
           if (state.preview !== preview || state.key !== token || preview.expiresAt <= this.now())
             throw new ScribeError('This review expired or changed. Review a new draft.')
+          if (Boolean(preview.file) !== Boolean(state.file))
+            throw new ScribeError('Review this file again.')
         }
         valid()
         const completion = Promise.withResolvers<Delivery>()
@@ -417,8 +463,11 @@ export class Scribe {
             // Recheck synchronously after the durable claim and immediately
             // before I/O, even if another subscriber invalidated the preview.
             valid()
+            const file = state.file
+            delete state.file
             delete state.preview
             delete state.key
+            if (file) return this.client.send(roomId, preview.text, preview.replyTo?.id, file)
             return this.client.send(roomId, preview.text, preview.replyTo?.id)
           },
         }

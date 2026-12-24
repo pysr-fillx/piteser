@@ -130,6 +130,7 @@ test('room access, visible receipts, cursors and a reviewed reply use the exact 
   expect(sent('telegram/messages')).toHaveLength(4)
   await button(page, 'Refresh messages').click()
   await expect(page.getByText(second)).toBeVisible()
+  await expect(page.getByText('Sent. Refresh to see the latest messages.')).toHaveCount(0)
   await expect(draft(page)).toHaveValue('')
   const stored = await stores(page)
   for (const privateData of ['Mali', latest, 'เจอกันตอนเที่ยงนะ', '/api/telegram'])
@@ -349,6 +350,20 @@ test('declines, uncertain delivery and going offline never queue or repeat a Tel
   await expect(page.getByText(/Delivery is uncertain/)).toBeVisible()
   await expect(draft(page)).toHaveValue('')
   await expect(button(page, 'Review')).toBeDisabled()
+  await page.evaluate(() => {
+    const request = window.fetch.bind(window)
+    window.fetch = async (...args) => {
+      if (args[0] === '/api/telegram/messages') {
+        window.fetch = request
+        return new Response(null, { status: 503 })
+      }
+      return request(...args)
+    }
+  })
+  await button(page, 'Refresh messages').click()
+  await expect(page.getByRole('alert')).toContainText('Delivery is uncertain.')
+  await button(page, 'Reopen Scribe').click()
+  await button(page, 'Open Mali').click()
   await draft(page).fill('Must disappear offline')
   await button(page, 'Review').click()
   await expect(button(page, 'Send to Telegram')).toBeVisible()

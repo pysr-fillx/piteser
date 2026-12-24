@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { useQuery, QueryClientProvider } from '@tanstack/react-query'
 import { ChevronDown, ChevronLeft, PanelLeftOpen, SquarePen, WifiOff } from 'lucide-react'
+import { RunRejected } from '@piteser/ag-ui'
 import { id as roomId, model, type Command, type Model, type Workspace } from '@piteser/core'
 import { z } from 'zod'
 import { Button, cn, Panel } from '@piteser/ui'
@@ -22,6 +23,8 @@ import {
   type Section,
 } from './sidebar.tsx'
 import { Board } from './board.tsx'
+import { useFiles } from './attachments.tsx'
+import { discardUploads } from './file-transfer.ts'
 import { Composer, Conversation, Suggestions, type Streaming } from './chat.tsx'
 import { UpdateProvider, UpdateBanner, UpdateSettings, useDrafts } from './updates.tsx'
 import './styles.css'
@@ -212,7 +215,10 @@ function useRoomModel(
     if (keep.size) sessionStorage.setItem('room-models', JSON.stringify([...keep]))
     else sessionStorage.removeItem('room-models')
   }, [active, saved?.provider, saved?.model, pending, state.threads, state.bots])
-  return { bot, provider, selection, unavailable, choose, clearChoice }
+  function restoreChoice(next: Model) {
+    update((previous) => (previous.has(key) ? previous : new Map(previous).set(key, next)))
+  }
+  return { bot, provider, selection, unavailable, choose, clearChoice, restoreChoice }
 }
 
 type View = Section | 'chat'
@@ -247,6 +253,9 @@ function Desk({
     () => roomId.safeParse(sessionStorage.getItem('chat-bot')).data ?? coordinator,
   )
   const [drafts, setDrafts] = useDrafts()
+  // A late rejection must not replace a newer draft or follow the owner
+  // into another room. Drop the ticket on the first edit to that draft.
+  const recoverable = useRef(new Map<string, string>())
   const [runs, setRuns] = useState<Record<string, Streaming>>({})
   const connection = useRef(new AbortController())
   const pending = state.approvals.filter((item) => item.status === 'pending').length
@@ -261,18 +270,33 @@ function Desk({
   const runId = live?.runId ?? (last?.status === 'running' ? last.id : undefined)
   const empty = !summary && !live
   const botId = empty ? newBot : (summary?.botId ?? live?.botId ?? coordinator)
-  const draft = empty ? botDraft(botId) : active
-  const { bot, provider, selection, unavailable, choose, clearChoice } = useRoomModel(
-    state,
-    active,
-    botId,
-    last,
-    live,
-    empty,
-  )
+  const draft = summary ? active : botDraft(botId)
+  const { bot, provider, selection, unavailable, choose, clearChoice, restoreChoice } =
+    useRoomModel(state, active, botId, last, live, empty)
   const name = bot?.name ?? summary?.botName ?? live?.botName ?? 'Removed bot'
   const sidebar = !compact && !collapsed
   const chat = view === 'chat' || (!compact && view === 'rooms')
+  const files = useFiles(
+    draft,
+    selection ? (provider?.attachmentTypes?.[selection.model] ?? []) : [],
+    undefined,
+    [chat, paused, botId, selection?.provider, selection?.model].join(':'),
+    () => recoverable.current.delete(draft),
+  )
+  const previews = { ...drafts }
+  const { retain } = files
+  useEffect(() => {
+    retain(
+      new Set([
+        ...state.threads.map((room) => room.id),
+        ...state.bots.map((item) => botDraft(item.id)),
+      ]),
+    )
+  }, [state.bots, state.threads, retain])
+  for (const [id, items] of Object.entries(files.drafts)) {
+    if (items.length && !previews[id]?.trim())
+      previews[id] = items.map((item) => item.name).join(', ')
+  }
   const navigate = useCallback((next: View) => {
     setView(next)
     sessionStorage.setItem('view', next)
@@ -346,10 +370,28 @@ function Desk({
     }
   }
   async function send(prompt: string) {
-    if (!bot || !selection || runId || paused) return
+    if (!bot || !selection || runId || paused || files.busy || files.unsupported) return
+    const attachments = files.files.length ? await files.upload() : []
+    if (!attachments) return
     const threadId = empty ? crypto.randomUUID() : active
-    const request = { threadId, runId: crypto.randomUUID(), prompt, botId, ...selection }
-    const current = { ...request, botName: name, reply: '', createdAt: Date.now() }
+    const request = {
+      threadId,
+      runId: crypto.randomUUID(),
+      prompt,
+      botId,
+      ...selection,
+      ...(attachments.length ? { attachmentIds: attachments.map((item) => item.id) } : {}),
+    }
+    const current = {
+      ...request,
+      botName: name,
+      reply: '',
+      createdAt: Date.now(),
+      ...(attachments.length ? { attachments } : {}),
+    }
+    if (attachments.length) recoverable.current.set(draft, request.runId)
+    files.forget()
+    setDrafts((previous) => ({ ...previous, [draft]: '' }))
     if (empty && !bot.coordinator) clearChoice(bot.id)
     select(threadId)
     setRuns((values) => ({ ...values, [threadId]: current }))
@@ -364,8 +406,25 @@ function Desk({
         connection.current.signal,
       )
     } catch (error) {
+      if (attachments.length) void discardUploads(attachments)
+      if (
+        error instanceof RunRejected &&
+        !connection.current.signal.aborted &&
+        recoverable.current.get(draft) === request.runId
+      ) {
+        const latest = queries.getQueryData<Workspace>(['workspace'])
+        if (
+          latest?.bots.some((item) => item.id === botId) &&
+          (empty || latest.threads.some((item) => item.id === draft))
+        ) {
+          files.restore()
+          setDrafts((previous) => ({ ...previous, [draft]: drafts[draft] ?? '' }))
+          restoreChoice(selection)
+        }
+      }
       if (!connection.current.signal.aborted) notify((error as Error).message)
     } finally {
+      if (recoverable.current.get(draft) === request.runId) recoverable.current.delete(draft)
       if (!connection.current.signal.aborted) {
         await refresh()
         setRuns((values) => {
@@ -377,6 +436,8 @@ function Desk({
     }
   }
   function removed(id: string) {
+    recoverable.current.delete(id)
+    files.forget(id)
     setDrafts((previous) => {
       const next = { ...previous }
       delete next[id]
@@ -408,7 +469,7 @@ function Desk({
       open={open}
       close={() => collapse(true)}
       compact={compact}
-      drafts={drafts}
+      drafts={previews}
       pending={pending}
     >
       {!compact && primary}
@@ -417,9 +478,12 @@ function Desk({
   const composer = bot ? (
     <Composer
       key={draft}
+      files={files}
+      channel={!!summary && summary.source !== 'web'}
       name={name}
       prompt={drafts[draft] ?? ''}
       setPrompt={(text) => {
+        recoverable.current.delete(draft)
         if (view === 'rooms') navigate('chat')
         setDrafts((previous) => ({ ...previous, [draft]: text }))
       }}
@@ -438,6 +502,11 @@ function Desk({
     <div className="rounded-2xl bg-secondary p-4 text-sm">
       <p role="status">This bot was removed. You can still read this room.</p>
       {drafts[draft] && <p className="mt-2 whitespace-pre-wrap">{drafts[draft]}</p>}
+      {files.files.length > 0 && (
+        <Button variant="outline" onClick={() => files.forget()}>
+          Remove selected files
+        </Button>
+      )}
       <Button className="mt-3 h-11" onClick={() => open('recipients')}>
         Chat with another bot
       </Button>
@@ -564,6 +633,7 @@ function Desk({
       {tool && (
         <ToolPanel
           key={tool}
+          conversationId={chat ? summary?.id : undefined}
           tool={tool}
           state={state}
           dispatch={dispatch}

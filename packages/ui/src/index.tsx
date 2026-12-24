@@ -29,7 +29,8 @@ export function Panel({
       }}
     >
       <Dialog.Portal>
-        <Dialog.Overlay className="overlay fixed inset-0 z-40 bg-black/30" />
+        {/* Use portal order so a nested sheet's backdrop also covers its parent. */}
+        <Dialog.Overlay className="overlay fixed inset-0 z-50 bg-black/30" />
         <Dialog.Content
           className={cn(
             'panel fixed z-50 flex flex-col overflow-hidden bg-background shadow-2xl outline-none',

@@ -15,6 +15,8 @@ export function onMessage({ text }: { readonly text: string }): string | null {
 }
 
 export * from './contracts.ts'
+export * from './attachments.ts'
+export * from './file-info.ts'
 export * from './board.ts'
 export { SetupError } from './errors.ts'
 export { EventBus } from './events.ts'

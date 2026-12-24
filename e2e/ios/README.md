@@ -8,13 +8,15 @@ These steps exercise the Home Screen app. Safari has different viewport and safe
 From the repository root, run the following in one terminal. Keep this shell open.
 
 ```sh
-npm run build
 fixture=$(mktemp -d "${TMPDIR:-/tmp}/piteser-ios.XXXXXXXX")
-PITESER_TEST_DIR="$fixture" PITESER_TEST_PORT=0 node e2e/server.ts &
+npm run build -w @piteser/web -- --outDir "${fixture:?}/web"
+PITESER_TEST_DIR="$fixture" PITESER_TEST_BUILD="$fixture/web" PITESER_TEST_PORT=0 \
+  PITESER_TEST_CHANNEL_FILES=1 PITESER_TEST_SCRIBE=1 PITESER_TEST_CODEO=1 node e2e/server.ts &
 fixture_pid=$!
 ```
 
-The server prints its loopback URL. It uses synthetic models and a temporary database.
+The server prints its loopback URL. All models are mocks. The flags enable the Slack and Telegram
+bot file fixtures, personal Telegram (Scribe) and Codeo. No credentials or external services are needed.
 Open that URL in simulator Safari. Tap Page Menu, Share, View More if needed, then Add to Home Screen.
 Keep **Open as Web App** enabled. Tap the new Piteser icon. Confirm Safari’s tab and address bars are absent.
 
@@ -56,6 +58,56 @@ with the keyboard closed. Run that test on the same simulator with parallel test
 It checks the Send control against the physical screen and attaches the views to the test result.
 Only run it with synthetic data.
 
+## Smoke-test attachments from the Home Screen
+
+Copy the test image to each dedicated simulator using its UDID from `xcrun simctl list devices booted`.
+
+```sh
+xcrun simctl addmedia "<simulator UDID>" "$PWD/apps/web/public/icon-512.png"
+shasum -a 256 apps/web/public/icon-512.png
+```
+
+Use the paperclip, **Choose photos → Photo Library**, select the icon and tap **Add** if shown.
+For a synthetic text document, use **Choose files → Choose Files**, select it and tap **Open** if shown.
+
+1. **Rooms → New chat**. Select **Codex** (`cod`) and `gpt-6.3-astra`. Attach the icon, preview it
+   and tap **Send message**. Expect `Piteser received icon-512.png (123151 bytes).` on iOS 27.3.
+   On both devices, tap **Download**. Expect **Save file** first. Only **Save or share…** should
+   open the share sheet. Dismiss it to cancel and check the chat stays open.
+   Repeat **Download → Save or share… → Save to Files** and check the saved icon. If unsupported,
+   expect guidance to download in a paired browser.
+2. **Board → New post**. Enter a title, attach the icon and **Publish post**. Check the image, then
+   **Comment**, attach the icon without text and **Post comment**. Tap **Agents** on that comment.
+   Check that only its file is listed. **Start discussion** and verify the replies report the file.
+3. **Tools → Channel files**. Open **Slack owner UOWNER · TTEST** and check that `slack-notes.txt` is listed.
+   Attach the icon, add a caption and tap **Review file**. Check recipient, caption and preview.
+   Expand **Verify file · SHA-256** and compare with the terminal. Tap **Edit**, check the draft
+   survived, review again and tap **Send to Slack**. Expect **File sent to Slack.**
+   Use **All channels** and repeat for **Telegram owner 123 · bot 777**,
+   `telegram-checklist.txt` and **Send to Telegram bot**.
+4. **Tools → Telegram · Scribe → Mali**. Tap **Allow and open** if prompted. Check `walk.txt`.
+   Reply to “Can we meet by the river at noon?” with the icon and a caption. Tap **Review**.
+   Verify **Ari Demo · 701**, **Mali · 202**, quoted text, caption and file before **Send to Telegram**.
+   Tap **Refresh messages** and check the sent file.
+
+### Check the update guard
+
+In a new chat, type a draft and attach the icon without sending. Publish a different build ID
+only in the temporary fixture, using the original terminal on macOS.
+
+```sh
+current=$(sed -n 's/.*name="piteser-version" content="\([a-f0-9]*\)".*/\1/p' "${fixture:?}/web/index.html")
+next=$(node -p "require('node:crypto').randomBytes(6).toString('hex')")
+sed -i '' "s/${current:?}/$next/" "$fixture/web/index.html" "$fixture/web/sw.js"
+echo "$next"
+```
+
+Use **Settings → Check for updates**, close Settings and tap **Update now**. Expect **Send or remove
+selected files before updating** and the intact draft. Remove the icon, tap **Update now** again and
+verify the printed build ID in Settings, the text draft and the existing pairing.
+
+## Stop the fixture
+
 Stop the fixture from the original terminal when done.
 
 ```sh
@@ -64,3 +116,8 @@ wait "$fixture_pid"
 ```
 
 The database remains under the temporary directory for inspection.
+
+For a limited-scope run, repeat setup and pairing with `PITESER_TEST_CHANNEL_FILES=limited`.
+In **Tools → Channel files**, Slack should list `files:read` and `files:write` as missing and hide
+download and attach controls. Send the icon to the Telegram bot with caption `Uncertain delivery`.
+Expect **Delivery is uncertain.** Confirm there is no immediate retry. Stop this fixture as above.

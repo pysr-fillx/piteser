@@ -2,8 +2,10 @@
 // production HTTP, AG-UI, SQLite and PWA paths through controlled boundaries.
 import { setTimeout as delay } from 'node:timers/promises'
 import { Agent, Store, type Models } from '@piteser/agent'
+import { attachmentTypes } from '@piteser/core'
 import { listen } from '../apps/bot/src/http/web.ts'
 import { syntheticScribe } from './telegram-fixture.ts'
+import { syntheticChannels } from './channel-files-fixture.ts'
 
 const failedOnce = new Set<string>()
 const models: Models = {
@@ -13,6 +15,7 @@ const models: Models = {
       label: 'Codex',
       available: true,
       models: ['gpt-6.3-astra'],
+      attachmentTypes: { 'gpt-6.3-astra': [...attachmentTypes] },
       defaultModel: 'gpt-6.3-astra',
     },
     {
@@ -20,6 +23,7 @@ const models: Models = {
       label: 'Codeo',
       available: process.env.PITESER_TEST_CODEO !== '0',
       models: ['gpt-6.3-astra', 'deepseek-v4-flash', 'claude-haiku-4-5'],
+      attachmentTypes: { 'deepseek-v4-flash': ['text/plain', 'text/markdown', 'text/csv'] },
       defaultModel: 'gpt-6.3-astra',
     },
     {
@@ -30,7 +34,18 @@ const models: Models = {
       defaultModel: 'claude-opus-5-6',
     },
   ],
-  async *generate({ prompt, tasks, discussion, assignment, bot }, signal) {
+  async *generate({ prompt, tasks, discussion, assignment, bot, attachments }, signal) {
+    if (attachments?.length) {
+      yield (
+        (discussion?.name ?? bot?.name ?? 'Piteser') +
+        ' received ' +
+        attachments
+          .map(({ attachment, bytes }) => attachment.name + ' (' + bytes.length + ' bytes)')
+          .join(', ') +
+        '.'
+      )
+      return
+    }
     if (discussion) {
       const { comments, replyTo, post } = JSON.parse(prompt) as {
         comments: { id: string; author: string }[]
@@ -85,6 +100,8 @@ const models: Models = {
 }
 const directory = process.env.PITESER_TEST_DIR
 if (!directory) throw new Error('Set a temporary PITESER_TEST_DIR.')
+const mode = process.env.PITESER_TEST_CHANNEL_FILES
+const channelFiles = mode === '1' || mode === 'limited' ? syntheticChannels(mode) : undefined
 const agent = new Agent(
   new Store(directory),
   models,
@@ -102,9 +119,26 @@ const agent = new Agent(
       },
     ],
   },
-  { slack: process.env.PITESER_TEST_SLACK === '1', telegram: false },
+  { slack: !!channelFiles || process.env.PITESER_TEST_SLACK === '1', telegram: !!channelFiles },
 )
+// Mirror a direct message for each synthetic file destination, without ever
+// passing its private file list or bytes to the agent.
+for (const { id: threadId, source } of channelFiles?.list().conversations ?? []) {
+  if (agent.store.read('thread', threadId)) continue
+  await agent.run(
+    {
+      threadId,
+      runId: crypto.randomUUID(),
+      provider: 'cod',
+      model: 'gpt-6.3-astra',
+      prompt: source === 'slack' ? 'Slack check-in' : 'Telegram check-in',
+    },
+    source,
+    () => {},
+  )
+}
 const server = await listen(agent, {
+  ...(channelFiles ? { channelFiles } : {}),
   ...(process.env.PITESER_TEST_SCRIBE === '1' ? { scribe: syntheticScribe() } : {}),
   ...(process.env.PITESER_TEST_BUILD ? { directory: process.env.PITESER_TEST_BUILD } : {}),
   port: Number(process.env.PITESER_TEST_PORT ?? 47191),

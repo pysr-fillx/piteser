@@ -34,7 +34,7 @@ const help = [
 ].join('\n')
 
 // Preserve component boundaries and keep transport IDs out of persisted metadata.
-function stableId(
+export function stableId(
   source: DirectMessage['source'],
   account: DirectMessage['account'],
   key: string | DirectMessage['conversation'],

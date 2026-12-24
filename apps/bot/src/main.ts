@@ -13,6 +13,7 @@ import {
 } from './channels/index.ts'
 import { listen, webOptions } from './http/web.ts'
 import { Sessions } from './http/sessions.ts'
+import { ChannelFiles } from './channels/files.ts'
 
 const env = process.env
 const directory = env.PITESER_DATA_DIR?.trim() || join(homedir(), '.local/share/piteser/agent')
@@ -51,6 +52,7 @@ async function start(webOnly: boolean) {
   const channels: Channel[] = []
   let server: Awaited<ReturnType<typeof listen>> | undefined
   let scribe: ScribeService | undefined
+  let files: ChannelFiles | undefined
   let stopping = false
   const stop = async () => {
     if (stopping) return
@@ -59,6 +61,7 @@ async function start(webOnly: boolean) {
     const results = await Promise.allSettled([
       ...channels.map((channel) => channel.stop()),
       server?.stop(),
+      !server ? files?.close() : undefined,
       !server && typeof scribe === 'object' ? scribe.close() : undefined,
     ])
     if (results.some((r) => r.status === 'rejected')) {
@@ -69,8 +72,9 @@ async function start(webOnly: boolean) {
     if (process.connected) process.disconnect()
   }
   try {
-    if (slack) channels.push(await createSlackChannel(slack, handle))
-    if (telegram) channels.push(createTelegramChannel(telegram, handle))
+    if (web && (slack || telegram)) files = new ChannelFiles(directory)
+    if (slack) channels.push(await createSlackChannel(slack, handle, files ? { files } : {}))
+    if (telegram) channels.push(createTelegramChannel(telegram, handle, files ? { files } : {}))
     for (const channel of channels) await channel.start()
     if (slack) console.log('Socket Mode started. Send ping in the Slack app’s Messages tab.')
     if (telegram) console.log('Telegram private messages enabled.')
@@ -79,6 +83,7 @@ async function start(webOnly: boolean) {
       server = await listen(agent, {
         ...web,
         ...(scribe ? { scribe } : {}),
+        ...(files ? { channelFiles: files } : {}),
         refresh: () => models.refresh(agent.shutdown.signal),
       })
       console.log(

@@ -1,4 +1,10 @@
 import { z } from 'zod'
+import {
+  attachmentIds,
+  attachments,
+  type AttachmentContent,
+  type AttachmentType,
+} from './attachments.ts'
 import type { DiscussionSummary } from './board.ts'
 
 export const id = z.string().regex(/^[A-Za-z0-9_:.~-]{1,160}$/)
@@ -74,15 +80,18 @@ export const approval = z.object({
   results: z.array(resultItem).optional(),
   error: z.string().optional(),
 })
-export const turn = model.extend({
-  id,
-  prompt: text(16000),
-  reply: z.string(),
-  createdAt: z.number(),
-  status: z.enum(['running', 'completed', 'failed', 'cancelled']),
-  approvalId: id.optional(),
-  botName: bot.shape.name.optional(),
-})
+export const turn = model
+  .extend({
+    id,
+    prompt: z.string().trim().max(16000),
+    attachments: attachments.optional(),
+    reply: z.string(),
+    createdAt: z.number(),
+    status: z.enum(['running', 'completed', 'failed', 'cancelled']),
+    approvalId: id.optional(),
+    botName: bot.shape.name.optional(),
+  })
+  .refine((value) => value.prompt || value.attachments, 'Write a message or attach a file.')
 export const threadSummary = z.object({
   id,
   title: z.string(),
@@ -138,12 +147,15 @@ export const agentCommand = z.discriminatedUnion('type', [
   z.object({ type: z.literal('thread.delete'), id }),
   z.object({ type: z.literal('run.cancel'), id }),
 ])
-export const ask = model.extend({
-  runId: id,
-  threadId: id,
-  prompt: turn.shape.prompt,
-  botId: id.optional(),
-})
+export const ask = model
+  .extend({
+    runId: id,
+    threadId: id,
+    prompt: turn.shape.prompt,
+    attachmentIds: attachmentIds.optional(),
+    botId: id.optional(),
+  })
+  .refine((value) => value.prompt || value.attachmentIds, 'Write a message or attach a file.')
 export type Ask = z.infer<typeof ask>
 export type ProviderInfo = {
   id: Provider
@@ -151,6 +163,7 @@ export type ProviderInfo = {
   available: boolean
   models: string[]
   defaultModel: string
+  attachmentTypes?: Record<string, AttachmentType[]>
 }
 export type Connection = { id: Service; available: boolean; description: string }
 export type MessagingChannels = { slack: boolean; telegram: boolean }
@@ -166,6 +179,7 @@ export type Workspace = MessagingChannels & {
   connections: Connection[]
 }
 export type ChatContext = {
+  attachments?: AttachmentContent[]
   discussion?: { name: string; role: string }
   bot?: Bot
   assignment?: { taskId: string }

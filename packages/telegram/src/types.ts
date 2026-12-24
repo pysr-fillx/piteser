@@ -1,3 +1,5 @@
+import type { Attachment } from '@piteser/core'
+export type TelegramFile = Pick<Attachment, 'name' | 'type'> & { bytes: Uint8Array }
 export type Account = { id: string; name: string }
 export type RoomInfo = { id: string; name: string; type: 'private' | 'saved' | 'group' }
 export type Message = {
@@ -8,6 +10,7 @@ export type Message = {
   createdAt: number
   eligible: boolean
   editedAt?: number
+  attachment?: Omit<Attachment, 'id'>
 }
 export type Delivery = { status: 'sent' | 'failed' | 'unknown'; messageId?: string }
 
@@ -23,7 +26,8 @@ export interface TelegramClient {
   history(roomId: string, before?: string): Promise<{ messages: Message[]; next?: string }>
   message(roomId: string, id: string): Promise<Message | undefined>
   view(roomId: string, ids: string[]): Promise<void>
-  send(roomId: string, text: string, replyTo?: string): Promise<Delivery>
+  download?(roomId: string, messageId: string): Promise<Uint8Array>
+  send(roomId: string, text: string, replyTo?: string, file?: TelegramFile): Promise<Delivery>
   onReset?(listener: () => void): void
   onActivity?(listener: (accountId: string, roomId: string) => void): void
   close(): Promise<void>

@@ -1,0 +1,20 @@
+.chosen-files {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.composer .chosen-files {
+  padding-bottom: 4px;
+}
+/* Preserve 44pt control targets and the cover's typing width on one row. */
+:root[data-low-height] .desk .composer {
+  column-gap: 2px;
+}
+:root[data-low-height] .desk .composer:has(.chosen-files) {
+  flex-wrap: wrap;
+  border-radius: 18px;
+}
+:root[data-low-height] .composer .chosen-files {
+  flex-basis: 100%;
+  max-height: 68px;
+  overflow-y: auto;
+}

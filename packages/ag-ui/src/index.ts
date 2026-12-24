@@ -1,6 +1,8 @@
 import { EventType, type RunAgentInput, type AGUIEvent } from '@ag-ui/core'
 import { EventSchema, RunAgentInputSchema } from '@ag-ui/core/schemas'
-import { ask, type Ask } from '@piteser/core'
+import { ask, model, type Ask } from '@piteser/core'
+
+const selection = model.extend({ botId: ask.shape.botId, attachmentIds: ask.shape.attachmentIds })
 
 export function runInput(input: Ask): RunAgentInput {
   return {
@@ -14,6 +16,7 @@ export function runInput(input: Ask): RunAgentInput {
       provider: input.provider,
       model: input.model,
       ...(input.botId ? { botId: input.botId } : {}),
+      ...(input.attachmentIds ? { attachmentIds: input.attachmentIds } : {}),
     },
   }
 }
@@ -29,7 +32,7 @@ export function parseInput(value: unknown): Ask {
     threadId: input.threadId,
     runId: input.runId,
     prompt: last.content,
-    ...ask.pick({ provider: true, model: true, botId: true }).parse(input.forwardedProps),
+    ...selection.parse(input.forwardedProps),
   })
 }
 
@@ -50,11 +53,15 @@ export function replyStream({ threadId, runId }: Ask, write: (frame: string) => 
       if (started) send({ type: EventType.TEXT_MESSAGE_END, messageId })
       send({ type: EventType.RUN_FINISHED, threadId, runId })
     },
-    error(message: string) {
-      send({ type: EventType.RUN_ERROR, message })
+    error(message: string, code?: 'RUN_REJECTED') {
+      send({ type: EventType.RUN_ERROR, message, ...(code ? { code } : {}) })
     },
   }
 }
+
+// RUN_STARTED opens the stream before validation. Only a server-confirmed
+// missing receipt means the owner can safely retry the original draft.
+export class RunRejected extends Error {}
 
 // Decode the data-only SSE frames emitted by replyStream. A packet can end
 // inside a UTF-8 code point or contain several events.
@@ -78,6 +85,7 @@ export async function readReply(response: Response, onText: (delta: string) => v
             onText(event.delta)
             break
           case EventType.RUN_ERROR:
+            if (event.code === 'RUN_REJECTED') throw new RunRejected(event.message)
             throw new Error(event.message)
           case EventType.RUN_FINISHED:
             return
