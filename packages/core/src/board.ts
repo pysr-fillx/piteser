@@ -1,10 +1,11 @@
 import { z } from 'zod'
+import { attachmentIds, attachments } from './attachments.ts'
 import { id, model } from './contracts.ts'
 
 const text = (limit: number) => z.string().trim().min(1).max(limit)
 const title = text(200)
-const body = text(12000)
-const commentBody = text(8000)
+const body = z.string().trim().max(12000)
+const commentBody = z.string().trim().max(8000)
 const vote = z.literal([-1, 0, 1])
 const rounds = z.literal([1, 2])
 const participant = model.extend({ name: text(48), role: text(600) })
@@ -20,15 +21,18 @@ const progress = z.int().min(0).max(6)
 
 // A missing author means the owner. Persist a snapshot of the participant
 // so that a later change in providers or personas cannot reattribute a reply.
-export const boardComment = z.object({
-  id,
-  parentId: id.optional(),
-  body: commentBody,
-  createdAt: z.number(),
-  vote,
-  author: participant.optional(),
-  runId: id.optional(),
-})
+export const boardComment = z
+  .object({
+    id,
+    parentId: id.optional(),
+    body: commentBody,
+    attachments: attachments.optional(),
+    createdAt: z.number(),
+    vote,
+    author: participant.optional(),
+    runId: id.optional(),
+  })
+  .refine((value) => value.body || value.attachments, 'Write a reply or attach a file.')
 export const discussionRun = z.object({
   id,
   status: z.enum(['running', 'stopping', 'completed', 'cancelled', 'failed']),
@@ -50,19 +54,33 @@ export const discussionSummary = z.object({
   commentCount: z.int().nonnegative(),
   running: z.boolean(),
 })
-export const discussion = discussionSummary.extend({
-  body,
-  comments: z.array(boardComment),
-  run: discussionRun.optional(),
-})
+export const discussion = discussionSummary
+  .extend({
+    body,
+    attachments: attachments.optional(),
+    comments: z.array(boardComment),
+    run: discussionRun.optional(),
+  })
+  .refine((value) => value.body || value.attachments, 'Write a post or attach a file.')
 export const discussionCommand = z.discriminatedUnion('type', [
-  z.object({ type: z.literal('discussion.create'), id, title, body }),
-  z.object({
-    type: z.literal('discussion.comment'),
-    id,
-    parentId: id.optional(),
-    body: commentBody,
-  }),
+  z
+    .object({
+      type: z.literal('discussion.create'),
+      id,
+      title,
+      body,
+      attachmentIds: attachmentIds.optional(),
+    })
+    .refine((value) => value.body || value.attachmentIds, 'Write a post or attach a file.'),
+  z
+    .object({
+      type: z.literal('discussion.comment'),
+      id,
+      parentId: id.optional(),
+      body: commentBody,
+      attachmentIds: attachmentIds.optional(),
+    })
+    .refine((value) => value.body || value.attachmentIds, 'Write a reply or attach a file.'),
   z.object({ type: z.literal('discussion.vote'), id, commentId: id.optional(), value: vote }),
   z.object({
     type: z.literal('discussion.start'),

@@ -7,9 +7,18 @@ import type {
   DiscussionRun,
 } from '@piteser/core'
 import type { Models } from './index.ts'
+import { checkSupport } from './files.ts'
 import { AgentError, type Store } from './store.ts'
 
 type Active = { id: string; controller: AbortController }
+
+// A reply invitation shares only the chosen comment's files. The rest of
+// the thread remains text-only, including any earlier attached documents.
+function selectedFiles(post: Discussion, parentId?: string) {
+  return parentId
+    ? post.comments.find((item) => item.id === parentId)?.attachments
+    : post.attachments
+}
 
 // Check the whole planned branch before making the first model call.
 function checkBranch(post: Discussion, id: string | undefined, additional: number) {
@@ -117,18 +126,24 @@ export class DiscussionBoard {
     return this.active.size
   }
 
-  dispatch(key: string, cmd: DiscussionCommand, runningChats: number) {
+  dispatch(key: string, cmd: DiscussionCommand, runningChats: number, session?: string) {
     const post = this.store.read('discussion', cmd.id)
     const now = Date.now()
     if (cmd.type === 'discussion.create') {
       if (post) throw new AgentError('That discussion already exists.', 409)
+      const files = this.store.files.prepare(cmd.attachmentIds, session)
       this.store.commit(key, {
         type: 'discussion.created',
+        files,
         discussion: {
           id: cmd.id,
           title: cmd.title,
           body: cmd.body,
-          preview: cmd.body.replace(/\s+/g, ' ').slice(0, 180).toWellFormed(),
+          ...(files ? { attachments: files.attachments } : {}),
+          preview: (cmd.body || files?.attachments[0]?.name || '')
+            .replace(/\s+/g, ' ')
+            .slice(0, 180)
+            .toWellFormed(),
           createdAt: now,
           updatedAt: now,
           vote: 0,
@@ -144,14 +159,20 @@ export class DiscussionBoard {
     switch (cmd.type) {
       case 'discussion.comment': {
         checkBranch(post, cmd.parentId, 1)
+        const files = this.store.files.prepare(cmd.attachmentIds, session)
         const comment: BoardComment = {
           id: randomUUID(),
           body: cmd.body,
+          ...(files ? { attachments: files.attachments } : {}),
           parentId: cmd.parentId,
           vote: 0,
           createdAt: now,
         }
-        this.store.commit(key, { type: 'discussion.commented', discussion: append(post, comment) })
+        this.store.commit(key, {
+          type: 'discussion.commented',
+          discussion: append(post, comment),
+          files,
+        })
         return 'Comment posted.'
       }
       case 'discussion.vote': {
@@ -180,10 +201,13 @@ export class DiscussionBoard {
         if (this.running + runningChats >= 4)
           throw new AgentError('Too many simultaneous runs.', 429)
         const providers = this.models.providers()
+        const files = selectedFiles(post, cmd.parentId)
+        if (files && !session) throw new AgentError('Use your paired app to share files.', 403)
         for (const person of cmd.participants) {
           const selected = providers.find((p) => p.id === person.provider)
           if (!selected?.available || !selected.models.includes(person.model))
             throw new AgentError('Choose an available model for each participant.', 422)
+          checkSupport(selected, person.model, files)
         }
         const run: DiscussionRun = {
           id: randomUUID(),
@@ -254,7 +278,10 @@ export class DiscussionBoard {
       signal.throwIfAborted()
       const parentId = post.comments.findLast((c) => c.runId === runId)?.id ?? run.parentId
       let body = ''
-      for await (const delta of this.models.generate(context(post, run, index, parentId), signal)) {
+      const input = context(post, run, index, parentId)
+      const files = selectedFiles(post, run.parentId)
+      if (files) input.attachments = this.store.files.forModel(files, 'discussion', id)
+      for await (const delta of this.models.generate(input, signal)) {
         signal.throwIfAborted()
         body += delta
         if (body.length > 8000) throw new Error('Comment too long')
