@@ -4,7 +4,7 @@ import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { test } from 'node:test'
-import { auth, env } from '../demo/fixture.ts'
+import { env } from '../demo/fixture.ts'
 
 test('init copies the private template once and preserves existing settings', async (t) => {
   const cwd = await mkdtemp(join(tmpdir(), 'piteser-init-'))
@@ -23,15 +23,9 @@ test('init copies the private template once and preserves existing settings', as
 // This suite also runs with production dependencies only. Exercise the same path
 // as an installed supervisor, with no network access or real Slack credentials.
 test('the deployed doctor runs auth.test without opening a listener', () => {
-  const mock = `
-    globalThis.fetch = async url => {
-      if (new URL(url).pathname !== '/api/auth.test') throw new Error('Unexpected API call')
-      return Response.json(${JSON.stringify(auth)})
-    }
-  `
   const output = execFileSync(
     process.execPath,
-    ['--import', 'data:text/javascript,' + encodeURIComponent(mock), 'src/main.js', '--doctor'],
+    ['--import', './demo/mock-slack.ts', 'src/main.js', '--doctor'],
     { env, encoding: 'utf8', timeout: 6000 },
   )
   assert.match(output, /verified through Slack auth.test/)

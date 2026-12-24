@@ -3,7 +3,7 @@ import { once } from 'node:events'
 import { test, type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
 import { WebSocketServer } from 'ws'
-import { auth, env, settings } from '../demo/fixture.ts'
+import { env, settings } from '../demo/fixture.ts'
 import { ready } from '../ops/service.mts'
 
 // Exercise the production CLI and IPC handshake with a loopback Slack connection.
@@ -20,24 +20,10 @@ async function launch(t: TestContext) {
   })
   const address = server.address()
   assert.ok(address && typeof address === 'object')
-  const mock = `
-    globalThis.fetch = async url => {
-      const method = new URL(url).pathname.split('/').at(-1)
-      if (method === 'auth.test') return Response.json(${JSON.stringify(auth)})
-      if (method === 'apps.connections.open') {
-        return Response.json({ ok: true, url: 'ws://127.0.0.1:${address.port}' })
-      }
-      throw new Error('Unexpected API call')
-    }
-  `
-  const worker = spawn(
-    process.execPath,
-    ['--import', 'data:text/javascript,' + encodeURIComponent(mock), 'src/main.js'],
-    {
-      stdio: ['ignore', 'ignore', 'ignore', 'ipc'],
-      env,
-    },
-  )
+  const worker = spawn(process.execPath, ['--import', './demo/mock-slack.ts', 'src/main.js'], {
+    stdio: ['ignore', 'ignore', 'ignore', 'ipc'],
+    env: { ...env, MOCK_SLACK_PORT: String(address.port) },
+  })
   t.after(() => {
     if (worker.exitCode === null && worker.signalCode === null) worker.kill('SIGKILL')
   })

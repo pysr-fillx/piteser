@@ -19,6 +19,7 @@ test('manifest only enables DM and mention events with three bot scopes', () => 
   assert.equal(manifest.settings.socket_mode_enabled, true)
   assert.equal(manifest.features.app_home.messages_tab_read_only_enabled, false)
 })
+
 test('every setting is required and errors omit values', () => {
   assert.deepEqual(readSettings(env), settings)
   for (const key of Object.keys(env)) {
@@ -30,6 +31,7 @@ test('every setting is required and errors omit values', () => {
     }
   }
 })
+
 test('settings trim whitespace, drop unrelated values and stay immutable', () => {
   const parsed = readSettings({
     ...env,
@@ -39,12 +41,14 @@ test('settings trim whitespace, drop unrelated values and stay immutable', () =>
   assert.deepEqual(parsed, settings)
   assert.ok(Object.isFrozen(parsed))
 })
+
 test('auth.test records bot identity without exposing credentials', async () => {
   const checked = await checkInstallation(settings, fakeAuth())
   assert.equal(checked.scopesVerified, true)
   assert.equal(checked.botUserId, 'UBOT')
   assert.ok(!('botToken' in checked || 'appToken' in checked))
 })
+
 test('wrong team, non-bot, wrong app or missing permissions fail preflight', async () => {
   for (const fetch of [
     fakeAuth({ team_id: 'T2' }),
@@ -55,6 +59,7 @@ test('wrong team, non-bot, wrong app or missing permissions fail preflight', asy
     await assert.rejects(checkInstallation(settings, fetch))
   }
 })
+
 test('rejects mismatched event identities and unsafe sender types', () => {
   for (const event of [
     { user: 'U2' },
@@ -81,6 +86,7 @@ test('rejects mismatched event identities and unsafe sender types', () => {
     assert.equal(normalize(message({}, override), identity), undefined)
   }
 })
+
 test('malformed envelopes cannot reach the handler or supply a reply destination', async () => {
   const route = makeRouter(
     { ...identity, appVerified: true },
@@ -109,6 +115,7 @@ test('malformed envelopes cannot reach the handler or supply a reply destination
     assert.equal(await route(body), 'ignored')
   }
 })
+
 test('matches a verified app even if the bot authorization entry is absent', () => {
   const verified = { ...identity, appVerified: true }
   assert.equal(normalize(message({}, { authorizations: [] }), verified)?.text, 'ping')
@@ -117,6 +124,7 @@ test('matches a verified app even if the bot authorization entry is absent', () 
     undefined,
   )
 })
+
 test('handler gets only normalized input and no raw Slack payload', () => {
   assert.deepEqual(normalize(mention, identity), {
     kind: 'mention',
@@ -129,6 +137,7 @@ test('handler gets only normalized input and no raw Slack payload', () => {
     userId: 'UOWNER',
   })
 })
+
 test('ignores unknown commands and returns fixed help text', async () => {
   const sent: Reply[] = []
   const route = makeRouter(identity, onMessage, (r) => {
@@ -141,6 +150,7 @@ test('ignores unknown commands and returns fixed help text', async () => {
   assert.match(sent[0].text, /ping/)
   assert.equal(sent[0].thread_ts, message().event.ts)
 })
+
 test('deduplicates both in-flight and completed events', async () => {
   let posts = 0
   const route = makeRouter(identity, onMessage, () => {
@@ -150,6 +160,7 @@ test('deduplicates both in-flight and completed events', async () => {
   assert.equal(await route(mention), 'duplicate')
   assert.equal(posts, 1)
 })
+
 test('the completed event cache evicts only after 1,000 distinct events', async () => {
   const route = makeRouter(identity, onMessage, () => {})
   const event = (index: number) => message({}, { event_id: 'Ev' + index })
@@ -159,6 +170,7 @@ test('the completed event cache evicts only after 1,000 distinct events', async 
   assert.equal(await route(event(1)), 'duplicate')
   assert.equal(await route(event(0)), 'sent')
 })
+
 test('ambiguous send failure is logged safely and a new ping works', async () => {
   const logs: string[] = []
   let first = true
@@ -179,6 +191,7 @@ test('ambiguous send failure is logged safely and a new ping works', async () =>
   assert.equal(logs.length, 1)
   assert.ok(!logs.join('').includes('sensitive value'))
 })
+
 test('full Bolt Socket Mode loop on localhost', () => {
   const output = execFileSync(process.execPath, ['demo/run.ts'], {
     encoding: 'utf8',
