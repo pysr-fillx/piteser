@@ -15,6 +15,14 @@ import { BotAvatar, coordinator } from './bots.tsx'
 import { Attachments, FileButton, SelectedFiles, type FileDraft } from './attachments.tsx'
 
 const Markdown = lazy(() => import('./markdown.tsx'))
+
+function fitDraft(node: HTMLTextAreaElement) {
+  node.style.height = 'auto'
+  // Let rows=1 size an empty input. Its placeholder can wrap into many
+  // lines while iOS is moving the app between the cover and inner display.
+  if (node.value && node.clientWidth) node.style.height = node.scrollHeight + 'px'
+}
+
 export function Composer({
   name,
   selection,
@@ -59,10 +67,27 @@ export function Composer({
     else input.current?.focus()
   }
   useLayoutEffect(() => {
-    if (!input.current) return
-    input.current.style.height = 'auto'
-    input.current.style.height = input.current.scrollHeight + 'px'
-  }, [prompt, compact])
+    if (input.current) fitDraft(input.current)
+  }, [prompt])
+  useLayoutEffect(() => {
+    const node = input.current
+    if (!node) return
+    let width = node.clientWidth
+    let frame = 0
+    const observer = new ResizeObserver(() => {
+      if (node.clientWidth === width) return
+      width = node.clientWidth
+      // Writing the observed height during delivery triggers another WebKit
+      // resize in the same frame. Measure once after the layout settles.
+      cancelAnimationFrame(frame)
+      frame = requestAnimationFrame(() => fitDraft(node))
+    })
+    observer.observe(node)
+    return () => {
+      observer.disconnect()
+      cancelAnimationFrame(frame)
+    }
+  }, [])
 
   return (
     <form

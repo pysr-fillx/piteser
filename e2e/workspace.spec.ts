@@ -613,6 +613,40 @@ test.describe('Installed Duo with a layout viewport shorter than its display', (
       Object.defineProperty(navigator, 'maxTouchPoints', { value: 5 })
     })
   })
+  test('the composer remeasures a wrapping draft and ignores a briefly narrow placeholder', async ({
+    app,
+    page,
+  }) => {
+    await open(page, app)
+    const errors: string[] = []
+    page.on('pageerror', (error) => errors.push(error.message))
+    await send(page, 'Review the trip')
+    await expect(button(page, 'Copy reply')).toBeVisible()
+    const input = page.getByRole('textbox', { name: 'Message Piteser' })
+    const prompt = 'Please check if we still have time to review the pilot together tomorrow.'
+    await input.fill(prompt)
+    const start = await input.evaluate((node) => node.clientHeight)
+    // The textarea can briefly be very narrow while switching panes, even
+    // when the window's compact breakpoint does not change.
+    const narrow = await page.addStyleTag({ content: '.composer textarea {width:190px!important}' })
+    await expect.poll(() => input.evaluate((node) => node.clientHeight)).toBeGreaterThan(start)
+    await expect(input).toBeFocused()
+    await expect(input).toHaveValue(prompt)
+    await narrow.evaluate((node) => {
+      if (node instanceof Element) node.remove()
+    })
+    await expect.poll(() => input.evaluate((node) => node.clientHeight)).toBe(start)
+    const temporary = await page.addStyleTag({
+      content: '.composer textarea {width:24px!important}',
+    })
+    await input.fill('')
+    await temporary.evaluate((node) => {
+      if (node instanceof Element) node.remove()
+    })
+    await expect.poll(() => input.evaluate((node) => node.clientHeight)).toBeLessThanOrEqual(44)
+    await expect(button(page, 'Send message')).toBeInViewport({ ratio: 1 })
+    expect(errors).toEqual([])
+  })
   test('folding with a keyboard dismisses it without losing the draft or selection', async ({
     app,
     page,

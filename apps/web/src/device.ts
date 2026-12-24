@@ -92,35 +92,39 @@ export function useViewport() {
     const installed = ios && standalone()
     const root = document.documentElement
     root.toggleAttribute('data-home-screen', installed)
+    const editor = () => {
+      const active = document.activeElement
+      return active instanceof HTMLElement &&
+        active.matches('textarea, input:not([type]), input[type=text], input[type=search]')
+        ? active
+        : null
+    }
     let width = root.clientWidth
-    // Layout width settles independently of visualViewport events and scale
-    // on a Duo. Dismiss the keyboard after a fold or rotation, even if WebKit
-    // is still reporting a transient zoom. Pinching alone keeps layout width.
-    const layout = installed
-      ? new ResizeObserver(() => {
-          if (!root.clientWidth) return
-          const changed = Math.abs(root.clientWidth - width) > 120
-          width = root.clientWidth
-          const active = document.activeElement
-          if (
-            changed &&
-            active instanceof HTMLElement &&
-            active.matches('textarea, input:not([type]), input[type=text], input[type=search]')
-          ) {
-            active.blur()
-          }
-        })
-      : undefined
-    layout?.observe(root)
+    // An orientation event can precede both layout and visual resizes.
+    // Release the native keyboard before it gets pinned to the old display.
+    const dismiss = () => {
+      if (!installed) return
+      editor()?.blur()
+      if (viewport.scale === 1 && (window.scrollY || root.scrollTop)) window.scrollTo(0, 0)
+    }
+    const fold = () => {
+      if (!installed || root.clientWidth <= 0) return
+      if (Math.abs(root.clientWidth - width) > 120) dismiss()
+      width = root.clientWidth
+    }
     let restingWidth = width
     let restingHeight = root.clientHeight
     const update = () => {
+      fold()
       // WebKit can publish a negative height and then zero as the Duo
       // folds, while the document and CSS viewport still fit the cover.
       const valid = viewport.height > 0 && Number.isFinite(viewport.height)
       if (valid && viewport.scale !== 1) return
       const height = valid ? viewport.height : root.clientHeight
-      const top = valid && Number.isFinite(viewport.offsetTop) ? Math.max(0, viewport.offsetTop) : 0
+      const top =
+        valid && (!installed || editor()) && Number.isFinite(viewport.offsetTop)
+          ? Math.max(0, viewport.offsetTop)
+          : 0
       // Do not change this layout on blur. Safari may dismiss the keyboard
       // between pointerdown and click, and can shrink both heights together.
       const short = valid && height < 350
@@ -144,19 +148,29 @@ export function useViewport() {
       root.style.setProperty('--viewport-top', top + 'px')
       root.style.setProperty('--keyboard-inset', accessory ? '60px' : occluded ? '0px' : '')
     }
+    // A pinch can temporarily suppress visual updates while layout width
+    // changes. Keep observing the document independently of visual scale.
+    const layout = installed ? new ResizeObserver(update) : undefined
+    layout?.observe(root)
+    const visibility = () => {
+      if (document.hidden) dismiss()
+      else update()
+    }
     update()
+    window.addEventListener('orientationchange', fold)
     viewport.addEventListener('resize', update)
     viewport.addEventListener('scroll', update)
     window.addEventListener('resize', update)
     window.addEventListener('pageshow', update)
-    document.addEventListener('visibilitychange', update)
+    document.addEventListener('visibilitychange', visibility)
     return () => {
       layout?.disconnect()
       viewport.removeEventListener('resize', update)
       viewport.removeEventListener('scroll', update)
       window.removeEventListener('resize', update)
       window.removeEventListener('pageshow', update)
-      document.removeEventListener('visibilitychange', update)
+      document.removeEventListener('visibilitychange', visibility)
+      window.removeEventListener('orientationchange', fold)
     }
   }, [])
 }
