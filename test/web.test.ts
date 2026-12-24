@@ -437,3 +437,39 @@ test('one agent owns a directory, while pairing remains available from a separat
   active.close()
   assert.doesNotThrow(() => other.acquireRuntime())
 })
+
+test('only a paired client can fetch a discussion and its nested comments', async (t) => {
+  const { call, post, pair, store } = await fixture(t)
+  const { cookie } = await pair()
+  const id = 'board-post'
+  const path = '/api/discussions/' + id
+  assert.equal((await call(path, cookie)).status, 404)
+  const dispatch = async (requestId: string, command: unknown) => {
+    const response = await post('/api/commands', cookie, { requestId, command })
+    assert.equal(response.status, 200)
+  }
+  await dispatch('post', {
+    type: 'discussion.create',
+    id,
+    title: 'Garden plan',
+    body: 'Where should we start?',
+  })
+  await dispatch('reply', { type: 'discussion.comment', id, body: 'Check access.' })
+  const parentId = store.read('discussion', id)!.comments[0]!.id
+  await dispatch('follow-up', {
+    type: 'discussion.comment',
+    id,
+    body: 'Start with the gate.',
+    parentId,
+  })
+  assert.equal((await call(path)).status, 401)
+  const details = await call(path, cookie)
+  assert.equal(details.status, 200)
+  assert.equal(details.headers.get('cache-control'), 'no-store')
+  assert.deepEqual(await details.json(), store.read('discussion', id))
+  const state = await (await call('/api/state', cookie)).text()
+  assert.match(state, /Garden plan/)
+  assert.doesNotMatch(state, /Start with the gate/)
+  await dispatch('delete', { type: 'discussion.delete', id })
+  assert.equal((await call(path, cookie)).status, 404)
+})

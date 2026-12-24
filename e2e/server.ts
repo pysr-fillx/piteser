@@ -4,6 +4,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { Agent, Store, type Models } from '@piteser/agent'
 import { listen } from '../apps/bot/src/http/web.ts'
 
+const failedOnce = new Set<string>()
 const models: Models = {
   providers: () => [
     {
@@ -28,7 +29,24 @@ const models: Models = {
       defaultModel: 'claude-opus-5-6',
     },
   ],
-  async *generate({ prompt, tasks }, signal) {
+  async *generate({ prompt, tasks, discussion }, signal) {
+    if (discussion) {
+      const { comments, replyTo, post } = JSON.parse(prompt) as {
+        comments: { id: string; author: string }[]
+        replyTo: string
+        post: { id: string; title: string }
+      }
+      const previous = comments.find((comment) => comment.id === replyTo)
+      await delay(post.title === 'Pause meeting plan' ? 10000 : 180, undefined, { signal })
+      if (post.title === 'Retry meeting plan' && !failedOnce.has(post.id)) {
+        failedOnce.add(post.id)
+        throw new Error('Synthetic failure')
+      }
+      yield previous
+        ? discussion.name + ' builds on ' + previous.author + ' and recommends a check-in.'
+        : discussion.name + ' suggests starting with a small pilot.'
+      return
+    }
     if (prompt === 'Wait for stop') await delay(60000, undefined, { signal })
     if (/^add (a )?task:? /i.test(prompt)) {
       yield JSON.stringify({

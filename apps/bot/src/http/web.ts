@@ -231,6 +231,13 @@ export async function listen(agent: Agent, options: Options) {
         return
       }
       default:
+        if (route.startsWith('GET /api/discussions/')) {
+          const post = agent.store.read(
+            'discussion',
+            id.parse(path.slice('/api/discussions/'.length)),
+          )
+          if (post) return json(res, post)
+        }
         if (route.startsWith('GET /api/threads/')) {
           const thread = agent.store.read('thread', id.parse(path.slice('/api/threads/'.length)))
           if (thread) return json(res, thread)

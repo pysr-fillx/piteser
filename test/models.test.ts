@@ -369,3 +369,39 @@ test('CLI execution rejects empty, oversized, unsuccessful and cancelled output'
     name: 'AbortError',
   })
 })
+
+test('discussion prompts isolate the persona and post from personal chat across all model transports', async () => {
+  const prompts: string[] = []
+  const models = createModels(
+    config,
+    async (url, init) => {
+      const body = JSON.parse(await new Request(url, init).text())
+      assert.equal(body.tools, undefined)
+      assert.equal(body.store, false)
+      assert.equal(body.input.length, 1)
+      prompts.push(JSON.stringify(body))
+      return sse(completed('A reply'))
+    },
+    async (_launch, prompt) => {
+      prompts.push(prompt)
+      return 'A reply'
+    },
+  )
+  for (const provider of ['cod', 'claude', 'codeo'] as const) {
+    const discussion = { name: 'Mina', role: 'Consider access for wheelchair users.' }
+    // Supply personal data intentionally. The adapter also enforces isolation.
+    const value = { ...context(provider), discussion, prompt: 'Review the garden plan.' }
+    assert.deepEqual(await collect(models.generate(value, signal)), ['A reply'])
+  }
+  assert.equal(prompts.length, 3)
+  for (const prompt of prompts) {
+    assert.match(prompt, /private discussion/)
+    assert.match(prompt, /Mina/)
+    assert.match(prompt, /wheelchair users/)
+    assert.match(prompt, /garden plan/)
+    assert.doesNotMatch(
+      prompt,
+      /Earlier question|Earlier reply|Memory #1|Open task|personal assistant|fixture-pool-key/,
+    )
+  }
+})

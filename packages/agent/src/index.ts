@@ -14,6 +14,7 @@ import {
   type Workspace,
 } from '@piteser/core'
 import { decide, parseProposal, propose } from './actions.ts'
+import { DiscussionBoard } from './board.ts'
 import type { Connectors } from './connectors.ts'
 import { AgentError, Store, type DomainEvent } from './store.ts'
 
@@ -30,6 +31,7 @@ export class Agent {
   readonly models: Models
   readonly services: Connectors
   readonly shutdown = new AbortController()
+  private readonly board: DiscussionBoard
   private readonly running = new Map<string, { controller: AbortController; thread: Thread }>()
   private readonly work = new Set<Promise<unknown>>()
 
@@ -38,6 +40,7 @@ export class Agent {
     this.store = store
     this.models = models
     this.services = services
+    this.board = new DiscussionBoard(store, models, this.shutdown.signal)
     // A terminated process cannot confirm a partially completed action.
     for (const approval of store.list('approval')) {
       if (approval.status === 'running')
@@ -57,7 +60,10 @@ export class Agent {
           ? { ...t, status: 'failed' as const, reply: 'Interrupted by restart.' }
           : t,
       )
-      store.commit(null, { type: 'run.failed', thread: { ...thread, running: false, turns } })
+      store.commit(null, {
+        type: 'run.failed',
+        thread: { ...thread, preview: 'Interrupted by restart.', running: false, turns },
+      })
     }
   }
 
@@ -68,6 +74,7 @@ export class Agent {
       memories: this.store.list('memory'),
       approvals: this.store.list('approval'),
       threads: this.store.summaries(),
+      discussions: this.store.discussions(),
       providers: this.models.providers(),
       connections: this.services.connections,
       slack,
@@ -87,6 +94,13 @@ export class Agent {
     if (this.store.has(key)) throw new AgentError('Already processed.', 409)
     const created = { id: randomUUID(), createdAt: Date.now() }
     switch (cmd.type) {
+      case 'discussion.create':
+      case 'discussion.comment':
+      case 'discussion.vote':
+      case 'discussion.start':
+      case 'discussion.stop':
+      case 'discussion.delete':
+        return this.board.dispatch(key, cmd, this.running.size)
       case 'task.create':
         this.store.commit(key, {
           type: 'task.created',
@@ -117,6 +131,21 @@ export class Agent {
         return this.track(
           decide(this.store, this.services, key, cmd.id, cmd.approve, this.shutdown.signal),
         )
+      case 'thread.rename':
+      case 'thread.pin': {
+        const thread = this.store.read('thread', cmd.id)
+        if (!thread) throw new AgentError('Conversation not found.', 404)
+        if (thread.running) throw new AgentError('Wait for the reply to finish.', 409)
+        if (cmd.type === 'thread.rename') {
+          this.store.commit(key, {
+            type: 'thread.renamed',
+            thread: { ...thread, title: cmd.title },
+          })
+          return 'Conversation renamed.'
+        }
+        this.store.commit(key, { type: 'thread.pinned', thread: { ...thread, pinned: cmd.pinned } })
+        return cmd.pinned ? 'Conversation pinned.' : 'Conversation unpinned.'
+      }
       case 'thread.delete': {
         const thread = this.store.read('thread', cmd.id)
         if (thread?.running) throw new AgentError('Stop this conversation first.', 409)
@@ -162,7 +191,8 @@ export class Agent {
       throw new AgentError('Choose an available model.', 422)
     const key = source + ':' + runId
     if (this.store.has(key)) throw new AgentError('Already processed.', 409)
-    if (this.running.size >= 4) throw new AgentError('Too many simultaneous runs.', 429)
+    if (this.running.size + this.board.running >= 4)
+      throw new AgentError('Too many simultaneous runs.', 429)
     if (this.shutdown.signal.aborted) throw new AgentError('Stopping.', 503)
     const now = Date.now()
     const previous = this.store.read('thread', threadId)
@@ -180,6 +210,8 @@ export class Agent {
     const thread: Thread = {
       id: threadId,
       title: previous?.title ?? prompt.slice(0, 80),
+      pinned: previous?.pinned,
+      preview: preview(prompt),
       source: previous?.source ?? source,
       updatedAt: now,
       running: true,
@@ -264,14 +296,19 @@ export class Agent {
 
   async close() {
     this.shutdown.abort()
-    await Promise.allSettled(this.work)
+    await Promise.all([this.board.close(), Promise.allSettled(this.work)])
     this.store.close()
   }
+}
+
+function preview(text: string) {
+  return text.replace(/\s+/g, ' ').trim().slice(0, 120).toWellFormed()
 }
 
 function finish(thread: Thread, last: Turn): Thread {
   return {
     ...thread,
+    preview: preview(last.reply),
     updatedAt: Date.now(),
     running: false,
     turns: [...thread.turns.slice(0, -1), last],

@@ -1,3 +1,7 @@
+import { z } from 'zod'
+import { discussionCommand } from './board.ts'
+import { agentCommand, id } from './contracts.ts'
+
 // Only command text is needed here. Adapters own credentials and delivery.
 export function onMessage({ text }: { readonly text: string }): string | null {
   switch (text.toLowerCase()) {
@@ -11,4 +15,12 @@ export function onMessage({ text }: { readonly text: string }): string | null {
 }
 
 export * from './contracts.ts'
+export * from './board.ts'
 export { SetupError } from './errors.ts'
+
+export const command = z.discriminatedUnion('type', [
+  ...agentCommand.options,
+  ...discussionCommand.options,
+])
+export const request = z.object({ requestId: id, command })
+export type Command = z.infer<typeof command>

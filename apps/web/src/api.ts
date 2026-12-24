@@ -1,6 +1,6 @@
 import { QueryClient } from '@tanstack/react-query'
 import { readReply, runInput } from '@piteser/ag-ui'
-import type { Ask, Command, Thread, Workspace } from '@piteser/core'
+import type { Ask, Command, Discussion, Thread, Workspace } from '@piteser/core'
 
 export const queries = new QueryClient({
   defaultOptions: { queries: { retry: false, networkMode: 'always', staleTime: 15000 } },
@@ -36,6 +36,7 @@ export const api = {
   pair: (code: string) => json('session', 'POST', { code }),
   logout: () => json('session', 'DELETE'),
   workspace: () => json<Workspace>('state'),
+  discussion: (id: string) => json<Discussion>('discussions/' + id),
   thread: (id: string) => json<Thread>('threads/' + id),
   run: async (input: Ask, update: (delta: string) => void, signal: AbortSignal) => {
     const res = await request('agent', 'POST', runInput(input), signal)
@@ -55,11 +56,13 @@ export function setPaired(paired: boolean) {
 export function clearWorkspace() {
   queries.removeQueries({ predicate: (q) => q.queryKey[0] !== 'session' })
   sessionStorage.removeItem('thread')
+  sessionStorage.removeItem('view')
+  sessionStorage.removeItem('discussion')
   sessionStorage.removeItem('piteser:update-drafts')
 }
 
 export function refresh() {
   return queries.invalidateQueries({
-    predicate: (q) => ['thread', 'workspace'].includes(String(q.queryKey[0])),
+    predicate: (q) => ['thread', 'discussion', 'workspace'].includes(String(q.queryKey[0])),
   })
 }
