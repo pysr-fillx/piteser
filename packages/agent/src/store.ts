@@ -1,0 +1,208 @@
+import { DatabaseSync } from 'node:sqlite'
+import { mkdirSync, chmodSync } from 'node:fs'
+import { join } from 'node:path'
+import {
+  approval,
+  memory,
+  task,
+  thread,
+  threadSummary,
+  type Approval,
+  type Task,
+  type Memory,
+  type Thread,
+} from '@piteser/core'
+
+const schemas = { approval, task, memory, thread }
+type Records = { approval: Approval; task: Task; memory: Memory; thread: Thread }
+type Collection = keyof Records
+
+// Each fact carries the next projection. The journal keeps only metadata so
+// deleting a chat or forgetting a memory also removes its contents.
+export type DomainEvent =
+  | { type: 'task.created' | 'task.updated'; task: Task }
+  | { type: 'task.deleted'; id: string }
+  | { type: 'memory.saved'; memory: Memory }
+  | { type: 'memory.forgotten'; id: string }
+  | {
+      type:
+        | 'approval.requested'
+        | 'approval.accepted'
+        | 'approval.denied'
+        | 'action.completed'
+        | 'action.failed'
+      approval: Approval
+    }
+  | {
+      type: 'run.started' | 'run.stop_requested' | 'run.completed' | 'run.failed' | 'run.cancelled'
+      thread: Thread
+    }
+  | { type: 'approval.deleted' | 'thread.deleted'; id: string }
+
+export class AgentError extends Error {
+  readonly status: number
+  constructor(message: string, status = 400) {
+    super(message)
+    this.status = status
+  }
+}
+
+export type Notice = { revision: number; type: DomainEvent['type']; id: string }
+
+export class Store {
+  readonly db: DatabaseSync
+  private readonly directory: string
+  private runtime: DatabaseSync | undefined
+  private readonly listeners = new Set<(event: Notice) => void>()
+
+  constructor(directory: string) {
+    this.directory = directory
+    if (directory !== ':memory:') mkdirSync(directory, { recursive: true, mode: 0o700 })
+    const file = directory === ':memory:' ? directory : join(directory, 'piteser.sqlite')
+    this.db = new DatabaseSync(file)
+    if (directory !== ':memory:') chmodSync(file, 0o600)
+    this.db.exec(`
+      PRAGMA secure_delete = ON;
+      PRAGMA busy_timeout = 3000;
+      CREATE TABLE IF NOT EXISTS entities (
+        kind TEXT NOT NULL, id TEXT NOT NULL, data TEXT NOT NULL, version INTEGER NOT NULL,
+        PRIMARY KEY (kind, id)
+      ) STRICT;
+      CREATE TABLE IF NOT EXISTS events (
+        revision INTEGER PRIMARY KEY, type TEXT NOT NULL, entity TEXT NOT NULL,
+        command TEXT UNIQUE, created INTEGER NOT NULL
+      ) STRICT;
+    `)
+  }
+
+  // A second application could mistake live work for interrupted work during
+  // recovery. Hold a separate SQLite lock until exit, leaving pairing CLI
+  // connections free to use the data database. The OS releases it on a crash.
+  acquireRuntime() {
+    if (this.runtime) throw new AgentError('This workspace is already running.', 409)
+    if (this.directory === ':memory:') return
+    const lock = new DatabaseSync(join(this.directory, 'runtime.sqlite'))
+    try {
+      lock.exec('BEGIN EXCLUSIVE')
+      this.runtime = lock
+    } catch {
+      lock.close()
+      throw new AgentError(
+        'This workspace is already running. Connect to the existing app or choose a separate PITESER_DATA_DIR.',
+        409,
+      )
+    }
+  }
+
+  get revision() {
+    return Number(this.db.prepare('SELECT coalesce(max(revision),0) AS n FROM events').get()?.n)
+  }
+
+  has(requestId: string) {
+    return Boolean(this.db.prepare('SELECT 1 FROM events WHERE command=?').get(requestId))
+  }
+
+  read<K extends Collection>(kind: K, id: string): Records[K] | undefined {
+    const row = this.db.prepare('SELECT data FROM entities WHERE kind=? AND id=?').get(kind, id)
+    return row ? this.decode(kind, row.data) : undefined
+  }
+
+  list<K extends Collection>(kind: K): Records[K][] {
+    return this.db
+      .prepare('SELECT data FROM entities WHERE kind=? ORDER BY version DESC')
+      .all(kind)
+      .map((row) => this.decode(kind, row.data))
+  }
+
+  summaries() {
+    return this.db
+      .prepare(
+        "SELECT json_remove(data, '$.turns') AS summary FROM entities WHERE kind='thread' ORDER BY version DESC",
+      )
+      .all()
+      .map((row) => threadSummary.parse(JSON.parse(String(row.summary))))
+  }
+
+  private decode<K extends Collection>(kind: K, data: unknown): Records[K] {
+    if (typeof data !== 'string') throw new Error('Invalid stored data')
+    return schemas[kind].parse(JSON.parse(data)) as Records[K]
+  }
+
+  subscribe(listener: (event: Notice) => void) {
+    this.listeners.add(listener)
+    return () => this.listeners.delete(listener)
+  }
+
+  // A command receipt and all facts it produces commit together. Observers only
+  // see committed changes. No provider or connector I/O runs in this transaction.
+  commit(requestId: string | null, ...facts: DomainEvent[]) {
+    const notices: Notice[] = []
+    this.db.exec('BEGIN IMMEDIATE')
+    try {
+      if (requestId && this.has(requestId)) throw new AgentError('Already processed.', 409)
+      for (const fact of facts) {
+        const [kind, entity] = projection(fact)
+        const id = typeof entity === 'string' ? entity : entity.id
+        const result = this.db
+          .prepare('INSERT INTO events(type,entity,command,created) VALUES(?,?,?,?)')
+          .run(fact.type, id, notices.length === 0 ? requestId : null, Date.now())
+        const revision = Number(result.lastInsertRowid)
+        if (typeof entity === 'string') {
+          this.db.prepare('DELETE FROM entities WHERE kind=? AND id=?').run(kind, id)
+        } else {
+          this.db
+            .prepare('INSERT OR REPLACE INTO entities(kind,id,data,version) VALUES(?,?,?,?)')
+            .run(kind, id, JSON.stringify(schemas[kind].parse(entity)), revision)
+        }
+        notices.push({ revision, type: fact.type, id })
+      }
+      this.db.exec('COMMIT')
+    } catch (error) {
+      this.db.exec('ROLLBACK')
+      throw error
+    }
+    for (const notice of notices)
+      for (const listener of this.listeners) {
+        try {
+          listener(notice)
+        } catch {
+          this.listeners.delete(listener)
+        }
+      }
+  }
+  close() {
+    this.listeners.clear()
+    this.db.close()
+    this.runtime?.close()
+  }
+}
+
+function projection(event: DomainEvent): [Collection, Records[Collection] | string] {
+  switch (event.type) {
+    case 'task.created':
+    case 'task.updated':
+      return ['task', event.task]
+    case 'task.deleted':
+      return ['task', event.id]
+    case 'memory.saved':
+      return ['memory', event.memory]
+    case 'memory.forgotten':
+      return ['memory', event.id]
+    case 'approval.requested':
+    case 'approval.accepted':
+    case 'approval.denied':
+    case 'action.completed':
+    case 'action.failed':
+      return ['approval', event.approval]
+    case 'approval.deleted':
+      return ['approval', event.id]
+    case 'run.stop_requested':
+    case 'run.started':
+    case 'run.completed':
+    case 'run.cancelled':
+    case 'run.failed':
+      return ['thread', event.thread]
+    case 'thread.deleted':
+      return ['thread', event.id]
+  }
+}

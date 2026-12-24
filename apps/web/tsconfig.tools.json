@@ -1,0 +1,6 @@
+{
+  "extends": "../../tsconfig.json",
+  "compilerOptions": { "skipLibCheck": true },
+  "include": ["vite.config.ts"],
+  "exclude": ["dist", "node_modules"]
+}

@@ -1,16 +1,16 @@
 # Piteser on macOS
 
-A system LaunchDaemon runs the supervisor as a non-admin service user, even when nobody is logged in. That account owns the app, configuration and release state. The supervisor makes outbound connections to GitHub, npm and Slack. No webhook, GitHub runner, SSH deploy key or GitHub access token is needed.
+A system LaunchDaemon runs the supervisor as a non-admin service user, even when nobody is logged in. That account owns the app, configuration and release state. The supervisor checks GitHub and npm over HTTPS. The agent connects to the configured messaging and model providers. Its optional HTTP listener binds only to loopback.
 
-## How a change reaches Slack
+## How a change reaches the agent and PWA
 
 1. Open a pull request. GitHub Actions runs the offline test suite on macOS and Linux and checks production dependencies. A PR, a manual workflow run or a failed build cannot promote code.
 2. Merge into `main`. The resulting push gets its own CI run. Anyone allowed to change `main` is trusted to run application code under the service account, including access to its bot credentials. Restrict write access accordingly.
 3. Every two minutes the supervisor checks the current `main` commit over public HTTPS. For a new commit it checks the successful [workflow run](https://docs.github.com/en/rest/actions/workflow-runs#list-workflow-runs-for-a-workflow) against the repository ID, workflow ID, event, branch and SHA. The IDs in [releases.mts](releases.mts) pin this repository and workflow. A fork or recreated workflow requires an explicit host-side configuration update.
-4. It stages a clean checkout and verifies the SHA. The host runs [the native test suite and launchd checks](check-macos.sh) in staging with a separate build home and no Slack variables. These checks run on the deployment Mac for each new release, independent of hosted Mac runner availability. It then installs only production dependencies with lifecycle scripts disabled, checks the credentials with Slack's `auth.test` and rechecks the branch tip. The live process keeps running during those checks.
+4. It stages a clean checkout and verifies the SHA. The host builds the PWA and runs [the native test suite and launchd checks](check-macos.sh) in staging with a separate build home and no Slack variables. These checks run on the deployment Mac for each new release, independent of hosted Mac runner availability. It then installs only production dependencies with lifecycle scripts disabled, checks the credentials with Slack's `auth.test` and rechecks the branch tip. The live process keeps running during those checks.
 5. The supervisor stops the old listener before starting the new one. It writes `current.json` atomically after the Slack Socket Mode handshake and a short stability check. If startup fails, it restores the old release and skips the failed SHA until the next push or supervisor restart. It retains the current and previous releases after a successful switch.
 
-Expect a brief interruption during a switch. The bot has no durable event queue. A GitHub Actions success means a commit is eligible. Check the host to confirm an actual deployment. The runtime supervisor and launchd configuration are managed separately from app releases.
+Expect a brief interruption during a switch. Committed commands survive the switch. In-flight model requests stop on shutdown. The next startup marks incomplete work as failed. A GitHub Actions success means a commit is eligible. Check the host to confirm an actual deployment. The runtime supervisor and launchd configuration are managed separately from app releases.
 
 Existing supervisors can still launch and check releases through [src/main.js](../src/main.js). The TypeScript migration needs no host change to deploy the app. When upgrading the supervisor itself from `service.mjs` to `service.mts`, copy both new files and regenerate the plist. After verifying the new supervisor with `--prepare`, unload the old job, install the updated plist and bootstrap it as described below.
 
@@ -40,6 +40,36 @@ sudo launchctl print system/io.github.piteser.bot
 ```
 
 The job starts at boot. After an unexpected listener exit, launchd restarts the supervisor, which first loads the saved working release from disk. The host never needs to fetch the application from GitHub to resume a saved release.
+
+## HTTPS, pairing and OTA
+
+Set the following in the service user’s private environment file alongside the Slack settings. Use the HTTPS origin of the intended deployment.
+
+```dotenv
+PITESER_WEB_PORT=47197
+PITESER_PUBLIC_ORIGIN=https://piteser.example.com
+PITESER_PUSH_SUBJECT=https://piteser.example.com
+```
+
+For a [Cloudflare Tunnel](https://developers.cloudflare.com/tunnel/concepts/routing/), add a published application route on the existing connector. Use the public host above, no path filter, HTTP origin `127.0.0.1:47197` and no Host override. Cloudflare creates the proxied DNS record. Keep caching disabled for the HTML shell, `/sw.js` and `/api/*`. Preserve event streams and avoid response buffering. Never expose the loopback port directly.
+
+The supervisor builds `apps/web/dist` before it removes development dependencies. Each build has a content-based ID in the HTML and service worker. HTTPS clients can install a waiting version in Settings or defer it. Keep the app open across a release to exercise this path. A failed asset download leaves the existing worker active. Check the local and HTTPS build IDs after the switch.
+
+```sh
+curl -fsS http://127.0.0.1:47197/ | grep piteser-version
+curl -fsS https://piteser.example.com/ | grep piteser-version
+curl -fsS https://piteser.example.com/api/session
+```
+
+An unpaired request should return `{"paired":false}`. Never paste a session cookie into a URL or log. Generate a code on the host from the active release as the service user.
+
+```sh
+cd "$HOME/.local/share/piteser"
+cd "releases/$(node -p 'require("./current.json").sha')"
+node --env-file="$HOME/.config/piteser/slack.env" src/main.js --pair
+```
+
+Use `--unpair-all` to revoke all sessions and push subscriptions. Default durable storage is `~/.local/share/piteser/agent`, outside releases. Set `PITESER_DATA_DIR` to change it. Keep the directory private and backed up. It holds conversations, tasks, memory, approval history, session digests and the push signing key. Protect it as private data. A second process cannot run the same workspace. Keep a separate data directory for development.
 
 ## Check and recover
 

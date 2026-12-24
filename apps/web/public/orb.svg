@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 160">
+  <defs>
+    <radialGradient id="sky" cx=".26" cy=".15" r=".92">
+      <stop stop-color="#dcffff"/><stop offset=".26" stop-color="#76dffc"/>
+      <stop offset=".63" stop-color="#728dff"/><stop offset=".89" stop-color="#9a79ea"/>
+      <stop offset="1" stop-color="#e2a8f7"/>
+    </radialGradient>
+    <radialGradient id="blush" cx=".87" cy=".85" r=".73">
+      <stop stop-color="#ffdbcf"/><stop offset=".38" stop-color="#fface0" stop-opacity=".88"/>
+      <stop offset=".74" stop-color="#d5a1ff" stop-opacity=".52"/><stop offset="1" stop-color="#9671ed" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="glass" cx=".5" cy=".47" r=".53">
+      <stop offset=".72" stop-color="white" stop-opacity="0"/><stop offset=".93" stop-color="#b7dcff" stop-opacity=".15"/>
+      <stop offset="1" stop-color="white" stop-opacity=".74"/>
+    </radialGradient>
+    <linearGradient id="light" x1="0" x2="1" y1="0" y2="1">
+      <stop stop-color="white" stop-opacity=".96"/><stop offset=".8" stop-color="#cdf8ff" stop-opacity="0"/>
+    </linearGradient>
+    <filter id="blur" x="-1" y="-1" width="3" height="3"><feGaussianBlur stdDeviation="4"/></filter>
+    <filter id="haze" x="-1" y="-1" width="3" height="3"><feGaussianBlur stdDeviation="15"/></filter>
+    <clipPath id="rim"><circle cx="80" cy="80" r="79"/></clipPath>
+  </defs>
+  <g clip-path="url(#rim)">
+    <circle cx="80" cy="80" r="79" fill="url(#sky)"/>
+    <path d="M-15 112Q26 132 56 61T182 25L161 76Q102 52 70 118T-21 139" filter="url(#haze)" fill="#5754ee" opacity=".65"/>
+    <circle cx="80" cy="80" r="79" fill="url(#blush)"/>
+    <circle cx="80" cy="80" r="79" fill="url(#glass)"/>
+    <ellipse fill="url(#light)" cx="51" cy="33" rx="35" ry="12" transform="rotate(-31 51 33)" filter="url(#blur)"/>
+    <path d="M25 130Q77 180 134 120" filter="url(#blur)" fill="none" stroke="#fff2ec" stroke-opacity=".66" stroke-width="6"/>
+    <ellipse fill="#fff" cx="34" cy="38" rx="11" ry="6" transform="rotate(-42 34 38)" filter="url(#blur)" opacity=".9"/>
+  </g>
+</svg>

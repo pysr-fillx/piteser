@@ -3,6 +3,7 @@
 set -euo pipefail
 umask 077
 test "$(uname -s)" = Darwin
+npm run build
 node --test
 plist="$(mktemp "${TMPDIR:-/tmp}/piteser-launchd.XXXXXXXX")"
 trap 'rm -f "$plist"' EXIT

@@ -1,0 +1,74 @@
+// A separate executable with no production flag or real accounts. Exercise the
+// production HTTP, AG-UI, SQLite and PWA paths through controlled boundaries.
+import { setTimeout as delay } from 'node:timers/promises'
+import { Agent, Store, type Models } from '@piteser/agent'
+import { listen } from '../apps/bot/src/http/web.ts'
+
+const models: Models = {
+  providers: () => [
+    {
+      id: 'cod',
+      label: 'Codex',
+      available: true,
+      models: ['gpt-6.3-astra'],
+      defaultModel: 'gpt-6.3-astra',
+    },
+    {
+      id: 'codeo',
+      label: 'Codeo',
+      available: true,
+      models: ['gpt-6.3-astra', 'deepseek-v4-flash', 'claude-haiku-4-5'],
+      defaultModel: 'gpt-6.3-astra',
+    },
+    {
+      id: 'claude',
+      label: 'Claude Code',
+      available: true,
+      models: ['claude-opus-5-6'],
+      defaultModel: 'claude-opus-5-6',
+    },
+  ],
+  async *generate({ prompt, tasks }, signal) {
+    if (prompt === 'Wait for stop') await delay(60000, undefined, { signal })
+    if (/^add (a )?task:? /i.test(prompt)) {
+      yield JSON.stringify({
+        piteser: { kind: 'task', title: prompt.replace(/^add (a )?task:? /i, '') },
+      })
+      return
+    }
+    const text = tasks.length
+      ? 'Your open tasks\n\n' + tasks.map((task) => '- ' + task).join('\n')
+      : 'You have a clear schedule. What would you like to work on first?'
+    for (const part of text.split(/(?<=\s)/)) {
+      await delay(45, undefined, { signal })
+      yield part
+    }
+  },
+}
+const directory = process.env.PITESER_TEST_DIR
+if (!directory) throw new Error('Set a temporary PITESER_TEST_DIR.')
+const agent = new Agent(new Store(directory), models, {
+  connections: [
+    { id: 'github', available: true, description: 'Public issues and pull requests' },
+    { id: 'notion', available: false, description: 'Shared pages by title' },
+    { id: 'gmail', available: false, description: 'Message subjects and senders' },
+  ],
+  lookup: async () => [
+    {
+      title: 'Prepare the next release',
+      detail: 'open',
+      url: 'https://github.com/pysr-fillx/piteser',
+    },
+  ],
+})
+const server = await listen(agent, {
+  ...(process.env.PITESER_TEST_BUILD ? { directory: process.env.PITESER_TEST_BUILD } : {}),
+  port: Number(process.env.PITESER_TEST_PORT ?? 47191),
+})
+console.log(server.origin)
+async function stop() {
+  await server.stop()
+  await agent.close()
+}
+process.once('SIGTERM', stop)
+process.once('SIGINT', stop)

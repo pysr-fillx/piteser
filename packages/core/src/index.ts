@@ -9,3 +9,6 @@ export function onMessage({ text }: { readonly text: string }): string | null {
       return null
   }
 }
+
+export * from './contracts.ts'
+export { SetupError } from './errors.ts'
