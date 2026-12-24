@@ -22,6 +22,8 @@ import {
   type Section,
 } from './sidebar.tsx'
 import { Board } from './board.tsx'
+import { useFiles } from './attachments.tsx'
+import { discardUploads } from './file-transfer.ts'
 import { Composer, Conversation, Suggestions, type Streaming } from './chat.tsx'
 import { UpdateProvider, UpdateBanner, UpdateSettings, useDrafts } from './updates.tsx'
 import './styles.css'
@@ -273,6 +275,26 @@ function Desk({
   const name = bot?.name ?? summary?.botName ?? live?.botName ?? 'Removed bot'
   const sidebar = !compact && !collapsed
   const chat = view === 'chat' || (!compact && view === 'rooms')
+  const files = useFiles(
+    draft,
+    selection ? (provider?.attachmentTypes?.[selection.model] ?? []) : [],
+    undefined,
+    [chat, paused, botId, selection?.provider, selection?.model].join(':'),
+  )
+  const previews = { ...drafts }
+  const { retain } = files
+  useEffect(() => {
+    retain(
+      new Set([
+        ...state.threads.map((room) => room.id),
+        ...state.bots.map((item) => botDraft(item.id)),
+      ]),
+    )
+  }, [state.bots, state.threads, retain])
+  for (const [id, items] of Object.entries(files.drafts)) {
+    if (items.length && !previews[id]?.trim())
+      previews[id] = items.map((item) => item.name).join(', ')
+  }
   const navigate = useCallback((next: View) => {
     setView(next)
     sessionStorage.setItem('view', next)
@@ -346,10 +368,27 @@ function Desk({
     }
   }
   async function send(prompt: string) {
-    if (!bot || !selection || runId || paused) return
+    if (!bot || !selection || runId || paused || files.busy || files.unsupported) return
+    const attachments = files.files.length ? await files.upload() : []
+    if (!attachments) return
     const threadId = empty ? crypto.randomUUID() : active
-    const request = { threadId, runId: crypto.randomUUID(), prompt, botId, ...selection }
-    const current = { ...request, botName: name, reply: '', createdAt: Date.now() }
+    const request = {
+      threadId,
+      runId: crypto.randomUUID(),
+      prompt,
+      botId,
+      ...selection,
+      ...(attachments.length ? { attachmentIds: attachments.map((item) => item.id) } : {}),
+    }
+    const current = {
+      ...request,
+      botName: name,
+      reply: '',
+      createdAt: Date.now(),
+      ...(attachments.length ? { attachments } : {}),
+    }
+    files.forget()
+    setDrafts((previous) => ({ ...previous, [draft]: '' }))
     if (empty && !bot.coordinator) clearChoice(bot.id)
     select(threadId)
     setRuns((values) => ({ ...values, [threadId]: current }))
@@ -364,6 +403,7 @@ function Desk({
         connection.current.signal,
       )
     } catch (error) {
+      if (attachments.length) void discardUploads(attachments)
       if (!connection.current.signal.aborted) notify((error as Error).message)
     } finally {
       if (!connection.current.signal.aborted) {
@@ -377,6 +417,7 @@ function Desk({
     }
   }
   function removed(id: string) {
+    files.forget(id)
     setDrafts((previous) => {
       const next = { ...previous }
       delete next[id]
@@ -408,7 +449,7 @@ function Desk({
       open={open}
       close={() => collapse(true)}
       compact={compact}
-      drafts={drafts}
+      drafts={previews}
       pending={pending}
     >
       {!compact && primary}
@@ -417,6 +458,8 @@ function Desk({
   const composer = bot ? (
     <Composer
       key={draft}
+      files={files}
+      channel={!!summary && summary.source !== 'web'}
       name={name}
       prompt={drafts[draft] ?? ''}
       setPrompt={(text) => {
@@ -438,6 +481,11 @@ function Desk({
     <div className="rounded-2xl bg-secondary p-4 text-sm">
       <p role="status">This bot was removed. You can still read this room.</p>
       {drafts[draft] && <p className="mt-2 whitespace-pre-wrap">{drafts[draft]}</p>}
+      {files.files.length > 0 && (
+        <Button variant="outline" onClick={() => files.forget()}>
+          Remove selected files
+        </Button>
+      )}
       <Button className="mt-3 h-11" onClick={() => open('recipients')}>
         Chat with another bot
       </Button>
@@ -564,6 +612,7 @@ function Desk({
       {tool && (
         <ToolPanel
           key={tool}
+          conversationId={chat ? summary?.id : undefined}
           tool={tool}
           state={state}
           dispatch={dispatch}

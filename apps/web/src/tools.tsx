@@ -31,10 +31,12 @@ import { Report, TaskItem, Tasks } from './tasks.tsx'
 import { available, Bots } from './bots.tsx'
 import { ModelPicker } from './model-picker.tsx'
 import { Telegram } from './telegram.tsx'
+import { ChannelFiles } from './channel-files.tsx'
 import { UpdateSettings } from './updates.tsx'
 import { api, setPaired } from './api.ts'
 
 export type Tool =
+  | 'channel-files'
   | 'telegram'
   | 'bots'
   | 'recipients'
@@ -433,6 +435,7 @@ function Settings({ state, appearance }: { state: Workspace; appearance: Appeara
 
 export function ToolPanel({
   tool,
+  conversationId,
   botId,
   begin,
   open,
@@ -443,6 +446,7 @@ export function ToolPanel({
   choose,
 }: Props & {
   tool: Tool
+  conversationId: string | undefined
   botId: string
   begin: (id: string) => void
   open: (key: Tool | null) => void
@@ -451,6 +455,8 @@ export function ToolPanel({
   choose: (value: Model) => void
 }) {
   if (tool === 'telegram') return <Telegram close={() => open(null)} />
+  if (tool === 'channel-files')
+    return <ChannelFiles initial={conversationId} close={() => open(null)} />
   if (tool === 'bots' || tool === 'recipients')
     return (
       <Bots

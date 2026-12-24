@@ -1,0 +1,317 @@
+import { createHash } from 'node:crypto'
+import { readFile } from 'node:fs/promises'
+import { test as base, expect, type Page, type Request } from '@playwright/test'
+import { serve, type Fixture } from './fixture.ts'
+
+const test = base.extend<{ app: Fixture }>({ app: serve })
+const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true })
+const input = (page: Page) => page.getByRole('textbox', { name: 'Message Piteser', exact: true })
+const txt = (name: string, content = 'Bring a map.') => ({
+  name,
+  mimeType: 'text/plain',
+  buffer: Buffer.from(content),
+})
+const note = txt('route.txt')
+const photo = {
+  name: 'portrait.png',
+  mimeType: 'image/png',
+  buffer: await readFile('apps/web/public/icon-192.png'),
+}
+const attach = async (page: Page, files: (typeof note)[], privateSend = false, photos = false) => {
+  await button(page, privateSend ? 'Attach file' : 'Attach files').click()
+  await page
+    .getByLabel(photos ? 'Choose photos' : 'Choose files', { exact: true })
+    .setInputFiles(files)
+  await expect(page.getByLabel('Choose files', { exact: true })).toHaveCount(0)
+}
+async function connect(page: Page, app: Fixture) {
+  const requests: Request[] = []
+  page.on('request', (r) => {
+    if (r.url().startsWith(app.origin + '/api/')) requests.push(r)
+  })
+  await page.setViewportSize({ width: 402, height: 874 })
+  await page.goto(app.origin)
+  await page.getByLabel('One-time code').fill(app.code())
+  await button(page, 'Connect device').click()
+  await page.getByRole('button', { name: /Not now|Continue/ }).click()
+  return (path: string, method = 'POST') =>
+    requests.filter((r) => new URL(r.url()).pathname === '/api/' + path && r.method() === method)
+}
+async function download(page: Page, file: typeof note, link = false) {
+  const result = page.waitForEvent('download', { timeout: 6000 })
+  await page
+    .getByRole(link ? 'link' : 'button', { name: 'Download ' + file.name, exact: true })
+    .click()
+  const data = await result
+  expect(data.suggestedFilename()).toBe(file.name)
+  expect(await readFile(await data.path())).toEqual(file.buffer)
+}
+
+test('files stay with their bot draft and a supported route sends exactly the chosen file', async ({
+  page,
+  app,
+}) => {
+  const sent = await connect(page, app)
+  await button(page, 'New chat').click()
+  await attach(page, [note, photo])
+  await expect(button(page, 'Remove route.txt')).toBeVisible()
+  await button(page, 'Preview route.txt').click()
+  await expect(page.getByRole('dialog', { name: 'File preview' })).toContainText('Bring a map.')
+  await button(page, 'Close').click()
+  await expect(button(page, 'Send message')).toBeEnabled()
+  await button(page, 'Back to Rooms').click()
+  await expect(button(page, 'Resume draft with Piteser')).toContainText('route.txt')
+  await button(page, 'Chat with Planner').click()
+  await expect(button(page, 'Remove route.txt')).toHaveCount(0)
+  await button(page, 'Back to Rooms').click()
+  await button(page, 'Resume draft with Piteser').click()
+  await button(page, 'Choose a model').click()
+  await button(page, 'deepseek-v4-flash').click()
+  await expect(button(page, 'Send message')).toBeDisabled()
+  await expect(page.getByRole('alert')).toContainText('compatible model')
+  await button(page, 'Remove portrait.png').click()
+  expect(sent('attachments')).toHaveLength(0)
+  await button(page, 'Send message').click()
+  await expect(page.getByRole('article')).toContainText('Piteser received route.txt (12 bytes).')
+  expect(sent('attachments')).toHaveLength(1)
+  expect(sent('agent')[0]!.postDataJSON().forwardedProps).toEqual({
+    provider: 'codeo',
+    model: 'deepseek-v4-flash',
+    botId: 'piteser',
+    attachmentIds: [expect.any(String)],
+  })
+  await download(page, note, true)
+  await page.reload()
+  await expect(page.getByRole('link', { name: 'Download route.txt' })).toBeVisible()
+  await button(page, 'Choose a model').click()
+  await button(page, 'claude-opus-5-6').click()
+  await button(page, 'Attach files').click()
+  await expect(page.getByRole('dialog')).toContainText('This model does not accept files.')
+  await expect(page.locator('input[type=file]')).toHaveCount(0)
+})
+
+test('invalid photos and partial uploads retain the text and valid files for retry', async ({
+  page,
+  app,
+}) => {
+  const sent = await connect(page, app)
+  await button(page, 'New chat').click()
+  await input(page).fill('Plan our walk')
+  await attach(page, [{ ...note, name: 'portrait.HEIC', mimeType: 'image/heic' }], false, true)
+  await expect(page.getByRole('alert')).toContainText('JPEG or PNG copy')
+  await attach(page, [txt('huge.txt', 'a'.repeat(131073))])
+  await expect(page.getByRole('alert')).toContainText('128 KiB')
+  await attach(page, [note, { ...photo, buffer: Buffer.from('invalid') }])
+  await button(page, 'Send message').click()
+  await expect(page.getByRole('alert')).toContainText('Upload failed')
+  await expect.poll(() => sent('attachments').length).toBe(2)
+  await expect(input(page)).toHaveValue('Plan our walk')
+  await expect(button(page, 'Remove route.txt')).toBeVisible()
+  expect(sent('agent')).toHaveLength(0)
+  await button(page, 'Remove portrait.png').click()
+  await attach(page, [photo], false, true)
+  await page.setViewportSize({ width: 669, height: 951 })
+  await expect(button(page, 'Send message')).toBeInViewport({ ratio: 1 })
+  await button(page, 'Send message').click()
+  await expect(page.getByRole('article')).toContainText(
+    'Piteser received route.txt (12 bytes), portrait.png',
+  )
+  expect(sent('agent')).toHaveLength(1)
+  await button(page, 'Preview portrait.png').click()
+  const image = page.getByRole('img', { name: 'portrait.png' })
+  await expect.poll(() => image.evaluate((node: HTMLImageElement) => node.naturalWidth)).toBe(192)
+  await button(page, 'Close').click()
+  await download(page, photo, true)
+})
+
+test('a Board post and attachment-only reply share just the selected comment with agents', async ({
+  app,
+  page,
+}) => {
+  await connect(page, app)
+  await button(page, 'Board').click()
+  await button(page, 'New post').click()
+  await page.getByLabel('Title', { exact: true }).fill('Route plan')
+  await attach(page, [note])
+  await button(page, 'Publish post').click()
+  await expect(page.getByRole('heading', { name: 'Route plan' })).toBeVisible()
+  await download(page, note, true)
+  await button(page, 'Comment').click()
+  await attach(page, [photo], false, true)
+  await button(page, 'Post comment').click()
+  await button(page, 'Ask agents to reply').click()
+  const dialog = page.getByRole('dialog')
+  await expect(dialog).toContainText('portrait.png')
+  await expect(dialog).not.toContainText('route.txt')
+  await dialog.getByRole('button', { name: /^Planner/ }).click()
+  await dialog.getByRole('button', { name: /Model ·/ }).click()
+  await button(page, 'deepseek-v4-flash').click()
+  await expect(button(page, 'Start discussion')).toBeDisabled()
+  await expect(dialog.getByRole('alert')).toContainText('compatible')
+  await button(page, 'Remove Planner').click()
+  await button(page, 'Start discussion').click()
+  await expect(page.getByRole('article', { name: 'Comment by Reviewer' })).toContainText(
+    'Reviewer received portrait.png',
+  )
+  await page.reload()
+  await download(page, photo, true)
+})
+
+test('private Scribe download, edit, caption and reviewed file stay out of the workspace', async ({
+  page,
+  app,
+}) => {
+  await app.restart({ scribe: true })
+  const sent = await connect(page, app)
+  await button(page, 'Tools').click()
+  await button(page, 'Telegram · Scribe').click()
+  await button(page, 'Review access to Mali').click()
+  await button(page, 'Allow and open').click()
+  await download(page, txt('walk.txt', 'Meet by the river at noon.'))
+  await button(page, 'Reply to Mali · 28').click()
+  const personal = txt('กำหนดการ.txt', 'Private plan for today.')
+  await attach(page, [personal], true)
+  const caption = '  เจอกันตอนเที่ยง\nBring your map.  '
+  await page.getByLabel('Telegram draft').fill(caption)
+  await button(page, 'Review').click()
+  const dialog = page.getByRole('dialog')
+  await expect(dialog).toContainText(personal.name)
+  await expect(dialog).toContainText('Ari Demo · 701')
+  await expect(dialog).toContainText('Mali · 202')
+  await expect(dialog).toContainText('Can we meet by the river at noon?')
+  await button(page, 'Preview ' + personal.name).click()
+  const preview = page.getByRole('dialog', { name: 'File preview' })
+  await expect(preview).toContainText('Private plan for today.')
+  await preview.getByRole('button', { name: 'Close', exact: true }).click()
+  await dialog.getByText(/Verify file/).click()
+  await expect(dialog).toContainText(createHash('sha256').update(personal.buffer).digest('hex'))
+  expect(sent('telegram/decide')).toHaveLength(0)
+  await button(page, 'Edit').click()
+  await expect(page.getByLabel('Telegram draft')).toHaveValue(caption)
+  await expect(button(page, 'Remove ' + personal.name)).toBeVisible()
+  await button(page, 'Review').click()
+  await button(page, 'Send to Telegram').click()
+  await expect(dialog).toContainText('Sent. Refresh')
+  await button(page, 'Refresh messages').click()
+  await download(page, personal)
+  await expect(dialog).not.toContainText('Sent. Refresh')
+  expect(sent('telegram/decide').map((r) => r.postDataJSON().approve)).toEqual([false, true])
+  expect(sent('telegram/file-draft')).toHaveLength(2)
+  expect(sent('attachments')).toHaveLength(0)
+  expect(sent('agent')).toHaveLength(0)
+  const stored = await page.evaluate(async () =>
+    JSON.stringify([sessionStorage, localStorage, await (await fetch('/api/state')).json()]),
+  )
+  expect(stored).not.toContain(personal.name)
+  expect(stored).not.toContain('เจอกันตอนเที่ยง')
+})
+
+test('a private upload whose review differs from the chosen bytes cannot be approved', async ({
+  app,
+  page,
+}) => {
+  await app.restart({ scribe: true })
+  await page.addInitScript(() => {
+    const request = window.fetch.bind(window)
+    window.fetch = async (...args) => {
+      const response = await request(...args)
+      if (!response.url.endsWith('/api/telegram/file-draft')) return response
+      const payload = await response.json()
+      payload.file.sha256 = '0'.repeat(64)
+      return Response.json(payload)
+    }
+  })
+  const sent = await connect(page, app)
+  await button(page, 'Tools').click()
+  await button(page, 'Telegram · Scribe').click()
+  await button(page, 'Review access to Mali').click()
+  await button(page, 'Allow and open').click()
+  await attach(page, [note], true)
+  await button(page, 'Review').click()
+  await expect(page.getByRole('alert')).toContainText('The file changed.')
+  await expect(button(page, 'Send to Telegram')).toHaveCount(0)
+  await expect
+    .poll(() => sent('telegram/decide').map((request) => request.postDataJSON().approve))
+    .toEqual([false])
+  expect(sent('attachments')).toHaveLength(0)
+})
+
+test('Slack and Telegram bot file transfers require individual recipient and file review', async ({
+  page,
+  app,
+}) => {
+  await app.restart({ channelFiles: '1' })
+  const sent = await connect(page, app)
+  for (const [name, file] of [
+    ['Slack', 'slack-notes.txt'],
+    ['Telegram', 'telegram-checklist.txt'],
+  ] as const) {
+    await button(page, 'Open room ' + name + ' check-in').click()
+    await expect(button(page, 'Attach files')).toHaveCount(0)
+    await button(page, 'Channel files').click()
+    await expect(button(page, 'Download ' + file)).toBeVisible()
+    await button(page, 'Close').click()
+    await button(page, 'Back to Rooms').click()
+  }
+  await button(page, 'Tools').click()
+  await button(page, 'Channel files').click()
+  for (const [name, recipient, received] of [
+    [
+      'Slack',
+      'Slack owner UOWNER · TTEST',
+      txt('slack-notes.txt', 'Synthetic Slack meeting notes.'),
+    ],
+    [
+      'Telegram bot',
+      'Telegram owner 123 · bot 777',
+      txt('telegram-checklist.txt', 'Synthetic Telegram checklist.'),
+    ],
+  ] as const) {
+    await page.getByRole('button', { name: new RegExp(recipient) }).click()
+    await download(page, received)
+    await attach(page, [note], true)
+    await page.getByLabel('File caption').fill('Check this route')
+    await button(page, 'Review file').click()
+    const dialog = page.getByRole('dialog')
+    await expect(dialog).toContainText('route.txt')
+    await expect(dialog).toContainText(recipient)
+    await expect(dialog).toContainText('Check this route')
+    await button(page, 'Edit').click()
+    await expect(page.getByLabel('File caption')).toHaveValue('Check this route')
+    await button(page, 'Review file').click()
+    await button(page, 'Send to ' + name).click()
+    await expect(dialog).toContainText('File sent to ' + name + '.')
+    await button(page, 'All channels').click()
+  }
+  const decisions = sent('channel-files/decide').map((r) => r.postDataJSON())
+  expect(decisions.map((entry) => entry.approve)).toEqual([false, true, false, true])
+  expect(new Set(decisions.map((entry) => entry.id)).size).toBe(2)
+  expect(new Set(decisions.map((entry) => entry.revision)).size).toBe(4)
+  expect(sent('attachments')).toHaveLength(0)
+  expect(sent('agent')).toHaveLength(0)
+})
+
+test('limited Slack scopes are visible and uncertain bot file delivery cannot be sent twice', async ({
+  page,
+  app,
+}) => {
+  await app.restart({ channelFiles: 'limited' })
+  const sent = await connect(page, app)
+  await button(page, 'Tools').click()
+  await button(page, 'Channel files').click()
+  const dialog = page.getByRole('dialog')
+  await expect(dialog).toContainText('files:read and files:write')
+  await page.getByRole('button', { name: /Slack owner/ }).click()
+  await expect(button(page, 'Attach file')).toHaveCount(0)
+  await expect(button(page, 'Download slack-notes.txt')).toHaveCount(0)
+  await button(page, 'All channels').click()
+  await page.getByRole('button', { name: /Telegram owner/ }).click()
+  await attach(page, [note], true)
+  await page.getByLabel('File caption').fill('Uncertain delivery')
+  await button(page, 'Review file').click()
+  await button(page, 'Send to Telegram bot').click()
+  await expect(dialog).toContainText('Delivery is uncertain.')
+  await expect(button(page, 'Send to Telegram bot')).toHaveCount(0)
+  await expect(button(page, 'Review file')).toHaveCount(0)
+  expect(sent('channel-files/decide')).toHaveLength(1)
+})

@@ -85,6 +85,32 @@ async function expectShell(page: Page, version: string, retained?: string) {
   await expect(button(page, 'Update now')).toBeHidden()
 }
 
+test('updating waits for unsent files without persisting their bytes or names', async ({
+  app,
+  page,
+}) => {
+  const current = await open(page, app)
+  await composer(page).fill('Save this text')
+  await button(page, 'Attach files').click()
+  await page.getByLabel('Choose files').setInputFiles({
+    name: 'private-notes.txt',
+    mimeType: 'text/plain',
+    buffer: Buffer.from('No automatic upload'),
+  })
+  const next = await checkForUpdate(page, app.build, current)
+  await button(page, 'Update now').click()
+  await expect(page.getByText(/Send or remove selected files/)).toBeVisible()
+  await expect(meta(page)).toHaveAttribute('content', current)
+  await expect(composer(page)).toHaveValue('Save this text')
+  const stored = await page.evaluate(() => JSON.stringify([localStorage, sessionStorage]))
+  expect(stored).not.toContain('private-notes.txt')
+  expect(stored).not.toContain('No automatic upload')
+  await button(page, 'Remove private-notes.txt').click()
+  await button(page, 'Update now').click()
+  await expectShell(page, next)
+  await expect(composer(page)).toHaveValue('Save this text')
+})
+
 test('deferring an update leaves the chat live and applying it restores the latest draft', async ({
   app,
   page,

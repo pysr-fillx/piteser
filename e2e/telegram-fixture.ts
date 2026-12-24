@@ -19,12 +19,17 @@ export function syntheticScribe() {
       eligible,
     }
   }
+  const bytes = new TextEncoder().encode('Meet by the river at noon.')
+  const downloads = new Map<string, Uint8Array>([['202/26', bytes]])
   const messages = new Map<string, Message[]>([
     [
       '202',
       [
         ...Array.from({ length: 16 }, (_, i) => line(i + 10, 'Trip idea ' + (i + 1))),
-        line(26, 'Shared from the hiking group', true, false),
+        {
+          ...line(26, 'Shared from the hiking group', true, false),
+          attachment: { name: 'walk.txt', type: 'text/plain', size: bytes.length },
+        },
         line(27, 'Hi Mali! I can bring the maps tomorrow.', true),
         line(28, 'Can we meet by the river at noon?'),
       ],
@@ -54,13 +59,18 @@ export function syntheticScribe() {
         ? first
         : messages.get(room)?.find((value) => value.id === id),
     view: async () => {},
+    download: async (room, id) => downloads.get(room + '/' + id) ?? new Uint8Array(),
     onActivity: (listener) => {
       notify = listener
     },
-    send: async (room, text) => {
+    send: async (room, text, _reply, file) => {
       if (text === 'Uncertain delivery') return { status: 'unknown' }
       if (text === 'Failed delivery') return { status: 'failed' }
       const message = line(sequence++, text, true)
+      if (file) {
+        message.attachment = { name: file.name, type: file.type, size: file.bytes.length }
+        downloads.set(room + '/' + message.id, Uint8Array.from(file.bytes))
+      }
       messages.get(room)?.push(message)
       notify?.(account.id, room)
       return { status: 'sent', messageId: message.id }

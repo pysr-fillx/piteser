@@ -4,7 +4,12 @@ import { cp, mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-type ServerOptions = { slack?: boolean; codeo?: boolean; scribe?: boolean }
+type ServerOptions = {
+  slack?: boolean
+  codeo?: boolean
+  scribe?: boolean
+  channelFiles?: '1' | 'limited'
+}
 
 export type Fixture = {
   origin: string
@@ -24,7 +29,7 @@ export async function serve(
     await cp(process.env.PITESER_TEST_BUILD ?? 'apps/web/dist', build, { recursive: true })
     const start = (
       port: string,
-      { slack = false, codeo = true, scribe = false }: ServerOptions = {},
+      { slack = false, codeo = true, scribe = false, channelFiles }: ServerOptions = {},
     ) =>
       spawn(process.execPath, ['e2e/server.ts'], {
         env: {
@@ -34,6 +39,7 @@ export async function serve(
           PITESER_TEST_SLACK: slack ? '1' : '0',
           PITESER_TEST_CODEO: codeo ? '1' : '0',
           PITESER_TEST_SCRIBE: scribe ? '1' : '0',
+          PITESER_TEST_CHANNEL_FILES: channelFiles ?? '0',
         },
       })
     let child = start('0')

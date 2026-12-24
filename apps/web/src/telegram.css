@@ -27,3 +27,10 @@
 :root[data-low-height] .scribe:has(textarea:focus) details {
   display: none;
 }
+:root[data-low-height] .scribe-composer textarea {
+  height: 44px;
+}
+:root[data-low-height] .scribe-composer .chosen-files {
+  max-height: 64px;
+  overflow-y: auto;
+}

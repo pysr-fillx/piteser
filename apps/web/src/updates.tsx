@@ -23,6 +23,7 @@ const messages = {
   failed: 'Couldn’t check for updates. Try again when connected.',
   unavailable: 'Automatic updates require a secure connection and service workers.',
   storage: 'Couldn’t preserve your draft. Save it before updating.',
+  files: 'Send or remove selected files before updating. Files stay in this window.',
 }
 type Phase = keyof typeof messages
 type Updates = {
@@ -166,6 +167,10 @@ export function UpdateProvider({ children }: { children: ReactNode }) {
 
   const apply = () => {
     if (applying.current) return
+    if (!window.dispatchEvent(new Event('piteser:before-update', { cancelable: true }))) {
+      set('files')
+      return
+    }
     if (!window.dispatchEvent(new Event('piteser:reload', { cancelable: true }))) {
       set('storage')
       return
@@ -201,7 +206,7 @@ export function UpdateSettings() {
   const updates = useContext(UpdateContext)!
   const { phase, check, apply } = updates
   const busy = phase === 'checking' || phase === 'applying'
-  const ready = phase === 'ready' || phase === 'storage'
+  const ready = phase === 'ready' || phase === 'storage' || phase === 'files'
   return (
     <section>
       <h3 className="section-label mb-2">App updates</h3>
@@ -232,7 +237,7 @@ export function UpdateSettings() {
 
 export function UpdateBanner() {
   const { phase, apply, hidden, hide } = useContext(UpdateContext)!
-  if (hidden || !['ready', 'storage', 'applying'].includes(phase)) return null
+  if (hidden || !['ready', 'storage', 'files', 'applying'].includes(phase)) return null
   return (
     <div
       className="mx-3 mb-2 flex shrink-0 flex-wrap items-center gap-2 rounded-2xl border bg-secondary p-2 text-sm"

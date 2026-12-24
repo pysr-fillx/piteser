@@ -99,6 +99,7 @@ export function ModelPicker({ state, selection, choose }: Props) {
     [...new Set(p.models)].map((id) => ({
       value: { provider: p.id, model: id },
       route: p.id === 'codeo' ? 'Codeo · eopay.xyz' : p.label + ' · ' + p.id,
+      types: p.attachmentTypes?.[id] ?? [],
       family: families.find((f) => f.match.test(id))!,
       preferred: id === p.defaultModel,
     })),
@@ -280,7 +281,7 @@ export function ModelPicker({ state, selection, choose }: Props) {
                 {group.label}
                 <span className="text-xs tabular-nums">{group.items.length}</span>
               </h3>
-              {group.items.map(({ value, route }) => {
+              {group.items.map(({ value, route, types }) => {
                 const key = keyOf(value)
                 const selected = key === active
                 const favorite = starred.has(key)
@@ -315,6 +316,17 @@ export function ModelPicker({ state, selection, choose }: Props) {
                         )}
                         {route}
                       </span>
+                      {types.length > 0 && (
+                        <span className="text-[11px] text-muted-foreground">
+                          {[
+                            types.some((type) => type.startsWith('image/')) ? 'Images' : '',
+                            types.some((type) => type.startsWith('text/')) ? 'Text files' : '',
+                            types.includes('application/pdf') ? 'PDF' : '',
+                          ]
+                            .filter(Boolean)
+                            .join(' · ')}
+                        </span>
+                      )}
                     </button>
                     <Button
                       type="button"

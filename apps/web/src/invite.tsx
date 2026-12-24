@@ -5,6 +5,7 @@ import { Button, cn, Panel } from '@piteser/ui'
 import type { Dispatch } from './tools.tsx'
 import { Orb } from './welcome.tsx'
 import { ModelPicker } from './model-picker.tsx'
+import { Attachments } from './attachments.tsx'
 
 // Board replies keep a snapshot of the role and model, even if the owner
 // later changes or removes the bot from the team.
@@ -40,11 +41,18 @@ export function Invite({
   close: () => void
 }) {
   const team = state.bots.toSorted((a, b) => Number(a.coordinator) - Number(b.coordinator))
+  const target = post.comments.find((comment) => comment.id === parentId)
+  const files = (target ?? post).attachments
   const available = (p: Participant) =>
-    state.providers.some((r) => r.available && r.id === p.provider && r.models.includes(p.model))
+    state.providers.some(
+      (r) =>
+        r.available &&
+        r.id === p.provider &&
+        r.models.includes(p.model) &&
+        (!files || files.every((file) => r.attachmentTypes?.[p.model]?.includes(file.type))),
+    )
   const suggestions = team.filter(available)
   const route = state.providers.find((r) => r.available)
-  const target = post.comments.find((comment) => comment.id === parentId)
   const [people, set] = useState<Participant[]>(
     () => post.run?.participants ?? suggestions.slice(0, 2).map(snapshot),
   )
@@ -117,6 +125,19 @@ export function Invite({
         Agents take turns reading this post and earlier comments. Your tasks, memories and rooms
         stay private.
       </p>
+      {files && (
+        <div className="mb-3 space-y-2">
+          <p className="text-sm font-medium">
+            Each invited model receives these files from the selected {target ? 'comment' : 'post'}.
+          </p>
+          <Attachments items={files} />
+          {people.some((person) => !available(person)) && (
+            <p className="text-sm text-destructive" role="alert">
+              Choose a compatible model for every agent.
+            </p>
+          )}
+        </div>
+      )}
       <div className="space-y-2">
         {people.map((person, i) => (
           <section key={i} className="rounded-2xl border px-3 py-2">
