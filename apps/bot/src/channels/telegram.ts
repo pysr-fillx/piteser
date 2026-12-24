@@ -2,6 +2,8 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { SetupError } from '@piteser/core'
 import { z } from 'zod'
 import { replyText, type Channel, type ChannelHandler } from './handler.ts'
+import type { ChannelFiles } from './files.ts'
+import { telegramTransfer } from './transfers.ts'
 
 const botToken = z
   .string()
@@ -26,6 +28,7 @@ export function readTelegramSettings(env: NodeJS.ProcessEnv): TelegramSettings |
 }
 
 const identity = z.object({ id: telegramId, is_bot: z.literal(true) })
+const asset = z.object({ file_id: z.string().min(1).max(512), file_size: z.int().positive() })
 const updates = z.array(
   z.object({ update_id: z.int().nonnegative(), message: z.unknown().optional() }),
 )
@@ -34,9 +37,16 @@ const direct = z.object({
   from: z.object({ id: telegramId, is_bot: z.literal(false) }),
   message_id: telegramId,
   message_thread_id: telegramId.optional(),
-  text: z.string().trim().min(1),
+  text: z.string().trim().min(1).optional(),
+  document: asset.extend({ file_name: z.string(), mime_type: z.string().default('') }).optional(),
+  photo: z.array(asset).min(1).max(50).optional(),
+  has_protected_content: z.literal(false).optional(),
+  has_media_spoiler: z.literal(false).optional(),
   // A forwarded message can contain another person's command.
   forward_origin: z.never().optional(),
+  forward_from: z.never().optional(),
+  forward_from_chat: z.never().optional(),
+  forward_date: z.never().optional(),
   sender_chat: z.never().optional(),
   via_bot: z.never().optional(),
   business_connection_id: z.never().optional(),
@@ -44,12 +54,16 @@ const direct = z.object({
 const result = z.object({ ok: z.literal(true), result: z.unknown() })
 const rateLimit = z.object({ parameters: z.object({ retry_after: z.int().positive() }) })
 
-type Options = { fetchImpl?: typeof fetch; report?: (message: string) => void }
+type Options = {
+  fetchImpl?: typeof fetch
+  report?: (message: string) => void
+  files?: ChannelFiles
+}
 
 export function createTelegramChannel(
   settings: TelegramSettings,
   handle: ChannelHandler,
-  { fetchImpl = globalThis.fetch, report = console.error }: Options = {},
+  { fetchImpl = globalThis.fetch, report = console.error, files }: Options = {},
 ): Channel {
   const controller = new AbortController()
   const { signal } = controller
@@ -85,13 +99,28 @@ export function createTelegramChannel(
   async function receive(botId: number, id: number, message: unknown) {
     const parsed = direct.safeParse(message)
     if (!parsed.success) return
-    const { chat, from, message_id, message_thread_id, text } = parsed.data
+    const { chat, from, message_id, message_thread_id, text, document, photo } = parsed.data
     if (chat.id !== settings.ownerId || from.id !== settings.ownerId) return
+    const conversation = [String(chat.id), String(message_thread_id ?? 'main')] as const
+    const image = photo?.toSorted((a, b) => b.file_size - a.file_size)[0]
+    const media = document
+      ? {
+          ref: document.file_id,
+          name: document.file_name,
+          type: document.mime_type,
+          size: document.file_size,
+        }
+      : image
+        ? { ref: image.file_id, name: 'photo.jpg', type: 'image/jpeg', size: image.file_size }
+        : undefined
+    if (!text && !media) return
+    files?.observe('telegram', conversation, String(id), media ? [media] : [])
+    if (media || !text) return
     const reply = await handle(
       {
         source: 'telegram',
         account: [String(botId), String(from.id)],
-        conversation: [String(chat.id), String(message_thread_id ?? 'main')],
+        conversation,
         deliveryId: String(id),
         text,
       },
@@ -141,6 +170,7 @@ export function createTelegramChannel(
     try {
       const bot = identity.parse(await call('getMe', {}))
       if (bot.id === settings.ownerId) throw new Error('Expected a human owner.')
+      if (!signal.aborted) files?.bind(telegramTransfer(settings, bot.id, signal, fetchImpl))
       if (!signal.aborted) polling = poll(bot.id)
     } catch {
       // Fetch errors may contain the token-bearing URL. Never pass them through.

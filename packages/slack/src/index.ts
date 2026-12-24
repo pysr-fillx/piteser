@@ -10,6 +10,7 @@ export type SlackFetch = webApi.FetchFunction
 export type ConnectorOptions = {
   fetchImpl?: SlackFetch
   report?: (message: string) => void
+  onFilePermissions?: (permissions: { read: boolean; send: boolean }) => void
 }
 
 const required = manifest.oauth_config.scopes.bot
@@ -58,6 +59,10 @@ export async function checkInstallation(
     botUserId: auth.user_id,
     appVerified: auth.app_id === appId,
     scopesVerified: Array.isArray(scopes),
+    files: {
+      read: scopes?.includes('files:read') === true,
+      send: scopes?.includes('files:write') === true,
+    },
   })
 }
 
@@ -71,6 +76,7 @@ export async function createSlackConnector(
   if (typeof handler !== 'function') throw new TypeError('Provide a message handler')
   const { fetchImpl = globalThis.fetch, report = console.error } = options
   const identity = await checkInstallation(settings, fetchImpl)
+  options.onFilePermissions?.(identity.files)
   const app = new App({
     token: settings.botToken,
     appToken: settings.appToken,
