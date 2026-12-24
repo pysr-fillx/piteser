@@ -9,6 +9,7 @@
     "@piteser/core": "0.1.0",
     "@piteser/models": "0.1.0",
     "@piteser/slack": "0.1.0",
+    "@piteser/telegram": "0.1.0",
     "web-push": "4.0.0",
     "zod": "4.6.7"
   },

@@ -4,7 +4,7 @@ import { cp, mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-type ServerOptions = { slack?: boolean; codeo?: boolean }
+type ServerOptions = { slack?: boolean; codeo?: boolean; scribe?: boolean }
 
 export type Fixture = {
   origin: string
@@ -22,7 +22,10 @@ export async function serve(
     // A test can stage a new release without changing another browser's shell.
     const build = join(dir, 'dist')
     await cp(process.env.PITESER_TEST_BUILD ?? 'apps/web/dist', build, { recursive: true })
-    const start = (port: string, { slack = false, codeo = true }: ServerOptions = {}) =>
+    const start = (
+      port: string,
+      { slack = false, codeo = true, scribe = false }: ServerOptions = {},
+    ) =>
       spawn(process.execPath, ['e2e/server.ts'], {
         env: {
           PITESER_TEST_DIR: dir,
@@ -30,6 +33,7 @@ export async function serve(
           PITESER_TEST_BUILD: build,
           PITESER_TEST_SLACK: slack ? '1' : '0',
           PITESER_TEST_CODEO: codeo ? '1' : '0',
+          PITESER_TEST_SCRIBE: scribe ? '1' : '0',
         },
       })
     let child = start('0')

@@ -17,6 +17,8 @@ export function onMessage({ text }: { readonly text: string }): string | null {
 export * from './contracts.ts'
 export * from './board.ts'
 export { SetupError } from './errors.ts'
+export { EventBus } from './events.ts'
+export { writingStats } from './writing.ts'
 
 export const command = z.discriminatedUnion('type', [
   ...agentCommand.options,

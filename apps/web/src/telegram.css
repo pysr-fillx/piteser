@@ -1,0 +1,29 @@
+.panel:has(.scribe) {
+  height: min(740px, var(--available) - 24px);
+  max-height: none;
+  width: min(580px, 100% - var(--left) - var(--right) - 32px);
+  overflow-wrap: anywhere;
+}
+.panel:has(.scribe) > div:last-child {
+  overflow: hidden;
+}
+.scribe button {
+  touch-action: manipulation;
+}
+.scribe textarea {
+  font-size: 16px;
+}
+@media (max-width: 549px) {
+  .panel:has(.scribe) {
+    width: 100%;
+    height: calc(var(--viewport-height) - var(--top) - 8px);
+  }
+}
+:root[data-low-height] .scribe header {
+  min-height: 44px;
+  padding-block: 0;
+}
+:root[data-low-height] .scribe:has(textarea:focus) header,
+:root[data-low-height] .scribe:has(textarea:focus) details {
+  display: none;
+}

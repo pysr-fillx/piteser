@@ -6,6 +6,7 @@ import { z, ZodError } from 'zod'
 import { parseInput, replyStream } from '@piteser/ag-ui'
 import { AgentError, type Agent } from '@piteser/agent'
 import { id, request, SetupError } from '@piteser/core'
+import { ScribeError, type ScribeService } from '@piteser/telegram'
 import { Notifications } from '../push.ts'
 import { Sessions } from './sessions.ts'
 
@@ -13,6 +14,7 @@ type Options = {
   port: number
   publicOrigin?: string
   directory?: string
+  scribe?: ScribeService
   refresh?: () => Promise<void>
   subject?: string
 }
@@ -76,6 +78,7 @@ function startEvents(res: ServerResponse) {
 
 function problem(error: unknown) {
   if (error instanceof AgentError) return error
+  if (error instanceof ScribeError) return new AgentError(error.message, error.status)
   if (error instanceof ZodError) return new AgentError('Check your input and try again.')
   return new AgentError('The request could not be completed.', 500)
 }
@@ -111,13 +114,16 @@ export async function listen(agent: Agent, options: Options) {
   })
   const sessions = new Sessions(agent.store)
   const notifications = new Notifications(agent.store, options.subject)
-  const streams = new Map<ServerResponse, { owner: string; reply: boolean }>()
+  const scribe = typeof options.scribe === 'object' ? options.scribe : undefined
+  type StreamKind = 'workspace' | 'scribe' | 'reply'
+  const streams = new Map<ServerResponse, { owner: string; kind: StreamKind }>()
   const origins = new Map<string, string>()
-  const retain = (res: ServerResponse, owner: string, reply = false) => {
-    streams.set(res, { owner, reply })
+  const retain = (res: ServerResponse, owner: string, kind: StreamKind = 'workspace') => {
+    streams.set(res, { owner, kind })
     res.once('close', () => streams.delete(res))
   }
   const closeSession = (session: string) => {
+    scribe?.forget(session)
     for (const [stream, { owner }] of streams) if (owner === session) stream.end()
   }
 
@@ -175,6 +181,29 @@ export async function listen(agent: Agent, options: Options) {
       return json(res, { paired: true })
     }
     if (!session) throw new AgentError('Pair this device to continue.', 401)
+    if (/^\/api\/telegram(?:[/?]|$)/.test(path)) {
+      const site = req.headers['sec-fetch-site']
+      if (site && site !== 'same-origin') throw new AgentError('Unexpected origin.', 403)
+      if (!scribe) {
+        if (/^GET \/api\/telegram(?:\?|$)/.test(route))
+          return json(res, { status: options.scribe ?? 'off', rooms: [], more: false })
+        throw new AgentError('Scribe is not connected.', 503)
+      }
+      if (route === 'GET /api/telegram/events') {
+        startEvents(res)
+        retain(res, session, 'scribe')
+        res.write(': ready\n\n')
+        return
+      }
+      const active = () => sessions.active(session)
+      const result = await scribe.request(
+        route,
+        req.method === 'POST' ? await body(req) : undefined,
+        { session, active },
+      )
+      if (!active()) throw new AgentError('Pair this device again.', 401)
+      return json(res, result)
+    }
     switch (route) {
       case 'DELETE /api/session':
         res.setHeader('Set-Cookie', sessions.revoke(session, secure))
@@ -213,7 +242,7 @@ export async function listen(agent: Agent, options: Options) {
           throw new AgentError('Invalid AG-UI run.')
         }
         startEvents(res)
-        retain(res, session, true)
+        retain(res, session, 'reply')
         const stream = replyStream(input, (frame) => {
           if (!res.destroyed && !res.writableEnded) res.write(frame)
         })
@@ -270,21 +299,29 @@ export async function listen(agent: Agent, options: Options) {
   for (const url of [origin, 'http://localhost:' + address.port, options.publicOrigin]) {
     if (url) origins.set(new URL(url).host, url)
   }
-  function broadcast(frame: string) {
-    for (const [stream, { owner, reply }] of streams) {
+  function broadcast(frame: string, scope: StreamKind = 'workspace') {
+    for (const [stream, { owner, kind }] of streams) {
       if (!sessions.active(owner)) {
+        scribe?.forget(owner)
         stream.end()
         continue
       }
-      if (stream.writableEnded || stream.destroyed || (reply && !frame.startsWith(':'))) continue
+      if (stream.writableEnded || stream.destroyed || (scope !== kind && !frame.startsWith(':')))
+        continue
       if (!stream.write(frame)) stream.end()
     }
   }
   const detach = agent.store.subscribe((notice) =>
     broadcast('event: revision\ndata: ' + notice.revision + '\n\n'),
   )
+  const detachScribe = scribe?.subscribe(({ type }) => {
+    if (type === 'room.approved' || type === 'room.revoked' || type === 'account.reset')
+      broadcast('event: access\ndata: 1\n\n', 'scribe')
+    if (type === 'inbox.changed') broadcast('event: activity\ndata: 1\n\n', 'scribe')
+  })
   const heartbeat = setInterval(() => {
     sessions.expire()
+    scribe?.expire((session) => sessions.active(session))
     broadcast(': keep-alive\n\n')
   }, 20000)
   const refresh = () =>
@@ -300,9 +337,10 @@ export async function listen(agent: Agent, options: Options) {
       clearInterval(heartbeat)
       clearInterval(catalog)
       detach()
+      detachScribe?.()
       const stopped = new Promise<void>((resolve) => server.close(() => resolve()))
       server.closeAllConnections()
-      await Promise.all([notifications.close(), stopped])
+      await Promise.all([notifications.close(), scribe?.close(), stopped])
     },
   }
 }

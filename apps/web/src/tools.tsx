@@ -30,10 +30,12 @@ import { Alert, AppearanceSwitch, Notifications, type Appearance } from './welco
 import { Report, TaskItem, Tasks } from './tasks.tsx'
 import { available, Bots } from './bots.tsx'
 import { ModelPicker } from './model-picker.tsx'
+import { Telegram } from './telegram.tsx'
 import { UpdateSettings } from './updates.tsx'
 import { api, setPaired } from './api.ts'
 
 export type Tool =
+  | 'telegram'
   | 'bots'
   | 'recipients'
   | 'tasks'
@@ -373,7 +375,7 @@ function Settings({ state, appearance }: { state: Workspace; appearance: Appeara
               {state[channel]
                 ? channel === 'slack'
                   ? 'Enabled · Bot messages'
-                  : 'Enabled'
+                  : 'Enabled · Bot messages'
                 : 'Off in this process'}
             </span>
           </div>
@@ -448,6 +450,7 @@ export function ToolPanel({
   selection: Model | undefined
   choose: (value: Model) => void
 }) {
+  if (tool === 'telegram') return <Telegram close={() => open(null)} />
   if (tool === 'bots' || tool === 'recipients')
     return (
       <Bots

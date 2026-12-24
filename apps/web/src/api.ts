@@ -53,7 +53,13 @@ export const api = {
 export function setPaired(paired: boolean) {
   queries.setQueryData(['session'], { paired })
 }
+export const ownerGuideKey = 'scribe:owner-guide'
 export function clearWorkspace() {
+  try {
+    localStorage.removeItem(ownerGuideKey)
+  } catch {
+    /* Storage can be disabled. */
+  }
   queries.removeQueries({ predicate: (q) => q.queryKey[0] !== 'session' })
   sessionStorage.removeItem('thread')
   sessionStorage.removeItem('chat-bot')

@@ -24,7 +24,8 @@
     "agent": "npm run build && node --env-file-if-exists=.env src/main.js --web-only",
     "unpair-all": "node --env-file-if-exists=.env src/main.js --unpair-all",
     "pair": "node --env-file-if-exists=.env src/main.js --pair",
-    "providers": "node --env-file-if-exists=.env src/main.js --providers"
+    "providers": "node --env-file-if-exists=.env src/main.js --providers",
+    "telegram:login": "node --env-file-if-exists=.env src/main.js --telegram-login"
   },
   "devDependencies": {
     "@piteser/core": "0.1.0",

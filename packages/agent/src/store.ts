@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import {
   approval,
   bot,
+  EventBus,
   discussion,
   discussionSummary,
   memory,
@@ -105,7 +106,7 @@ export class Store {
   readonly db: DatabaseSync
   private readonly directory: string
   private runtime: DatabaseSync | undefined
-  private readonly listeners = new Set<(event: Notice) => void>()
+  private readonly bus = new EventBus<Notice>()
 
   constructor(directory: string) {
     this.directory = directory
@@ -202,8 +203,7 @@ export class Store {
   }
 
   subscribe(listener: (event: Notice) => void) {
-    this.listeners.add(listener)
-    return () => this.listeners.delete(listener)
+    return this.bus.subscribe(listener)
   }
 
   // A command receipt and all facts it produces commit together. Observers only
@@ -243,17 +243,10 @@ export class Store {
       this.db.exec('ROLLBACK')
       throw error
     }
-    for (const notice of notices)
-      for (const listener of this.listeners) {
-        try {
-          listener(notice)
-        } catch {
-          this.listeners.delete(listener)
-        }
-      }
+    for (const notice of notices) this.bus.publish(notice)
   }
   close() {
-    this.listeners.clear()
+    this.bus.clear()
     this.db.close()
     this.runtime?.close()
   }

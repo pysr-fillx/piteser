@@ -62,6 +62,8 @@ Only the configured owner can trigger replies. Private commands are restricted t
 
 ### Telegram
 
+For your own Telegram account, see [Scribe’s setup and approval flow](docs/telegram.md). This optional TDLib client starts with every room closed. Approve individual rooms to read their messages and review each send in the paired app. Only the bot channel below accepts commands.
+
 Set both `TELEGRAM_BOT_TOKEN` from BotFather and `TELEGRAM_OWNER_ID` to your positive numeric user ID. Leave both blank to disable Telegram. Use a dedicated bot with one [getUpdates](https://core.telegram.org/bots/api#getupdates) poller and no webhook. Send `/start` in a private chat. The sender and private chat must both match the owner. Forwarded messages and groups are ignored.
 
 ### Private message commands

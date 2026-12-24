@@ -3,6 +3,7 @@
 import { setTimeout as delay } from 'node:timers/promises'
 import { Agent, Store, type Models } from '@piteser/agent'
 import { listen } from '../apps/bot/src/http/web.ts'
+import { syntheticScribe } from './telegram-fixture.ts'
 
 const failedOnce = new Set<string>()
 const models: Models = {
@@ -104,6 +105,7 @@ const agent = new Agent(
   { slack: process.env.PITESER_TEST_SLACK === '1', telegram: false },
 )
 const server = await listen(agent, {
+  ...(process.env.PITESER_TEST_SCRIBE === '1' ? { scribe: syntheticScribe() } : {}),
   ...(process.env.PITESER_TEST_BUILD ? { directory: process.env.PITESER_TEST_BUILD } : {}),
   port: Number(process.env.PITESER_TEST_PORT ?? 47191),
 })
