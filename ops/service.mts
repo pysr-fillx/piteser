@@ -1,16 +1,18 @@
 // Install this supervisor separately from the application it updates.
-import { fork } from 'node:child_process'
+import { fork, type ChildProcess } from 'node:child_process'
 import { once } from 'node:events'
 import { mkdir, readFile, rename, stat, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
-import { isCommit, releaseStore } from './releases.mjs'
+import { isCommit, releaseStore } from './releases.mts'
 
-const log = message => console.log(new Date().toISOString(), message)
-const alive = child => child?.pid && child.exitCode === null && child.signalCode === null
+const log = (message: string) => console.log(new Date().toISOString(), message)
+function alive(child: ChildProcess | undefined): child is ChildProcess {
+  return child?.pid !== undefined && child.exitCode === null && child.signalCode === null
+}
 
-export async function stop(child) {
+export async function stop(child: ChildProcess | undefined) {
   if (!alive(child)) return
   const exited = once(child, 'exit')
   child.kill('SIGTERM')
@@ -18,12 +20,12 @@ export async function stop(child) {
   try { await exited } finally { clearTimeout(timeout) }
 }
 
-export async function ready(child, timeoutMs = 60000, settleMs = 3000) {
+export async function ready(child: ChildProcess, timeoutMs = 60000, settleMs = 3000) {
   // Only a successful Slack Socket Mode hello causes the app to signal readiness.
-  await new Promise((resolve, reject) => {
-    let settling
+  await new Promise<void>((resolve, reject) => {
+    let settling: NodeJS.Timeout | undefined
     const timeout = setTimeout(fail, timeoutMs)
-    function finish(error) {
+    function finish(error?: Error) {
       clearTimeout(timeout)
       clearTimeout(settling)
       child.off('error', fail)
@@ -33,8 +35,10 @@ export async function ready(child, timeoutMs = 60000, settleMs = 3000) {
       else resolve()
     }
     function fail() { finish(new Error('Listener failed to become ready')) }
-    function onMessage(message) {
-      if (message?.type === 'ready' && !settling) settling = setTimeout(finish, settleMs)
+    function onMessage(message: unknown) {
+      if (message && typeof message === 'object' && 'type' in message && message.type === 'ready' && !settling) {
+        settling = setTimeout(finish, settleMs)
+      }
     }
     child.once('error', fail)
     child.once('exit', fail)
@@ -43,7 +47,12 @@ export async function ready(child, timeoutMs = 60000, settleMs = 3000) {
   })
 }
 
-export async function switchRelease(previous, next, listener) {
+interface Listener {
+  stop(): Promise<void>
+  start(sha: string, previous?: string): Promise<void>
+}
+
+export async function switchRelease(previous: string | undefined, next: string, listener: Listener) {
   // Never have two clients competing for a Slack event.
   await listener.stop()
   try {
@@ -59,12 +68,13 @@ export async function switchRelease(previous, next, listener) {
 
 async function main() {
   process.umask(0o077)
-  if (process.getuid() === 0) throw new Error('Use an unprivileged service account')
+  const uid = process.getuid?.()
+  if (!uid) throw new Error('Use an unprivileged service account')
   const home = homedir()
   const root = join(home, '.local', 'share', 'piteser')
   const secrets = join(home, '.config', 'piteser', 'slack.env')
   const permissions = await stat(secrets)
-  if (!permissions.isFile() || permissions.uid !== process.getuid() || (permissions.mode & 0o077)) {
+  if (!permissions.isFile() || permissions.uid !== uid || (permissions.mode & 0o077)) {
     throw new Error('The Slack configuration must be private to the service account')
   }
   await mkdir(root, { recursive: true, mode: 0o700 })
@@ -77,8 +87,10 @@ async function main() {
     return
   }
 
-  let child, current, stopping = false
-  const listener = {
+  let child: ChildProcess | undefined
+  let current: string | undefined
+  let stopping = false
+  const listener: Listener = {
     async stop() {
       const active = child
       child = undefined
@@ -116,17 +128,21 @@ async function main() {
   process.once('SIGINT', shutdown)
 
   // Restore the last working release before consulting GitHub, including at boot.
-  const saved = await readFile(state, 'utf8').catch(error => {
-    if (error.code !== 'ENOENT') throw error
+  const saved = await readFile(state, 'utf8').catch((error: unknown) => {
+    if (!(error instanceof Error && 'code' in error && error.code === 'ENOENT')) throw error
   })
   if (saved) {
-    const { sha, previous } = JSON.parse(saved)
-    if (!isCommit(sha)) throw new Error('Invalid current release')
-    await listener.start(sha, previous)
+    const status: unknown = JSON.parse(saved)
+    if (!status || typeof status !== 'object' || !('sha' in status) || !isCommit(status.sha)) {
+      throw new Error('Invalid current release')
+    }
+    const previous = 'previous' in status && isCommit(status.previous) ? status.previous : undefined
+    await listener.start(status.sha, previous)
   }
 
-  let blocked, lastNotice
-  const notice = message => {
+  let blocked: string | undefined
+  let lastNotice: string | undefined
+  const notice = (message: string) => {
     if (message !== lastNotice) log(message)
     lastNotice = message
   }
@@ -139,7 +155,7 @@ async function main() {
           const previous = current
           if (await switchRelease(previous, sha, listener)) {
             blocked = undefined
-            await releases.prune([sha, previous])
+            await releases.prune(previous ? [sha, previous] : [sha])
           } else {
             blocked = sha
             notice('Rolled back ' + sha + ' to ' + previous + '. Push a fix or restart to retry.')

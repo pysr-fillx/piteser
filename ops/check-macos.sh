@@ -10,4 +10,6 @@ python3 -I ops/launchd.py > "$plist"
 plutil -lint "$plist"
 test "$(plutil -extract UserName raw -o - "$plist")" = "$(id -un)"
 test "$(plutil -extract ProgramArguments.0 raw -o - "$plist")" = "$(command -v node)"
+test "$(basename "$(plutil -extract ProgramArguments.1 raw -o - "$plist")")" = 'service.mts'
+test -f ops/service.mts
 test "$(plutil -extract Label raw -o - "$plist")" = 'io.github.piteser.bot'

@@ -21,7 +21,7 @@ plistlib.dump({
     "UserName": account.pw_name,
     "WorkingDirectory": str(state),
     "EnvironmentVariables": {"HOME": str(home), "PATH": str(pathlib.Path(node).parent) + ":/usr/bin:/bin"},
-    "ProgramArguments": [node, str(lib / "service.mjs")],
+    "ProgramArguments": [node, str(lib / "service.mts")],
     "RunAtLoad": True,
     "KeepAlive": True,
     "ThrottleInterval": 30,

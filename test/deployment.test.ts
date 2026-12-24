@@ -1,8 +1,8 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
-import { approved, checkCandidate, isCommit, releaseStore } from '../ops/releases.mjs'
-import { ready, stop, switchRelease } from '../ops/service.mjs'
+import { approved, checkCandidate, isCommit, releaseStore } from '../ops/releases.mts'
+import { ready, stop, switchRelease } from '../ops/service.mts'
 
 const sha = 'a'.repeat(40)
 const green = {
@@ -14,7 +14,9 @@ const green = {
 
 test('only a successful CI push on the exact main commit can be deployed', () => {
   assert.equal(approved(green, sha), true)
-  assert.equal(approved(undefined, sha), false)
+  for (const invalid of [undefined, null, 1, {}, { ...green, repository: null }, { ...green, head_repository: 'invalid' }]) {
+    assert.equal(approved(invalid, sha), false)
+  }
   for (const replacement of [
     { head_sha: 'b'.repeat(40) }, { event: 'pull_request' }, { event: 'workflow_dispatch' },
     { head_branch: 'feature' }, { status: 'in_progress' }, { conclusion: 'failure' },
@@ -33,7 +35,7 @@ test('invalid release paths are rejected before disk or network access', () => {
 })
 
 test('native staging installs production dependencies only after the platform checks pass', async () => {
-  const calls = []
+  const calls: string[][] = []
   const stage = '/tmp/stage'
   await checkCandidate(async (command, args, cwd) => {
     assert.equal(cwd, stage)
@@ -44,7 +46,7 @@ test('native staging installs production dependencies only after the platform ch
     ['/bin/bash', 'ops/check-macos.sh'],
     ['npm', 'ci', '--omit=dev']
   ])
-  assert.ok(calls[0].includes('--ignore-scripts') && calls[2].includes('--ignore-scripts'))
+  assert.ok(calls[0]?.includes('--ignore-scripts') && calls[2]?.includes('--ignore-scripts'))
   let attempted = 0
   await assert.rejects(checkCandidate(async program => {
     attempted++
@@ -53,7 +55,7 @@ test('native staging installs production dependencies only after the platform ch
   assert.equal(attempted, 2)
 })
 
-function child(script) {
+function child(script: string) {
   return spawn(process.execPath, ['--input-type=module', '--eval', script], {
     stdio: ['ignore', 'ignore', 'ignore', 'ipc']
   })
@@ -74,7 +76,7 @@ test('a failed handshake, a timeout or an immediate crash never marks a release 
     ['process.exit(1)', 5000],
     ['process.send({type: "booting"}); setInterval(() => {}, 1000)', 400],
     ['process.send({type: "ready"}, () => process.exit(1))', 5000]
-  ]) {
+  ] as const) {
     const worker = child(script)
     t.after(() => stop(worker))
     await assert.rejects(ready(worker, timeout, 400), /failed to become ready/)
@@ -83,11 +85,11 @@ test('a failed handshake, a timeout or an immediate crash never marks a release 
 })
 
 test('a candidate failing after launch is stopped before restoring the old service', async () => {
-  let active = 'old'
-  const steps = []
+  let active: string | undefined = 'old'
+  const steps: string[] = []
   const listener = {
     async stop() { steps.push('stop ' + active); active = undefined },
-    async start(version) {
+    async start(version: string) {
       assert.equal(active, undefined, 'overlapping Slack listeners')
       steps.push('start ' + version)
       active = version

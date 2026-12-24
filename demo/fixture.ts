@@ -3,9 +3,16 @@ export const settings = Object.freeze({
   teamId: 'TTEST', ownerId: 'UOWNER', appId: 'ATEST',
   botToken: 'xoxb-fixture', appToken: 'xapp-fixture'
 })
+export const env = {
+  SLACK_APP_ID: settings.appId, SLACK_OWNER_ID: settings.ownerId, SLACK_TEAM_ID: settings.teamId,
+  SLACK_APP_TOKEN: settings.appToken, SLACK_BOT_TOKEN: settings.botToken
+}
 export const auth = { ok: true, user_id: 'UBOT', bot_id: 'BBOT', team_id: 'TTEST' }
 export const identity = { teamId: 'TTEST', ownerId: 'UOWNER', appId: 'ATEST', botUserId: 'UBOT' }
-export function message(event = {}, overrides = {}) {
+export function message(
+  event: Record<string, unknown> & { thread_ts?: string } = {},
+  overrides: Record<string, unknown> = {},
+) {
   return {
     type: 'event_callback', team_id: 'TTEST', api_app_id: 'ATEST',
     event_id: 'Ev1', event_time: 1731000000,

@@ -12,14 +12,18 @@
   ],
   "scripts": {
     "test": "node --test",
-    "demo": "node demo/run.js",
-    "init": "node apps/bot/src/init.js",
+    "demo": "node demo/run.ts",
+    "init": "node apps/bot/src/init.ts",
     "doctor": "node --env-file-if-exists=.env src/main.js --doctor",
-    "start": "node --env-file-if-exists=.env src/main.js"
+    "start": "node --env-file-if-exists=.env src/main.js",
+    "typecheck": "tsrs --noEmit"
   },
   "devDependencies": {
     "@piteser/core": "0.1.0",
     "@piteser/slack": "0.1.0",
+    "@types/node": "24.19.5",
+    "@types/ws": "8.18.2",
+    "tsrs": "7.1.0",
     "ws": "8.23.4"
   }
 }

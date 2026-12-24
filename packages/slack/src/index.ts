@@ -1,14 +1,22 @@
 import { App, LogLevel, webApi } from '@slack/bolt'
-import { readSettings, SetupError } from './config.js'
-import { makeRouter } from './router.js'
+import { readSettings, SetupError, type SlackSettings } from './config.ts'
+import { makeRouter, type MessageHandler } from './router.ts'
 import manifest from '../../../manifest.json' with { type: 'json' }
 
-export { readSettings, SetupError }
+export { readSettings, SetupError, type SlackSettings }
+export type { MessageHandler, SlackMessage } from './router.ts'
+
+export type SlackFetch = webApi.FetchFunction
+export type ConnectorOptions = {
+  fetchImpl?: SlackFetch
+  report?: (message: string) => void
+}
+
 const required = manifest.oauth_config.scopes.bot
 
 // In live use the destination stays fixed. The demo injects an in-memory
 // Web API responder and returns a loopback WebSocket URL.
-function apiOptions(fetchImpl) {
+function apiOptions(fetchImpl: SlackFetch) {
   return {
     slackApiUrl: 'https://slack.com/api/',
     fetch: fetchImpl, timeout: 12000, logLevel: LogLevel.ERROR,
@@ -16,7 +24,7 @@ function apiOptions(fetchImpl) {
   }
 }
 
-export async function checkInstallation(settings, fetchImpl = globalThis.fetch) {
+export async function checkInstallation(settings: SlackSettings, fetchImpl: SlackFetch = globalThis.fetch) {
   const { teamId, ownerId, appId, botToken } = settings
   const api = new webApi.WebClient(botToken, apiOptions(fetchImpl))
   let auth
@@ -43,7 +51,11 @@ export async function checkInstallation(settings, fetchImpl = globalThis.fetch) 
 
 // Public boundary for any future runtime. Invoke once per Slack installation.
 // handler(message) returns text or null, synchronously or asynchronously.
-export async function createSlackConnector(settings, handler, options = {}) {
+export async function createSlackConnector(
+  settings: SlackSettings,
+  handler: MessageHandler,
+  options: ConnectorOptions = {},
+) {
   if (typeof handler !== 'function') throw new TypeError('Provide a message handler')
   const { fetchImpl = globalThis.fetch, report = console.error } = options
   const identity = await checkInstallation(settings, fetchImpl)
@@ -58,7 +70,7 @@ export async function createSlackConnector(settings, handler, options = {}) {
     const response = await app.client.chat.postMessage(reply)
     if (!response.ok) throw new Error('Slack did not confirm the reply')
   }, report)
-  const receive = async ({ body }) => { await route(body) }
+  const receive = async ({ body }: { body: unknown }) => { await route(body) }
   app.event('message', receive)
   app.event('app_mention', receive)
   app.error(async () => report('Slack event processing failed. Check your installation.'))
