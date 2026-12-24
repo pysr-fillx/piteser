@@ -19,12 +19,18 @@ const required = manifest.oauth_config.scopes.bot
 function apiOptions(fetchImpl: SlackFetch) {
   return {
     slackApiUrl: 'https://slack.com/api/',
-    fetch: fetchImpl, timeout: 12000, logLevel: LogLevel.ERROR,
-    retryConfig: { retries: 0 }, rejectRateLimitedCalls: true
+    fetch: fetchImpl,
+    timeout: 12000,
+    logLevel: LogLevel.ERROR,
+    retryConfig: { retries: 0 },
+    rejectRateLimitedCalls: true,
   }
 }
 
-export async function checkInstallation(settings: SlackSettings, fetchImpl: SlackFetch = globalThis.fetch) {
+export async function checkInstallation(
+  settings: SlackSettings,
+  fetchImpl: SlackFetch = globalThis.fetch,
+) {
   const { teamId, ownerId, appId, botToken } = settings
   const api = new webApi.WebClient(botToken, apiOptions(fetchImpl))
   let auth
@@ -40,12 +46,18 @@ export async function checkInstallation(settings: SlackSettings, fetchImpl: Slac
   if (auth.app_id && auth.app_id !== appId) throw new SetupError('Bot belongs to a different app.')
   const scopes = auth.response_metadata?.scopes
   if (Array.isArray(scopes)) {
-    const missing = required.filter(s => !scopes.includes(s))
-    if (missing.length) throw new SetupError('Reinstall with missing scopes ' + missing.join(', ') + '.')
+    const missing = required.filter((s) => !scopes.includes(s))
+    if (missing.length)
+      throw new SetupError('Reinstall with missing scopes ' + missing.join(', ') + '.')
   }
   return Object.freeze({
-    teamId, ownerId, appId, botId: auth.bot_id, botUserId: auth.user_id,
-    appVerified: auth.app_id === appId, scopesVerified: Array.isArray(scopes)
+    teamId,
+    ownerId,
+    appId,
+    botId: auth.bot_id,
+    botUserId: auth.user_id,
+    appVerified: auth.app_id === appId,
+    scopesVerified: Array.isArray(scopes),
   })
 }
 
@@ -60,22 +72,37 @@ export async function createSlackConnector(
   const { fetchImpl = globalThis.fetch, report = console.error } = options
   const identity = await checkInstallation(settings, fetchImpl)
   const app = new App({
-    token: settings.botToken, appToken: settings.appToken,
-    botId: identity.botId, botUserId: identity.botUserId,
-    socketMode: true, convoStore: false, logLevel: LogLevel.ERROR,
+    token: settings.botToken,
+    appToken: settings.appToken,
+    botId: identity.botId,
+    botUserId: identity.botUserId,
+    socketMode: true,
+    convoStore: false,
+    logLevel: LogLevel.ERROR,
     clientOptions: apiOptions(fetchImpl),
-    installerOptions: { clientOptions: { ...apiOptions(fetchImpl), retryConfig: { retries: 2 } } }
+    installerOptions: { clientOptions: { ...apiOptions(fetchImpl), retryConfig: { retries: 2 } } },
   })
-  const route = makeRouter(identity, handler, async reply => {
-    const response = await app.client.chat.postMessage(reply)
-    if (!response.ok) throw new Error('Slack did not confirm the reply')
-  }, report)
-  const receive = async ({ body }: { body: unknown }) => { await route(body) }
+  const route = makeRouter(
+    identity,
+    handler,
+    async (reply) => {
+      const response = await app.client.chat.postMessage(reply)
+      if (!response.ok) throw new Error('Slack did not confirm the reply')
+    },
+    report,
+  )
+  const receive = async ({ body }: { body: unknown }) => {
+    await route(body)
+  }
   app.event('message', receive)
   app.event('app_mention', receive)
   app.error(async () => report('Slack event processing failed. Check your installation.'))
   return Object.freeze({
-    async start() { await app.start() },
-    async stop() { await app.stop() }
+    async start() {
+      await app.start()
+    },
+    async stop() {
+      await app.stop()
+    },
   })
 }

@@ -34,11 +34,15 @@ const callback = z.object({
   event_id: id,
   team_id: id,
   api_app_id: id,
-  authorizations: z.array(z.object({
-    is_bot: z.boolean(),
-    user_id: id.nullish(),
-    team_id: id.nullish(),
-  })).optional(),
+  authorizations: z
+    .array(
+      z.object({
+        is_bot: z.boolean(),
+        user_id: id.nullish(),
+        team_id: id.nullish(),
+      }),
+    )
+    .optional(),
   event: z.object({
     type: z.enum(['message', 'app_mention']),
     user: id,
@@ -60,12 +64,18 @@ export function normalize(body: unknown, identity: Identity): SlackMessage | und
   if (!parsed.success) return
   const { teamId, ownerId, appId, botUserId, appVerified } = identity
   const { event, event_id, team_id, api_app_id, authorizations = [] } = parsed.data
-  if (!botUserId || team_id !== teamId || api_app_id !== appId ||
-      event.user !== ownerId || event.user === botUserId) return
+  if (
+    !botUserId ||
+    team_id !== teamId ||
+    api_app_id !== appId ||
+    event.user !== ownerId ||
+    event.user === botUserId
+  )
+    return
 
   // auth.test may omit app_id. In that case require a matching bot authorization.
-  const bots = authorizations.filter(a => a.is_bot)
-  const matches = bots.some(a => a.user_id === botUserId && (!a.team_id || a.team_id === teamId))
+  const bots = authorizations.filter((a) => a.is_bot)
+  const matches = bots.some((a) => a.user_id === botUserId && (!a.team_id || a.team_id === teamId))
   if (!matches && (!appVerified || bots.length > 0)) return
 
   let text = event.text
@@ -77,9 +87,14 @@ export function normalize(body: unknown, identity: Identity): SlackMessage | und
   }
   if (!text) return
   return Object.freeze({
-    id: event_id, teamId, appId, userId: event.user,
-    kind: dm ? 'dm' : 'mention', channelId: event.channel,
-    threadTs: event.thread_ts ?? event.ts, text,
+    id: event_id,
+    teamId,
+    appId,
+    userId: event.user,
+    kind: dm ? 'dm' : 'mention',
+    channelId: event.channel,
+    threadTs: event.thread_ts ?? event.ts,
+    text,
   })
 }
 
@@ -102,8 +117,12 @@ export function makeRouter(
       if (text == null) return 'ignored'
       if (typeof text !== 'string' || !text.trim()) throw new Error('Expected non-empty text')
       await send({
-        channel: channelId, thread_ts: threadTs, text, mrkdwn: false,
-        unfurl_links: false, unfurl_media: false,
+        channel: channelId,
+        thread_ts: threadTs,
+        text,
+        mrkdwn: false,
+        unfurl_links: false,
+        unfurl_media: false,
       })
       return 'sent'
     } catch {

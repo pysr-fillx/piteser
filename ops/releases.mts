@@ -23,12 +23,21 @@ export function isCommit(sha: unknown): sha is string {
 
 // Filter again on the host, including the repository identity in case of a rename.
 export function approved(run: unknown, sha: unknown) {
-  return isCommit(sha) && isRecord(run) &&
-    isRecord(run.repository) && run.repository.id === repositoryId &&
-    isRecord(run.head_repository) && run.head_repository.id === repositoryId &&
-    run.workflow_id === workflowId && run.path === '.github/workflows/ci.yml' &&
-    run.event === 'push' && run.head_branch === 'main' && run.head_sha === sha &&
-    run.status === 'completed' && run.conclusion === 'success'
+  return (
+    isCommit(sha) &&
+    isRecord(run) &&
+    isRecord(run.repository) &&
+    run.repository.id === repositoryId &&
+    isRecord(run.head_repository) &&
+    run.head_repository.id === repositoryId &&
+    run.workflow_id === workflowId &&
+    run.path === '.github/workflows/ci.yml' &&
+    run.event === 'push' &&
+    run.head_branch === 'main' &&
+    run.head_sha === sha &&
+    run.status === 'completed' &&
+    run.conclusion === 'success'
+  )
 }
 
 export async function passedCI(sha: string) {
@@ -36,14 +45,20 @@ export async function passedCI(sha: string) {
   const query = new URLSearchParams({ branch: 'main', event: 'push', head_sha: sha, per_page: '1' })
   const res = await fetch(api + '?' + query, {
     headers: { accept: 'application/vnd.github+json', 'user-agent': 'piteser-deployer' },
-    redirect: 'error', signal: AbortSignal.timeout(15000)
+    redirect: 'error',
+    signal: AbortSignal.timeout(15000),
   })
   if (!res.ok) throw new Error('GitHub Actions status unavailable')
   const body = await res.json()
   return isRecord(body) && Array.isArray(body.workflow_runs) && approved(body.workflow_runs[0], sha)
 }
 
-type RunCommand = (program: string, args: string[], cwd: string, timeout: number) => Promise<unknown>
+type RunCommand = (
+  program: string,
+  args: string[],
+  cwd: string,
+  timeout: number,
+) => Promise<unknown>
 
 // The native test process gets no Slack environment. Only verified main can
 // reach this step. Reinstall from the lock before running the release.
@@ -54,14 +69,23 @@ export async function checkCandidate(run: RunCommand, directory: string) {
   await run('npm', ['ci', '--omit=dev', ...flags], directory, 180000)
 }
 
-export function releaseStore(root: string, secrets: string, report: (message: string) => void = () => {}) {
+export function releaseStore(
+  root: string,
+  secrets: string,
+  report: (message: string) => void = () => {},
+) {
   const releases = join(root, 'releases')
   // Do not pass application credentials, interactive Git helpers or personal npm
   // settings to the checkout and install commands.
   const env = {
-    HOME: join(root, 'build-home'), PATH: dirname(process.execPath) + ':/usr/bin:/bin',
-    GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null', GIT_TERMINAL_PROMPT: '0',
-    NPM_CONFIG_USERCONFIG: '/dev/null', NPM_CONFIG_AUDIT: 'false', NPM_CONFIG_FUND: 'false'
+    HOME: join(root, 'build-home'),
+    PATH: dirname(process.execPath) + ':/usr/bin:/bin',
+    GIT_CONFIG_NOSYSTEM: '1',
+    GIT_CONFIG_GLOBAL: '/dev/null',
+    GIT_TERMINAL_PROMPT: '0',
+    NPM_CONFIG_USERCONFIG: '/dev/null',
+    NPM_CONFIG_AUDIT: 'false',
+    NPM_CONFIG_FUND: 'false',
   }
   const run = (program: string, args: string[], cwd = root, timeout = 30000) =>
     exec(program, args, { cwd, env, timeout, maxBuffer: 1024 * 1024, killSignal: 'SIGKILL' })
@@ -71,7 +95,13 @@ export function releaseStore(root: string, secrets: string, report: (message: st
   }
 
   async function latest() {
-    const { stdout } = await run('git', ['ls-remote', '--exit-code', '--refs', remote, 'refs/heads/main'])
+    const { stdout } = await run('git', [
+      'ls-remote',
+      '--exit-code',
+      '--refs',
+      remote,
+      'refs/heads/main',
+    ])
     const sha = stdout.split('\t')[0]
     if (!isCommit(sha)) throw new Error('Invalid main commit')
     return sha
@@ -79,14 +109,27 @@ export function releaseStore(root: string, secrets: string, report: (message: st
 
   async function prepare(sha: string) {
     const target = folder(sha)
-    if (!await passedCI(sha)) return false
+    if (!(await passedCI(sha))) return false
     await mkdir(releases, { recursive: true, mode: 0o700 })
     await mkdir(env.HOME, { recursive: true, mode: 0o700 })
     if (!existsSync(target)) {
       const tmp = await mkdtemp(join(releases, '.stage-'))
       try {
-        await run('git', ['clone', '--quiet', '--depth=1', '--no-tags', '--single-branch',
-          '--branch=main', remote, tmp], root, 90000)
+        await run(
+          'git',
+          [
+            'clone',
+            '--quiet',
+            '--depth=1',
+            '--no-tags',
+            '--single-branch',
+            '--branch=main',
+            remote,
+            tmp,
+          ],
+          root,
+          90000,
+        )
         const { stdout } = await run('git', ['rev-parse', 'HEAD'], tmp)
         if (stdout.trim() !== sha) return false
         await rm(join(tmp, '.git'), { recursive: true })

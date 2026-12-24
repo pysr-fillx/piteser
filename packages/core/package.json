@@ -1,7 +1,10 @@
 {
   "name": "@piteser/core",
-  "private": true,
   "version": "0.1.0",
+  "private": true,
   "type": "module",
-  "exports": "./src/index.ts"
+  "exports": "./src/index.ts",
+  "scripts": {
+    "typecheck": "tsrs --noEmit"
+  }
 }

@@ -4,13 +4,28 @@ export class SetupError extends Error {}
 
 const settings = z
   .object({
-    SLACK_TEAM_ID: z.string().trim().regex(/^T[A-Z0-9]+$/),
-    SLACK_OWNER_ID: z.string().trim().regex(/^[UW][A-Z0-9]+$/),
-    SLACK_APP_ID: z.string().trim().regex(/^A[A-Z0-9]+$/),
-    SLACK_BOT_TOKEN: z.string().trim().regex(/^xoxb-\S+$/),
-    SLACK_APP_TOKEN: z.string().trim().regex(/^xapp-\S+$/),
+    SLACK_TEAM_ID: z
+      .string()
+      .trim()
+      .regex(/^T[A-Z0-9]+$/),
+    SLACK_OWNER_ID: z
+      .string()
+      .trim()
+      .regex(/^[UW][A-Z0-9]+$/),
+    SLACK_APP_ID: z
+      .string()
+      .trim()
+      .regex(/^A[A-Z0-9]+$/),
+    SLACK_BOT_TOKEN: z
+      .string()
+      .trim()
+      .regex(/^xoxb-\S+$/),
+    SLACK_APP_TOKEN: z
+      .string()
+      .trim()
+      .regex(/^xapp-\S+$/),
   })
-  .transform(env => ({
+  .transform((env) => ({
     teamId: env.SLACK_TEAM_ID,
     ownerId: env.SLACK_OWNER_ID,
     appId: env.SLACK_APP_ID,

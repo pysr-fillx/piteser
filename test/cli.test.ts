@@ -6,11 +6,12 @@ import { join, resolve } from 'node:path'
 import { test } from 'node:test'
 import { auth, env } from '../demo/fixture.ts'
 
-test('init copies the private template once and preserves existing settings', async t => {
+test('init copies the private template once and preserves existing settings', async (t) => {
   const cwd = await mkdtemp(join(tmpdir(), 'piteser-init-'))
   t.after(() => rm(cwd, { recursive: true, force: true }))
   const config = join(cwd, '.env')
-  const init = () => execFileSync(process.execPath, [resolve('apps/bot/src/init.ts')], { cwd, env: {} })
+  const init = () =>
+    execFileSync(process.execPath, [resolve('apps/bot/src/init.ts')], { cwd, env: {} })
   init()
   assert.equal(await readFile(config, 'utf8'), await readFile('.env.example', 'utf8'))
   assert.equal((await stat(config)).mode & 0o777, 0o600)
@@ -28,9 +29,11 @@ test('the deployed doctor runs auth.test without opening a listener', () => {
       return Response.json(${JSON.stringify(auth)})
     }
   `
-  const output = execFileSync(process.execPath, [
-    '--import', 'data:text/javascript,' + encodeURIComponent(mock), 'src/main.js', '--doctor',
-  ], { env, encoding: 'utf8', timeout: 6000 })
+  const output = execFileSync(
+    process.execPath,
+    ['--import', 'data:text/javascript,' + encodeURIComponent(mock), 'src/main.js', '--doctor'],
+    { env, encoding: 'utf8', timeout: 6000 },
+  )
   assert.match(output, /verified through Slack auth.test/)
   assert.match(output, /No message sent/)
 })

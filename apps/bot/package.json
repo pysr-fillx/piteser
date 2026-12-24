@@ -1,7 +1,7 @@
 {
   "name": "@piteser/bot",
-  "private": true,
   "version": "0.1.0",
+  "private": true,
   "type": "module",
   "dependencies": {
     "@piteser/core": "0.1.0",

@@ -14,9 +14,16 @@ const socketUrl = 'ws://127.0.0.1:' + address.port
 const acks = new Set<string>()
 const posts: Record<string, string>[] = []
 let socket: WebSocket | undefined
-server.on('connection', connection => {
+server.on('connection', (connection) => {
   socket = connection
-  socket.on('message', data => acks.add(JSON.parse(data.toString()).envelope_id))
+  socket.on('message', (data) => {
+    assert.ok(Buffer.isBuffer(data))
+    const ack: unknown = JSON.parse(data.toString('utf8'))
+    assert.ok(
+      ack && typeof ack === 'object' && 'envelope_id' in ack && typeof ack.envelope_id === 'string',
+    )
+    acks.add(ack.envelope_id)
+  })
   socket.send(JSON.stringify({ type: 'hello', connection_info: { app_id: settings.appId } }))
 })
 
@@ -26,9 +33,10 @@ const fakeApi: SlackFetch = async (url, init) => {
   const method = new URL(url).pathname.split('/').at(-1)
   const credential = method === 'apps.connections.open' ? settings.appToken : settings.botToken
   assert.equal(new Headers(init.headers).get('authorization'), 'Bearer ' + credential)
-  if (method === 'auth.test') return Response.json(auth, {
-    headers: { 'x-oauth-scopes': 'app_mentions:read,chat:write,im:history' }
-  })
+  if (method === 'auth.test')
+    return Response.json(auth, {
+      headers: { 'x-oauth-scopes': 'app_mentions:read,chat:write,im:history' },
+    })
   if (method === 'apps.connections.open') {
     return Response.json({ ok: true, url: socketUrl })
   }
@@ -49,8 +57,8 @@ try {
   const cases = [
     ['Owner DM', message(), 1],
     ['Repeated delivery', message(), 1],
-    ['Another member', message({user: 'UOTHER'}, {event_id: 'Ev3'}), 1],
-    ['Owner @mention', mention, 2]
+    ['Another member', message({ user: 'UOTHER' }, { event_id: 'Ev3' }), 1],
+    ['Owner @mention', mention, 2],
   ] as const
   for (const [label, body, expected] of cases) {
     const before = posts.length
@@ -61,10 +69,14 @@ try {
     assert.equal(posts.length, expected, label)
     console.log(label.padEnd(20), before === expected ? 'No reply' : posts.at(-1)?.text)
   }
-  assert.deepEqual(posts.map(p => [p.channel, p.thread_ts]), [
-    ['DDM', message().event.ts], ['CTEST', mention.event.thread_ts]
-  ])
-  assert.ok(posts.every(p => p.text === 'Pong! Slack is connected.'))
+  assert.deepEqual(
+    posts.map((p) => [p.channel, p.thread_ts]),
+    [
+      ['DDM', message().event.ts],
+      ['CTEST', mention.event.thread_ts],
+    ],
+  )
+  assert.ok(posts.every((p) => p.text === 'Pong! Slack is connected.'))
   console.log('Passed · four acknowledgments, two correctly threaded replies, no Slack traffic.')
 } finally {
   if (connector && socket) {

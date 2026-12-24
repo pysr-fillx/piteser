@@ -14,5 +14,5 @@
     "resolveJsonModule": true,
     "checkJs": true
   },
-  "include": ["**/*.ts", "**/*.mts", "src/main.js"]
+  "include": ["**/*.ts", "**/*.mts", "src/main.js", ".husky/*.ts"]
 }

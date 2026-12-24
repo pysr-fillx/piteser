@@ -17,7 +17,11 @@ export async function stop(child: ChildProcess | undefined) {
   const exited = once(child, 'exit')
   child.kill('SIGTERM')
   const timeout = setTimeout(() => child.kill('SIGKILL'), 8000)
-  try { await exited } finally { clearTimeout(timeout) }
+  try {
+    await exited
+  } finally {
+    clearTimeout(timeout)
+  }
 }
 
 export async function ready(child: ChildProcess, timeoutMs = 60000, settleMs = 3000) {
@@ -34,9 +38,17 @@ export async function ready(child: ChildProcess, timeoutMs = 60000, settleMs = 3
       if (error) reject(error)
       else resolve()
     }
-    function fail() { finish(new Error('Listener failed to become ready')) }
+    function fail() {
+      finish(new Error('Listener failed to become ready'))
+    }
     function onMessage(message: unknown) {
-      if (message && typeof message === 'object' && 'type' in message && message.type === 'ready' && !settling) {
+      if (
+        message &&
+        typeof message === 'object' &&
+        'type' in message &&
+        message.type === 'ready' &&
+        !settling
+      ) {
         settling = setTimeout(finish, settleMs)
       }
     }
@@ -52,7 +64,11 @@ interface Listener {
   start(sha: string, previous?: string): Promise<void>
 }
 
-export async function switchRelease(previous: string | undefined, next: string, listener: Listener) {
+export async function switchRelease(
+  previous: string | undefined,
+  next: string,
+  listener: Listener,
+) {
   // Never have two clients competing for a Slack event.
   await listener.stop()
   try {
@@ -74,7 +90,7 @@ async function main() {
   const root = join(home, '.local', 'share', 'piteser')
   const secrets = join(home, '.config', 'piteser', 'slack.env')
   const permissions = await stat(secrets)
-  if (!permissions.isFile() || permissions.uid !== uid || (permissions.mode & 0o077)) {
+  if (!permissions.isFile() || permissions.uid !== uid || permissions.mode & 0o077) {
     throw new Error('The Slack configuration must be private to the service account')
   }
   await mkdir(root, { recursive: true, mode: 0o700 })
@@ -82,7 +98,7 @@ async function main() {
   const state = join(root, 'current.json')
   if (process.argv.includes('--prepare')) {
     const sha = await releases.latest()
-    if (!await releases.prepare(sha)) throw new Error('No approved release')
+    if (!(await releases.prepare(sha))) throw new Error('No approved release')
     log('Prepared ' + sha + ' and verified Slack credentials without starting a listener.')
     return
   }
@@ -100,8 +116,14 @@ async function main() {
       if (stopping || child) throw new Error('Cannot start another listener')
       const cwd = releases.folder(sha)
       child = fork(join(cwd, 'src/main.js'), [], {
-        cwd, env: { HOME: home, PATH: dirname(process.execPath) + ':/usr/bin:/bin', NODE_ENV: 'production' },
-        execArgv: ['--env-file=' + secrets], stdio: ['ignore', 'ignore', 'ignore', 'ipc']
+        cwd,
+        env: {
+          HOME: home,
+          PATH: dirname(process.execPath) + ':/usr/bin:/bin',
+          NODE_ENV: 'production',
+        },
+        execArgv: ['--env-file=' + secrets],
+        stdio: ['ignore', 'ignore', 'ignore', 'ipc'],
       })
       const active = child
       await ready(active)
@@ -116,7 +138,7 @@ async function main() {
       await rename(state + '.new', state)
       current = sha
       log('Socket Mode ready on ' + sha)
-    }
+    },
   }
   const shutdown = async () => {
     if (stopping) return
