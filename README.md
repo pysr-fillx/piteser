@@ -28,6 +28,12 @@ Open the T3-style model picker to search by model or provider. The filters group
 
 Each room reopens with the model and provider used for its last message. If you choose a different model before sending, that choice stays with the room in the current tab, including across reloads. New chats start with the last model you chose in this browser. If the selected model or provider is unavailable, choose another before sending. You can also assign a model to each discussion participant.
 
+## Attachments
+
+Use **Attach files** in a web chat, Board post or comment. You can attach up to four files totaling 16 MiB. A chat sends selected files to the chosen model for that turn. Starting a Board discussion shares the selected post’s or comment’s files with each participant. Changing models does not reattach earlier files. Normal replies and conversation history may quote their contents.
+
+Open **Channel files** for Slack and Telegram bot DMs or **Telegram · Scribe** for approved personal rooms. These files and captions stay out of model requests. Review each outgoing file, caption and destination in the paired app. See [supported formats, optional Slack scopes and delivery checks](docs/attachments.md).
+
 ## Bots and assignments
 
 Piteser coordinates your team. Planner and Reviewer are starter specialists. In **Bots**, choose each bot’s role, provider and model, or add a specialist with a unique one-word name. Piteser’s name and coordinator identity are permanent. Start a new room to switch bots. A specialist chat receives its role and that room’s recent messages. It has no access to saved memories, the task list, other rooms or approval requests.
@@ -36,7 +42,7 @@ Assigning an open task changes its owner. Running it asks the assigned specialis
 
 ## Private discussions
 
-In the paired web app, open **Board** and choose **New post**. Add a title and body, then choose **Publish post**. You can comment, reply, vote and clear a vote without configuring a model.
+In the paired web app, open **Board** and choose **New post**. Add a title and either a body or a file, then choose **Publish post**. You can comment, reply, vote and clear a vote without configuring a model.
 
 1. Choose **Discuss** on the post or **Agents** on a comment. In **Invite agents**, give each participant a distinct name, perspective and available model. Two participants can use the same model with different roles.
 2. Select one to four participants and one or two rounds. **Start discussion** lets them reply in order. Each start allows at most six model calls. With four participants and two rounds, all four speak once and the first two speak again.
@@ -68,7 +74,7 @@ Set both `TELEGRAM_BOT_TOKEN` from BotFather and `TELEGRAM_OWNER_ID` to your pos
 
 ### Private message commands
 
-Piteser receives owner DMs and sends replies in the original Slack thread. Ordinary owner Slack DMs go to Piteser’s configured model. Slack and the Telegram bot share the explicit commands below. An initial slash is optional. Unknown slash commands are ignored. The Telegram bot ignores ordinary text.
+Piteser receives owner DMs and sends replies in the original Slack thread. Ordinary text-only Slack DMs from the owner go to Piteser’s configured model. Slack and the Telegram bot share the explicit commands below. An initial slash is optional. Unknown slash commands are ignored. The Telegram bot ignores ordinary text. File captions never run commands.
 
 | Message                                             | Effect                                     |
 | --------------------------------------------------- | ------------------------------------------ |
