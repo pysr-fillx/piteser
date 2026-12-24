@@ -1,0 +1,11 @@
+{
+  "name": "@piteser/slack",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": "./src/index.ts",
+  "dependencies": {
+    "@slack/bolt": "5.2.1",
+    "zod": "4.6.7"
+  }
+}
