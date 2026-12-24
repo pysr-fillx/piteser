@@ -1,6 +1,7 @@
 /// <reference types="@prebuilt-tdlib/types" />
 import type { Client } from 'tdl'
 import type * as Td from 'tdlib-types'
+import { media, TelegramFiles } from './files.ts'
 import {
   ScribeError,
   type Account,
@@ -8,6 +9,7 @@ import {
   type Message,
   type RoomInfo,
   type TelegramClient,
+  type TelegramFile,
 } from './types.ts'
 
 export async function bounded<T>(request: Promise<T>, timeout = 15000) {
@@ -83,9 +85,11 @@ export class NativeAccount implements TelegramClient {
   private readonly waiting = new Map<string, (delivery: Delivery) => void>()
   private readonly early = new Map<string, Delivery>()
   private readonly sending = new Map<string, number>()
+  private readonly files: TelegramFiles
 
   constructor(client: Client, timeout = 30000) {
     this.client = client
+    this.files = new TelegramFiles(client, bounded)
     this.timeout = timeout
     client.on('update', (event) => this.update(event))
   }
@@ -99,6 +103,14 @@ export class NativeAccount implements TelegramClient {
 
   private update(event: Td.Update) {
     if (this.closing) return
+    if (event._ === 'updateFileGenerationStart') {
+      void this.files.generate(event)
+      return
+    }
+    if (event._ === 'updateFileGenerationStop') {
+      this.files.stop(event.generation_id)
+      return
+    }
     if (
       event._ === 'updateAuthorizationState' &&
       event.authorization_state._ !== 'authorizationStateReady'
@@ -110,7 +122,7 @@ export class NativeAccount implements TelegramClient {
       event._ === 'updateNewMessage' &&
       this.owner &&
       !event.message.is_outgoing &&
-      event.message.content._ === 'messageText' &&
+      (event.message.content._ === 'messageText' || Boolean(media(event.message))) &&
       supported(event.message, String(event.message.chat_id))
     ) {
       this.changed?.(this.owner, String(event.message.chat_id))
@@ -130,6 +142,7 @@ export class NativeAccount implements TelegramClient {
   }
 
   private interrupt() {
+    this.files.interrupt()
     for (const finish of this.waiting.values()) finish({ status: 'unknown' })
     this.waiting.clear()
     this.early.clear()
@@ -235,7 +248,10 @@ export class NativeAccount implements TelegramClient {
   }
 
   private async text(m: Td.message, roomId: string): Promise<Message | undefined> {
-    if (!this.owner || !supported(m, roomId) || m.content._ !== 'messageText') return
+    if (!this.owner || !supported(m, roomId)) return
+    const file = media(m)
+    const text = m.content._ === 'messageText' ? m.content.text.text : file?.caption
+    if (text === undefined) return
     let sender = 'Group'
     if (m.sender_id._ === 'messageSenderUser') {
       sender =
@@ -247,12 +263,13 @@ export class NativeAccount implements TelegramClient {
     }
     return {
       id: String(m.id),
-      text: m.content.text.text,
+      text,
+      ...(file ? { attachment: file.metadata } : {}),
       sender,
       outgoing: m.is_outgoing,
       createdAt: m.date * 1000,
       editedAt: m.edit_date * 1000,
-      eligible: authorship(m, this.owner),
+      eligible: !file && authorship(m, this.owner),
     }
   }
 
@@ -291,6 +308,22 @@ export class NativeAccount implements TelegramClient {
     return this.text(m, roomId)
   }
 
+  async download(roomId: string, id: string) {
+    const owner = this.owner
+    const message = await bounded(
+      this.client.invoke({ _: 'getMessage', chat_id: Number(roomId), message_id: Number(id) }),
+    )
+    if (
+      !owner ||
+      this.closing ||
+      this.owner !== owner ||
+      String(message.id) !== id ||
+      !supported(message, roomId)
+    )
+      throw new ScribeError('This attachment is unavailable.', 403)
+    return this.files.download(message)
+  }
+
   async view(roomId: string, ids: string[]) {
     await bounded(
       this.client.invoke({
@@ -303,10 +336,16 @@ export class NativeAccount implements TelegramClient {
     )
   }
 
-  async send(roomId: string, text: string, replyTo?: string): Promise<Delivery> {
+  async send(
+    roomId: string,
+    text: string,
+    replyTo?: string,
+    file?: TelegramFile,
+  ): Promise<Delivery> {
     const owner = this.owner
     if (!owner || this.closing) return { status: 'failed' }
     this.sending.set(roomId, (this.sending.get(roomId) ?? 0) + 1)
+    const upload = file ? this.files.prepare(file) : undefined
     let key = ''
     try {
       const result = await bounded(
@@ -318,12 +357,18 @@ export class NativeAccount implements TelegramClient {
                 reply_to: { _: 'inputMessageReplyToMessage' as const, message_id: Number(replyTo) },
               }
             : {}),
-          input_message_content: {
-            _: 'inputMessageText',
-            text: { _: 'formattedText', text, entities: [] },
-            link_preview_options: { _: 'linkPreviewOptions', is_disabled: true },
-            clear_draft: false,
-          },
+          input_message_content: upload
+            ? {
+                _: 'inputMessageDocument',
+                document: upload.document,
+                caption: { _: 'formattedText', text, entities: [] },
+              }
+            : {
+                _: 'inputMessageText',
+                text: { _: 'formattedText', text, entities: [] },
+                link_preview_options: { _: 'linkPreviewOptions', is_disabled: true },
+                clear_draft: false,
+              },
         }),
         this.timeout,
       )
@@ -347,6 +392,7 @@ export class NativeAccount implements TelegramClient {
             : 'unknown',
       }
     } finally {
+      upload?.clear()
       this.waiting.delete(key)
       this.early.delete(key)
       const left = (this.sending.get(roomId) ?? 1) - 1
