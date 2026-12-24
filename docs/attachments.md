@@ -11,7 +11,7 @@ Pair the [web app](../README.md) first. Use **Attach files** in a chat, post or 
 
 ## File choices
 
-- Choose JPEG, PNG, static WebP, PDF, UTF-8 plain text, Markdown or CSV. On iPhone, export a JPEG or PNG copy of HEIC photos first. Use a matching extension and a simple file name up to 150 characters.
+- Choose JPEG, PNG, static WebP, PDF, UTF-8 plain text, Markdown or CSV. On iPhone, try **Choose photos** first. Photos can supply a JPEG copy. If the picker returns HEIC or HEIF, export the photo as JPEG or PNG and choose it from Files. Use a matching extension and a simple file name up to 150 characters.
 - Each file can be up to 8 MiB. Text, Markdown and CSV have a 128 KiB limit. Chat and Board accept up to four files totaling 16 MiB per message. The server checks the declared type, size and file structure. Only validated images can display inline. Download other files only from people you trust.
 - In chat, choose a model that supports every attachment. For Board, check the selected post or comment before inviting agents. Each selected model must support the files. Changing models does not reattach earlier files. Replies and subsequent conversation history can quote file contents, including after a model change. No model is substituted automatically.
 - New workspace uploads are private to their paired device until a message or post claims them. Abandoned uploads expire after one hour. Committed files are available across paired devices and are removed with their chat or post. Keep the application directory private.
