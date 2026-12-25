@@ -168,6 +168,26 @@
   .room-preview {
     font-size: 13px;
   }
+  .brief-header {
+    display: flex;
+    flex: none;
+    min-height: 56px;
+    align-items: center;
+    width: min(100%, 932px);
+    padding-inline: clamp(16px, 4.5vw, 24px);
+    margin-inline: auto;
+  }
+  .brief-header time {
+    display: flex;
+  }
+  @container (width < 25rem) {
+    .brief-header time {
+      display: none;
+    }
+    .brief-header button:first-child {
+      margin-right: auto;
+    }
+  }
   .desk {
     container-type: inline-size;
   }
@@ -345,7 +365,7 @@
   }
   /* Center a single pane on portrait foldables. */
   @media (min-width: 550px) and (max-width: 759px) {
-    #root > main {
+    #root > main:not(.home) {
       margin-inline: auto;
       max-width: 620px;
     }
@@ -440,6 +460,8 @@
     }
   }
   .primary-nav button {
+    padding-inline: 0;
+    min-width: 0;
     flex-direction: column;
     gap: 4px;
     height: 56px;
@@ -449,7 +471,7 @@
   @media (min-width: 550px) and (max-width: 759px) {
     main > .primary-nav {
       margin: 8px auto 10px;
-      width: min(400px, 100% - 24px);
+      width: min(560px, 100% - 24px);
       padding: 5px;
       border: 1px solid var(--border);
       border-radius: 28px;
@@ -467,11 +489,17 @@
       }
     }
   }
-  :root[data-low-height] main .sidebar:has(input[type='search']) > header,
-  :root[data-low-height] main:has(.sidebar input[type='search']) > .primary-nav {
+  /* A short landscape display still needs navigation when the keyboard closes. */
+  :root[data-low-height] main section[aria-label='Channel activity'] > :is(h1, p),
+  :root[data-low-height][data-keyboard]
+    main
+    section[aria-label='Channel activity']
+    > [role='group'],
+  :root[data-low-height][data-keyboard] main:has(input[type='search']) > .primary-nav,
+  :root[data-low-height][data-keyboard] main .sidebar:has(input[type='search']) > header {
     display: none;
   }
-  :root[data-low-height] .desk {
+  :root[data-low-height][data-keyboard] .desk {
     & > header,
     & .route-warning,
     & .start-inner > :is(.hero-orb, h2, .suggestions) {

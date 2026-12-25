@@ -1,0 +1,246 @@
+import { useState } from 'react'
+import { useQuery } from '@tanstack/react-query'
+import {
+  ChevronLeft,
+  ChevronRight,
+  History,
+  LockKeyhole,
+  MessageSquare,
+  Paperclip,
+  Search,
+  Send,
+  Trash2,
+} from 'lucide-react'
+import type { ThreadSummary, Workspace } from '@piteser/core'
+import { Button, cn } from '@piteser/ui'
+import { api } from './api.ts'
+import { Conversation } from './chat.tsx'
+import { type Edit } from './sidebar.tsx'
+import { sourceLabel, type Dispatch, type Tool } from './tools.tsx'
+
+type Props = {
+  state: Workspace
+  selected: ThreadSummary | undefined
+  select: (id: string) => void
+  edit: (value: Edit) => void
+  discuss: (text: string) => void
+  dispatch: Dispatch
+  open: (value: Tool) => void
+  draft: string | undefined
+}
+
+const filters = ['All', 'Slack', 'Telegram'] as const
+const time = new Intl.DateTimeFormat(undefined, {
+  month: 'short',
+  day: 'numeric',
+  hour: 'numeric',
+  minute: '2-digit',
+})
+
+function quote(text: string) {
+  // Bound the formatted excerpt, including the extra prefixes on blank lines.
+  const formatted = '> ' + text.replaceAll('\n', '\n> ')
+  return formatted.length > 4000 ? formatted.slice(0, 3999).toWellFormed() + '…' : formatted
+}
+
+function ChannelHistory({
+  selected,
+  state,
+  select,
+  dispatch,
+  discuss,
+  open,
+  edit,
+  draft,
+}: Props & { selected: ThreadSummary }) {
+  const label = sourceLabel[selected.source]
+  const thread = useQuery({
+    queryKey: ['thread', selected.id],
+    queryFn: () => api.thread(selected.id),
+  })
+  const turn = thread.data?.turns.at(-1)
+  // The prompt is a visible, editable quotation in a *new web chat*. The
+  // private composer never binds a reply to a transport conversation ID.
+  const question =
+    draft ||
+    (turn && turn.status !== 'running' && !selected.running
+      ? [
+          'Help me follow up on this ' + label + ' exchange.',
+          turn.prompt && 'Message\n' + quote(turn.prompt),
+          turn.reply && 'Piteser\n' + quote(turn.reply),
+        ]
+          .filter(Boolean)
+          .join('\n\n')
+      : '')
+  return (
+    <>
+      <header className="reading-column flex min-h-14 shrink-0 items-center gap-1">
+        <Button
+          aria-label="Back to activity"
+          size="icon"
+          variant="ghost"
+          onClick={() => select('')}
+        >
+          <ChevronLeft className="size-6" />
+        </Button>
+        <h1 className="min-w-0 flex-1 truncate text-base font-semibold">{label} history</h1>
+        <Button
+          size="icon"
+          variant="ghost"
+          aria-label="Channel files"
+          title="Channel files"
+          onClick={() => open('channel-files')}
+        >
+          <Paperclip className="size-[19px]" />
+        </Button>
+        <Button
+          size="icon"
+          variant="ghost"
+          aria-label="Delete saved exchange"
+          title="Delete saved exchange"
+          disabled={selected.running}
+          onClick={() => edit({ action: 'delete', room: selected })}
+        >
+          <Trash2 className="size-[18px]" />
+        </Button>
+      </header>
+      <Conversation
+        key={selected.id}
+        state={state}
+        threadId={selected.id}
+        botId={selected.botId ?? 'piteser'}
+        turns={thread.data?.turns}
+        live={undefined}
+        dispatch={dispatch}
+        retry={thread.isError ? () => void thread.refetch() : undefined}
+      />
+      <div className="reading-column mb-2 flex shrink-0 flex-wrap items-center justify-between gap-2 border-t pt-2">
+        <p className="min-w-28 flex-1 text-xs leading-relaxed text-muted-foreground">
+          {draft
+            ? 'You have an unsent draft from before the update.'
+            : 'Opens a draft. Nothing is sent to ' + label + '.'}
+        </p>
+        <Button
+          variant="secondary"
+          className="h-11 rounded-full"
+          disabled={!question || (!draft && (thread.isError || thread.isFetching))}
+          onClick={() => discuss(question)}
+        >
+          <LockKeyhole /> {draft ? 'Resume privately' : 'Discuss privately'}
+        </Button>
+      </div>
+    </>
+  )
+}
+
+export function Activity(props: Props) {
+  const { state, selected, select } = props
+  const [filter, setFilter] = useState<(typeof filters)[number]>('All')
+  const [search, setSearch] = useState('')
+  if (selected) return <ChannelHistory {...props} selected={selected} />
+  const query = search.trim().toLowerCase()
+  const channels = state.threads.filter((item) => item.source !== 'web')
+  const visible = channels
+    .filter((item) => {
+      const label = sourceLabel[item.source]
+      return (
+        (filter === 'All' || label === filter) &&
+        [item.title, item.latestPrompt, item.preview, label].some((value) =>
+          value?.toLowerCase().includes(query),
+        )
+      )
+    })
+    .sort((a, b) => b.updatedAt - a.updatedAt)
+  return (
+    <section aria-label="Channel activity" className="reading-column flex min-h-0 flex-1 flex-col">
+      <h1 className="pt-3 text-[28px] font-semibold tracking-[-.04em]">Activity</h1>
+      <p className="mt-1 text-sm leading-relaxed text-muted-foreground">
+        Your Slack and Telegram bot exchanges, separate from private chats.
+      </p>
+      <div
+        role="group"
+        aria-label="Filter activity"
+        className="my-3 flex shrink-0 items-center gap-1"
+      >
+        {filters.map((value) => (
+          <Button
+            key={value}
+            className="h-11 rounded-full px-3.5"
+            variant={value === filter ? 'secondary' : 'ghost'}
+            aria-pressed={filter === value}
+            onClick={() => setFilter(value)}
+          >
+            {value}
+          </Button>
+        ))}
+      </div>
+      {channels.length > 0 && (
+        <div className="relative mb-2">
+          <Search className="pointer-events-none absolute top-3 left-3 size-5 text-muted-foreground" />
+          <input
+            aria-label="Search activity"
+            type="search"
+            className="field h-11 pl-10"
+            value={search}
+            onChange={(event) => setSearch(event.target.value)}
+            placeholder="Search activity"
+          />
+        </div>
+      )}
+      <div className="min-h-0 flex-1 divide-y overflow-y-auto overscroll-contain pb-3">
+        {!visible.length && (
+          <div
+            role="status"
+            className="flex flex-col items-center gap-2 py-8 text-center text-sm text-muted-foreground"
+          >
+            <History className="size-6" />
+            {query
+              ? 'No matching exchanges.'
+              : filter === 'All'
+                ? 'No channel activity yet.'
+                : 'No ' + filter + ' activity yet.'}
+          </div>
+        )}
+        {visible.map((item) => {
+          const label = sourceLabel[item.source]
+          const subject = item.latestPrompt || item.title
+          const slack = item.source === 'slack'
+          const Icon = slack ? MessageSquare : Send
+          return (
+            <button
+              type="button"
+              key={item.id}
+              className="flex w-full items-center gap-3 py-3 text-left hover:bg-secondary"
+              onClick={() => select(item.id)}
+              aria-label={'Open ' + label + ' activity ' + subject}
+            >
+              <span
+                className={cn(
+                  'grid size-10 shrink-0 place-items-center rounded-full',
+                  slack
+                    ? 'bg-fuchsia-500/10 text-fuchsia-700 dark:text-fuchsia-300'
+                    : 'bg-sky-500/10 text-sky-700 dark:text-sky-300',
+                )}
+              >
+                <Icon className="size-[18px]" />
+              </span>
+              <span className="min-w-0 flex-1">
+                <span className="flex flex-wrap items-center justify-between gap-x-1 text-xs text-muted-foreground">
+                  <span>{label}</span>
+                  <time dateTime={new Date(item.updatedAt).toISOString()}>
+                    {time.format(item.updatedAt)}
+                  </time>
+                </span>
+                <span className="mt-1 block truncate text-[15px] font-medium">{subject}</span>
+                <span className="block truncate text-sm text-muted-foreground">
+                  {item.running ? 'Working…' : item.preview}
+                </span>
+              </span>
+              <ChevronRight className="size-4 shrink-0 text-muted-foreground" />
+            </button>
+          )
+        })}
+      </div>
+    </section>
+  )
+}

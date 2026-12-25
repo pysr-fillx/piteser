@@ -1,6 +1,8 @@
 import { useState, type ReactNode } from 'react'
 import {
   ArrowRight,
+  History,
+  Sunrise,
   Blocks,
   ChevronRight,
   ClipboardCheck,
@@ -23,15 +25,17 @@ import type { ThreadSummary, Workspace } from '@piteser/core'
 import { Button, cn, Menu, Panel } from '@piteser/ui'
 import { Orb } from './welcome.tsx'
 import { BotAvatar, BotShortcuts, botDraft, coordinator } from './bots.tsx'
-import { type Dispatch, type Tool, tools, sourceLabel } from './tools.tsx'
+import { type Dispatch, type Tool, tools } from './tools.tsx'
 
-export type Section = 'rooms' | 'board' | 'tools'
+export type Section = 'brief' | 'chats' | 'activity' | 'board' | 'tools'
 export type Edit = { action: 'rename' | 'delete'; room: ThreadSummary }
 type Open = (tool: Tool) => void
 type Actions = { edit: (edit: Edit) => void; dispatch: Dispatch }
 
 const sections = [
-  { id: 'rooms', label: 'Rooms', icon: MessagesSquare },
+  { id: 'brief', label: 'Briefing', icon: Sunrise },
+  { id: 'chats', label: 'Chats', icon: MessagesSquare },
+  { id: 'activity', label: 'Activity', icon: History },
   { id: 'board', label: 'Board', icon: LayoutList },
   { id: 'tools', label: 'Tools', icon: Blocks },
 ] as const
@@ -48,7 +52,7 @@ export function PrimaryNav({
   return (
     <nav
       aria-label="Primary"
-      className="primary-nav grid shrink-0 grid-cols-3 border-t px-3 py-1.5"
+      className="primary-nav grid shrink-0 grid-cols-5 border-t px-1 py-1.5"
     >
       {sections.map(({ id, label, icon: Icon }) => (
         <Button
@@ -60,7 +64,7 @@ export function PrimaryNav({
         >
           <span className="relative">
             <Icon className="size-[21px]" />
-            {id === 'tools' && pending > 0 && (
+            {id === 'brief' && pending > 0 && (
               <span
                 aria-hidden
                 className="absolute -top-0.5 -right-1 size-2 rounded-full bg-amber-500"
@@ -106,12 +110,12 @@ export function RoomMenu({ room, edit, dispatch }: Actions & { room: ThreadSumma
       }
       items={[
         {
-          label: room.pinned ? 'Unpin room' : 'Pin room',
+          label: room.pinned ? 'Unpin chat' : 'Pin chat',
           icon: room.pinned ? <PinOff /> : <Pin />,
           onSelect: () => void dispatch({ type: 'thread.pin', id: room.id, pinned: !room.pinned }),
         },
         {
-          label: 'Rename room',
+          label: 'Rename chat',
           icon: <Pencil />,
           onSelect: () => edit({ action: 'rename', room }),
         },
@@ -156,7 +160,7 @@ export function EditRoom({
     } else setBusy(false)
   }
   return (
-    <Panel title={rename ? 'Rename room' : 'Delete this chat?'} close={close}>
+    <Panel title={rename ? 'Rename chat' : 'Delete this chat?'} close={close}>
       <form
         onSubmit={(e) => {
           e.preventDefault()
@@ -166,7 +170,7 @@ export function EditRoom({
       >
         {rename ? (
           <input
-            aria-label="Room name"
+            aria-label="Chat name"
             className="field h-12"
             value={name}
             maxLength={80}
@@ -177,6 +181,7 @@ export function EditRoom({
           <p className="text-sm leading-relaxed text-muted-foreground">
             This deletes <strong>{room.title}</strong>, its review history and any memories Piteser
             learned here on all devices. Tasks and memories you saved or edited are kept.
+            {room.source !== 'web' && ' The original channel messages are kept.'}
           </p>
         )}
         <div className="flex gap-2">
@@ -238,15 +243,12 @@ export function Sidebar({
   const names = new Map(state.bots.map((b) => [b.id, b.name]))
   const recipient = (room: ThreadSummary) =>
     names.get(room.botId ?? coordinator) ?? room.botName ?? 'Removed bot'
-  const rooms = state.threads
+  const chats = state.threads.filter((room) => room.source === 'web')
+  const rooms = chats
     .filter((room) =>
-      [
-        room.title,
-        room.preview,
-        recipient(room),
-        room.source !== 'web' ? sourceLabel[room.source] : '',
-        drafts[room.id],
-      ].some((item) => item?.toLowerCase().includes(query)),
+      [room.title, room.preview, recipient(room), drafts[room.id]].some((item) =>
+        item?.toLowerCase().includes(query),
+      ),
     )
     .toSorted((a, b) => b.updatedAt - a.updatedAt)
   const grouped = [
@@ -254,16 +256,16 @@ export function Sidebar({
     { label: 'Recent', items: rooms.filter((room) => !room.pinned) },
   ]
   const pendingDrafts = state.bots.filter((b) => drafts[botDraft(b.id)]?.trim())
-  const empty = !state.threads.length && !pendingDrafts.length
+  const empty = !chats.length && !pendingDrafts.length
   const results = pendingDrafts.filter((b) =>
     ('new chat ' + b.name + ' ' + drafts[botDraft(b.id)]).toLowerCase().includes(query),
   )
   return (
-    <aside className="sidebar flex min-h-0 flex-col" aria-label="Chat rooms">
+    <aside className="sidebar flex min-h-0 flex-col" aria-label="Private chats">
       <header className="flex shrink-0 items-center gap-1 px-3 py-2">
         {!compact && <Orb className="ml-1 size-7" />}
         {compact ? (
-          <h1 className="mr-auto ml-2 text-[30px] font-semibold tracking-[-.04em]">Rooms</h1>
+          <h1 className="mr-auto ml-2 text-[30px] font-semibold tracking-[-.04em]">Chats</h1>
         ) : (
           <span className="mr-auto ml-1 text-[19px] font-semibold tracking-tight">Piteser</span>
         )}
@@ -291,7 +293,7 @@ export function Sidebar({
       </header>
       {!compact && (
         <div className="flex items-center justify-between px-4 pt-2 pb-3">
-          <h2 className="text-2xl font-semibold tracking-tight">Rooms</h2>
+          <h2 className="text-2xl font-semibold tracking-tight">Chats</h2>
           <Button className="h-10 rounded-full" onClick={() => begin(coordinator)}>
             <SquarePen />
             New chat
@@ -304,8 +306,8 @@ export function Sidebar({
           <input
             className="h-11 w-full rounded-2xl bg-secondary pr-3 pl-10 text-sm placeholder:text-muted-foreground"
             type="search"
-            aria-label="Search rooms"
-            placeholder="Search rooms"
+            aria-label="Search chats"
+            placeholder="Search chats"
             value={filter}
             onChange={(e) => set(e.target.value)}
           />
@@ -341,7 +343,7 @@ export function Sidebar({
               className="flex flex-col items-center gap-3 px-2 py-8 text-center text-sm text-muted-foreground"
             >
               <SearchX />
-              No rooms found.
+              No chats found.
             </p>
           )
         )}
@@ -386,7 +388,7 @@ export function Sidebar({
                         type="button"
                         className="flex min-w-0 flex-1 items-center gap-2.5 rounded-2xl py-3 pl-2 text-left"
                         onClick={() => select(room.id)}
-                        aria-label={'Open room ' + room.title}
+                        aria-label={'Open chat ' + room.title}
                         aria-current={selected ? 'page' : undefined}
                       >
                         <BotAvatar
@@ -408,7 +410,6 @@ export function Sidebar({
                           </span>
                           <span className="room-preview mt-0.5 block truncate text-muted-foreground">
                             <span className="font-medium">{recipient(room)} · </span>
-                            {room.source !== 'web' && <span>{sourceLabel[room.source]} · </span>}
                             {unsent ? (
                               <>
                                 <span className="font-medium text-destructive">Draft · </span>

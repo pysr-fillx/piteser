@@ -20,13 +20,24 @@ For an installed iPhone app, first open your **HTTPS** site in Safari. Open the 
 - The app checks for updates on launch, on return to the foreground and every five minutes while visible. Settings shows the build and **Check for updates**. **Update now** reloads the app and restores the active chat and drafts. **Later** keeps your current version open. No reinstall is needed.
 - Only the app shell is available offline. Private API responses bypass the service worker cache. The app briefly uses tab-local storage to carry drafts through an explicit update. A failed shell download leaves the previous build usable.
 
-## Rooms and models
+## Your private briefing
 
-Each room keeps a conversation and its latest reply preview. Use the room menu to **Pin** a room for quick access or **Rename** it. Wait for any active reply to finish before changing the room. Names and pins are saved on the server and shared across paired devices.
+Piteser opens with a live briefing on a new visit. Use the field at the bottom to start a private chat with Piteser. Tap **+** to attach files, pick a model or open more tools. Tap the **Piteser** menu to switch work. **Board** and **Tools** are also available in the header.
+
+- **Decisions** shows approvals, reports that need your judgment and failed assignments. Open a request to see its exact instructions, recipient and available actions. **Discuss** puts a question in your private composer for you to edit. If you already have a draft, Piteser asks before adding to it.
+- **Following up** shows open tasks, active assignments and running searches. A finished report waits for your review until you mark the task done. **Handled** shows completed tasks, successful searches and approved memory saves. The lists update while you work.
+- **Chats** contains your private conversations and specialist drafts. Use the chat menu to pin or rename a chat while idle. Names and pins sync across paired devices. Up to three shortcuts appear on the briefing.
+- **Activity** keeps Slack and Telegram bot exchanges out of private chat history. Filter by channel, open an exchange or review its files. **Discuss privately** stages an editable excerpt in a separate Piteser chat. Sending the draft goes to your selected model. It never posts a reply to the channel. Personal Telegram access and individual sends still go through **Tools → Telegram · Scribe**.
+
+An update from the old Rooms view opens the briefing. Existing private chats and drafts stay available. An open channel exchange reopens in Activity, where **Resume privately** recovers its unsent draft. Go to **Tools → Settings** for updates and notification preferences.
+
+## Models and replies
 
 Open the T3-style model picker to search by model or provider. The filters group models by family, such as OpenAI or Anthropic. Search for `cod` or `codeo` to distinguish providers offering the same model. Select a star to add or remove a model and provider pair from **Favorites** in this browser.
 
-Each room reopens with the model and provider used for its last message. If you choose a different model before sending, that choice stays with the room in the current tab, including across reloads. New chats start with the last model you chose in this browser. If the selected model or provider is unavailable, choose another before sending. You can also assign a model to each discussion participant.
+Each private chat reopens with the model and provider used for its last message. If you choose a different model before sending, that choice stays with the chat in the current tab, including across reloads. New chats start with the last model you chose in this browser. If the selected model or provider is unavailable, choose another before sending. You can also assign a model to each discussion participant.
+
+Replies format as they stream. When the answer finishes, HTTPS links become active and you can copy the original reply or an individual code block. Wide tables and code scroll horizontally inside the answer.
 
 ## Attachments
 
@@ -36,7 +47,7 @@ Open **Channel files** for Slack and Telegram bot DMs or **Telegram · Scribe** 
 
 ## Bots and assignments
 
-Piteser coordinates your team. Planner and Reviewer are starter specialists. In **Bots**, choose each bot’s role, provider and model, or add a specialist with a unique one-word name. Piteser’s name and coordinator identity are permanent. Start a new room to switch bots. A specialist chat receives its role and that room’s recent messages. It has no access to saved memories, the task list, other rooms or approval requests.
+Piteser coordinates your team. Planner and Reviewer are starter specialists. In **Bots**, choose each bot’s role, provider and model, or add a specialist with a unique one-word name. Piteser’s name and coordinator identity are permanent. Start a new chat to switch bots. A specialist receives its role and recent messages from that chat. It has no access to saved memories, the task list, other chats or approval requests.
 
 Assigning an open task changes its owner. Running it asks the assigned specialist for one bounded report using only its role and the task title. Piteser saves the report in **Tasks**, where you can review it, reassign the task or mark it done. Stop active work before changing the task. A failed or interrupted run requires an explicit retry. Each task keeps its latest run and up to three previous reports or attempts with the original specialist and model.
 

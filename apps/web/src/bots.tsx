@@ -179,7 +179,7 @@ function BotEditor({ state, dispatch, close, existing }: Props & { existing: Bot
     return (
       <Panel key="remove" title="Remove this bot?" close={() => remove(false)}>
         <p className="text-sm leading-relaxed text-muted-foreground">
-          Existing rooms with <strong>{existing.name}</strong> become read-only. Past task reports
+          Existing chats with <strong>{existing.name}</strong> become read-only. Past task reports
           are kept.
         </p>
         <div className="mt-5 flex gap-2">
@@ -325,7 +325,7 @@ export function Bots({
       <p className="mb-3 text-sm leading-relaxed text-muted-foreground">
         {manage
           ? 'Piteser is your Slack coordinator. Chat directly with a specialist here, or assign work in Tasks.'
-          : 'Each room belongs to one bot. Switching keeps your draft with its recipient.'}
+          : 'Each chat belongs to one bot. Switching keeps your draft with its recipient.'}
       </p>
       {state.bots.map((item) => (
         <div key={item.id} className="flex items-center gap-1 border-t py-1">
