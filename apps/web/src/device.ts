@@ -120,7 +120,20 @@ export function useViewport() {
       // folds, while the document and CSS viewport still fit the cover.
       const valid = viewport.height > 0 && Number.isFinite(viewport.height)
       if (valid && viewport.scale !== 1) return
-      const height = valid ? viewport.height : root.clientHeight
+      // Unfolding the Duo with its keyboard open can leave visualViewport
+      // reporting the keyboard's height reduction even after a rotation.
+      // Trust the resting window only when both layout measurements agree.
+      // The physical screen may still describe the cover or include a status bar.
+      const resting =
+        installed &&
+        !editor() &&
+        viewport.offsetTop === 0 &&
+        viewport.width === root.clientWidth &&
+        window.innerHeight === root.clientHeight
+      const height =
+        !valid || (resting && viewport.height < root.clientHeight)
+          ? root.clientHeight
+          : viewport.height
       const top =
         valid && (!installed || editor()) && Number.isFinite(viewport.offsetTop)
           ? Math.max(0, viewport.offsetTop)

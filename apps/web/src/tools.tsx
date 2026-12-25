@@ -319,19 +319,19 @@ function Settings({ state, appearance }: { state: Workspace; appearance: Appeara
       <section>
         <h3 className="section-label mb-2">Personal data</h3>
         <p className="text-sm leading-relaxed text-muted-foreground">
-          Piteser stores your rooms, bots, Board, tasks, memories and approvals on your server.
+          Piteser stores your chats, bots, Board, tasks, memories and approvals on your server.
           Connected app results stay out of model requests.
         </p>
         <p className="mt-2 text-sm leading-relaxed text-muted-foreground">
-          <strong>Chats with Piteser.</strong> A room’s model receives recent messages, saved
+          <strong>Chats with Piteser.</strong> Your chosen model receives recent messages, saved
           memories and open tasks.
         </p>
         <p className="mt-2 text-sm leading-relaxed text-muted-foreground">
-          <strong>Specialists.</strong> Each bot receives its role and its own room history.
+          <strong>Specialists.</strong> Each bot receives its role and its own chat history.
           Assigned work includes only the task title and the specialist’s role.
         </p>
         <p className="mt-2 text-sm leading-relaxed text-muted-foreground">
-          Agents invited to the Board receive the post and relevant comments. Your rooms, tasks and
+          Agents invited to the Board receive the post and relevant comments. Your chats, tasks and
           memories stay private from those agents.
         </p>
       </section>

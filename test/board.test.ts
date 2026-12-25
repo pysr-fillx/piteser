@@ -5,7 +5,13 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { Agent, AgentError, Store, type Models, type Notice } from '@piteser/agent'
-import { command, type ChatContext, type Command, type Participant } from '@piteser/core'
+import {
+  command,
+  threadSummary,
+  type ChatContext,
+  type Command,
+  type Participant,
+} from '@piteser/core'
 
 const id = 'topic'
 const selection = { provider: 'cod', model: 'local' } as const
@@ -422,6 +428,8 @@ test(
     assert.equal(summary.pinned, true)
     assert.equal(summary.preview, 'Answer ' + 'x'.repeat(113))
     assert.equal('turns' in summary, false)
+    // A legacy Slack thread can end with a private web prompt.
+    assert.equal('latestPrompt' in summary, false)
     await assert.rejects(
       agent.run({ ...query, runId: 'failure' }, 'web', () => {}),
       status(502),
@@ -431,6 +439,66 @@ test(
     assert.equal(agent.snapshot().threads[0]?.pinned, false)
   },
 )
+
+test('channel summaries show only the latest bounded request alongside the original title and reply', async (t) => {
+  const { agent, store } = fixture(t)
+  const title = 'Original channel title'
+  const legacy = {
+    id,
+    title,
+    source: 'slack',
+    preview: 'Older reply',
+    updatedAt: 1,
+    running: false,
+    turns: [
+      {
+        ...selection,
+        id: 'old',
+        prompt: 'A\t\nprevious   request',
+        reply: 'Older reply',
+        status: 'completed',
+        createdAt: 1,
+      },
+    ],
+  } as const
+  // Directly load an existing projection without a new column or event receipt.
+  store.db
+    .prepare("INSERT INTO entities VALUES ('thread', ?, ?, 0)")
+    .run(id, JSON.stringify(legacy))
+  const original = store.summaries()[0]!
+  assert.equal(original.latestPrompt, 'A previous request')
+  assert.equal(original.preview, legacy.preview)
+  assert.deepEqual(store.read('thread', id), legacy)
+  assert.equal(store.revision, 0)
+
+  const prompt = 'Q\n\n' + 'x'.repeat(117) + '😀' + 'omitted'
+  const ask = { ...selection, threadId: id, runId: 'next', prompt }
+  const pending = agent.run(ask, 'slack', () => {})
+  const expected = 'Q ' + 'x'.repeat(117) + '\uFFFD'
+  assert.equal(store.summaries()[0]?.latestPrompt, expected)
+  await pending
+  const current = agent.snapshot().threads[0]!
+  assert.equal(current.latestPrompt, expected)
+  assert.equal(current.title, title)
+  assert.equal(current.preview, 'A reply')
+  assert.equal('turns' in current, false)
+  assert.equal('latestPrompt' in store.read('thread', id)!, false)
+  assert.equal(
+    threadSummary.safeParse({ ...current, latestPrompt: 'x'.repeat(121) }).success,
+    false,
+  )
+
+  for (const source of ['web', 'telegram'] as const) {
+    await agent.run(
+      { ...ask, threadId: source, runId: 'same', prompt: source + ' note' },
+      source,
+      () => {},
+    )
+  }
+  const [telegram, web] = agent.snapshot().threads
+  assert.equal(telegram?.latestPrompt, 'telegram note')
+  assert.equal('latestPrompt' in web!, false)
+})
 
 test(
   'posts and model names have explicit bounds and every planned reply must fit the branch',

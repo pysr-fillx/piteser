@@ -14,8 +14,7 @@ async function open(page: Page, app: Fixture) {
   await page.getByLabel('One-time code').fill(app.code())
   await button(page, 'Connect device').click()
   await page.getByRole('button', { name: /Not now|Continue/ }).click()
-  if (await page.evaluate(() => matchMedia('(max-width: 759px)').matches))
-    await button(page, 'New chat').click()
+  await button(page, 'New chat').click()
   await expect(composer(page)).toBeVisible()
   await expect
     .poll(() => page.evaluate(() => navigator.serviceWorker.controller?.state))
@@ -161,7 +160,7 @@ test('a missing update asset leaves the current shell and draft usable', async (
   const current = await open(page, app)
   const draft = 'Keep this draft'
   await composer(page).fill(draft)
-  await button(page, 'Back to Rooms').click()
+  await button(page, 'Back to chats').click()
   await button(page, 'Settings').click()
   await rm(join(app.build, 'icon-192.png'))
   await publish(app.build, current)

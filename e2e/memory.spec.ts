@@ -216,7 +216,7 @@ test.describe('Review past chats', () => {
     await expect(dialog).toContainText('No new memories found.')
     await button(page, 'Cancel').click()
     await button(page, 'Close').click()
-    await button(page, 'Open room product').click()
+    await button(page, 'Open chat product').click()
     await button(page, 'Saved to memory').click()
     await expect(button(page, 'Forget Harbor is our app.')).toBeVisible()
     await button(page, 'Start a new chat').click()

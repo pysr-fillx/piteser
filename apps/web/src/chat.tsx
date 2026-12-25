@@ -1,6 +1,7 @@
 import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { ArrowDown, ArrowUp, ChevronDown, Check, Copy, Plus, Square, Paperclip } from 'lucide-react'
+import { ArrowDown, ArrowUp, ChevronDown, Ellipsis, Plus, Square, X } from 'lucide-react'
 import {
+  promptLimit,
   type Ask,
   type Attachment,
   type Memory,
@@ -11,12 +12,16 @@ import {
 } from '@piteser/core'
 import { Button, cn, Menu } from '@piteser/ui'
 import { ApprovalCard, tools, type Dispatch, type Tool } from './tools.tsx'
+import { CopyButton } from './copy-button.tsx'
+import { ios } from './device.ts'
 import { Loading, Orb } from './welcome.tsx'
 import { BotAvatar, coordinator } from './bots.tsx'
 import { MemoryReceipt } from './memory.tsx'
 import { Attachments, FileButton, SelectedFiles, type FileDraft } from './attachments.tsx'
+import './conversation.css'
 
-const Markdown = lazy(() => import('./markdown.tsx'))
+const loadMarkdown = () => import('./markdown.tsx')
+const Markdown = lazy(loadMarkdown)
 
 function fitDraft(node: HTMLTextAreaElement) {
   node.style.height = 'auto'
@@ -38,10 +43,10 @@ export function Composer({
   prompt,
   setPrompt,
   files,
-  channel,
+  brief = false,
 }: {
+  brief?: boolean
   files: FileDraft
-  channel: boolean
   name: string
   prompt: string
   setPrompt: (text: string) => void
@@ -55,8 +60,11 @@ export function Composer({
   compact: boolean
 }) {
   const input = useRef<HTMLTextAreaElement>(null)
+  const [expanded, expand] = useState(false)
+  const tooLong = prompt.length > promptLimit
   const ready = Boolean(
     (prompt.trim() || files.files.length) &&
+    !tooLong &&
     selection &&
     !running &&
     !files.busy &&
@@ -64,8 +72,10 @@ export function Composer({
   )
   function submit() {
     if (!ready) return
+    // Start fetching the formatter while the model prepares its first token.
+    void loadMarkdown().catch(() => {})
     send(prompt.trim())
-    if (compact) input.current?.blur()
+    if (compact || ios || matchMedia('(pointer: coarse)').matches) input.current?.blur()
     else input.current?.focus()
   }
   useLayoutEffect(() => {
@@ -91,115 +101,159 @@ export function Composer({
     }
   }, [])
 
+  const field = (
+    <textarea
+      value={prompt}
+      readOnly={files.busy}
+      maxLength={promptLimit}
+      aria-invalid={tooLong}
+      rows={1}
+      ref={input}
+      aria-label={'Message ' + name}
+      onChange={(event) => setPrompt(event.currentTarget.value)}
+      placeholder={
+        !selection
+          ? 'Choose a model to start'
+          : brief
+            ? 'Ask Piteser privately…'
+            : 'Message ' + name + '…'
+      }
+      className="block w-full resize-none border-none bg-transparent px-2 pt-1 pb-2 leading-6 outline-none placeholder:text-muted-foreground"
+      onKeyDown={(e) => {
+        if (e.key !== 'Enter' || e.shiftKey || e.altKey || e.nativeEvent.isComposing) return
+        const touch = ios || matchMedia('(pointer: coarse)').matches
+        if (e.metaKey || e.ctrlKey || (!compact && !touch)) {
+          e.preventDefault()
+          submit()
+        }
+      }}
+    />
+  )
+  const actions = (
+    <>
+      <Menu
+        trigger={
+          <Button
+            type="button"
+            variant={brief ? 'ghost' : 'outline'}
+            className="rounded-full shadow-none"
+            size="icon"
+            aria-label={brief ? 'More tools' : 'Quick actions'}
+          >
+            {brief ? <Ellipsis /> : <Plus className="size-5" />}
+          </Button>
+        }
+        items={tools.map(({ label, icon: Icon, key }) => ({
+          label,
+          icon: <Icon />,
+          onSelect: () => open(key),
+        }))}
+      />
+      <FileButton draft={files} switchModel={() => open('models')} />
+      <Button
+        type="button"
+        variant="ghost"
+        className="h-11 min-w-0 shrink gap-1.5 rounded-full px-2.5 text-[13px]"
+        onClick={() => open('models')}
+        aria-label="Choose a model"
+      >
+        <Orb
+          className={cn(
+            'size-[18px]',
+            provider?.id === 'claude' && 'hue-rotate-145',
+            provider?.id === 'codeo' && 'hue-rotate-310',
+          )}
+        />
+        <span className="truncate">
+          {provider && selection ? provider.label + ' · ' + selection.model : 'Choose a model'}
+        </span>
+        <ChevronDown className="size-3.5 text-muted-foreground" />
+      </Button>
+    </>
+  )
+  const submitButton = running ? (
+    <Button
+      type="button"
+      onClick={stop}
+      size="icon"
+      className="composer-send ml-auto"
+      aria-label="Stop reply"
+    >
+      <Square className="size-4 fill-current" />
+    </Button>
+  ) : (
+    <Button
+      type="submit"
+      onPointerDown={(event) => {
+        // A tap must submit before Safari dismisses the keyboard and
+        // moves this button out from under the user's finger.
+        if (document.activeElement === input.current) event.preventDefault()
+      }}
+      disabled={!ready}
+      size="icon"
+      className="composer-send ml-auto disabled:opacity-30"
+      aria-label="Send message"
+    >
+      <ArrowUp className="size-[22px]" strokeWidth={2.4} />
+    </Button>
+  )
   return (
     <form
-      className="composer"
+      className={cn('composer', brief && 'brief-composer')}
       onSubmit={(e) => {
         e.preventDefault()
         submit()
       }}
     >
       <SelectedFiles draft={files} />
+      {tooLong && (
+        <p role="alert" className="basis-full px-2 text-sm text-destructive">
+          Shorten this draft by {prompt.length - promptLimit} characters to send.
+        </p>
+      )}
       {unavailable && (
         <p role="status" className="route-warning mb-2 px-2 text-sm text-destructive">
           {unavailable} is unavailable. Choose another model to send.
         </p>
       )}
-      <textarea
-        value={prompt}
-        readOnly={files.busy}
-        maxLength={16000}
-        rows={1}
-        ref={input}
-        aria-label={'Message ' + name}
-        onChange={(event) => setPrompt(event.currentTarget.value)}
-        placeholder={selection ? 'Message ' + name + '…' : 'Choose a model to start'}
-        className="block w-full resize-none border-none bg-transparent px-2 pt-1 pb-2 leading-6 outline-none placeholder:text-muted-foreground"
-        onKeyDown={(e) => {
-          if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing && !compact) {
-            e.preventDefault()
-            submit()
-          }
-        }}
-      />
-      <div className="mt-1 flex items-center gap-1">
-        <Menu
-          trigger={
+      {brief ? (
+        <>
+          <Button
+            type="button"
+            size="icon"
+            variant="ghost"
+            aria-label="Quick actions"
+            aria-expanded={expanded}
+            onClick={() => expand(!expanded)}
+          >
+            {expanded ? <X className="size-5" /> : <Plus className="size-5" />}
+          </Button>
+          {expanded ? (
+            <section aria-label="Message options" className="brief-options">
+              {actions}
+            </section>
+          ) : !selection ? (
             <Button
               type="button"
-              variant="outline"
-              className="rounded-full shadow-none"
-              size="icon"
-              aria-label="Quick actions"
+              variant="ghost"
+              className="brief-options h-11"
+              onClick={() => open('models')}
             >
-              <Plus className="size-5" />
+              Choose a model
             </Button>
-          }
-          items={tools.map(({ label, icon: Icon, key }) => ({
-            label,
-            icon: <Icon />,
-            onSelect: () => open(key),
-          }))}
-        />
-        {channel ? (
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon"
-            aria-label="Channel files"
-            onClick={() => open('channel-files')}
-          >
-            <Paperclip className="size-[19px]" />
-          </Button>
-        ) : (
-          <FileButton draft={files} switchModel={() => open('models')} />
-        )}
-        <Button
-          type="button"
-          variant="ghost"
-          className="min-w-0 shrink gap-1.5 rounded-full px-2.5 text-[13px]"
-          onClick={() => open('models')}
-          aria-label="Choose a model"
-        >
-          <Orb
-            className={cn(
-              'size-[18px]',
-              provider?.id === 'claude' && 'hue-rotate-145',
-              provider?.id === 'codeo' && 'hue-rotate-310',
-            )}
-          />
-          <span className="truncate">
-            {provider && selection ? provider.label + ' · ' + selection.model : 'Choose a model'}
-          </span>
-          <ChevronDown className="size-3.5 text-muted-foreground" />
-        </Button>
-        {running ? (
-          <Button
-            type="button"
-            onClick={stop}
-            size="icon"
-            className="ml-auto"
-            aria-label="Stop reply"
-          >
-            <Square className="size-4 fill-current" />
-          </Button>
-        ) : (
-          <Button
-            type="submit"
-            onPointerDown={(event) => {
-              // A tap must submit before Safari dismisses the keyboard and
-              // moves this button out from under the user's finger.
-              if (document.activeElement === input.current) event.preventDefault()
-            }}
-            disabled={!ready}
-            size="icon"
-            className="ml-auto disabled:opacity-30"
-            aria-label="Send message"
-          >
-            <ArrowUp className="size-[22px]" strokeWidth={2.4} />
-          </Button>
-        )}
-      </div>
+          ) : null}
+          {field}
+          {submitButton}
+        </>
+      ) : (
+        <>
+          {field}
+          <div className="mt-1 flex items-center gap-1">
+            {actions}
+            {submitButton}
+          </div>
+        </>
+      )}
     </form>
   )
 }
@@ -234,29 +288,6 @@ export function Suggestions({ open }: { open: (key: Tool) => void }) {
   )
 }
 
-function CopyButton({ text }: { text: string }) {
-  const [copied, set] = useState(false)
-  return (
-    <Button
-      className="text-muted-foreground"
-      variant="ghost"
-      size="icon"
-      aria-label={copied ? 'Copied' : 'Copy reply'}
-      onClick={() => {
-        void navigator.clipboard
-          .writeText(text)
-          .then(() => {
-            set(true)
-            setTimeout(() => set(false), 1500)
-          })
-          .catch(() => {})
-      }}
-    >
-      {copied ? <Check /> : <Copy className="size-3.5" />}
-    </Button>
-  )
-}
-
 export type Streaming = Ask & {
   reply: string
   createdAt: number
@@ -282,6 +313,9 @@ export function Conversation({
   retry: (() => void) | undefined
 }) {
   const pane = useRef<HTMLDivElement>(null)
+  // A queued resize can run after a scroll event but before React commits
+  // the Latest button. Stop following immediately when the reader scrolls up.
+  const reading = useRef(false)
   const [scrolled, setScrolled] = useState(false)
   // Link receipts from the current provenance. Reviewing a previous message
   // must not rewrite that conversation or move it to the top of the inbox.
@@ -307,60 +341,74 @@ export function Conversation({
   function bottom() {
     if (pane.current) pane.current.scrollTop = pane.current.scrollHeight
   }
+  function follow() {
+    if (!reading.current) bottom()
+  }
   useLayoutEffect(() => {
-    if (!scrolled) bottom()
+    follow()
   }, [last?.reply, last?.status, last?.id, scrolled, turns])
   useEffect(() => {
     const target = pane.current?.firstElementChild
-    if (!target || scrolled) return
-    const observer = new ResizeObserver(bottom)
+    if (!target) return
+    const observer = new ResizeObserver(follow)
     observer.observe(target)
     if (pane.current) observer.observe(pane.current)
     return () => observer.disconnect()
-  }, [scrolled, Boolean(last)])
+  }, [Boolean(last)])
   if (!last) return <Loading {...(retry ? { retry } : {})} />
   return (
     <div className="relative min-h-0 flex-1">
       <div
         className="h-full overflow-y-auto overscroll-contain"
+        role="region"
+        aria-label="Conversation"
         ref={pane}
         onScroll={(event) => {
           const { scrollTop, scrollHeight, clientHeight } = event.currentTarget
-          setScrolled(scrollHeight - scrollTop - clientHeight > 80)
+          reading.current = scrollHeight - scrollTop - clientHeight > 80
+          setScrolled(reading.current)
         }}
       >
-        <div className="reading-column space-y-6 pt-3 pb-4">
+        <div className="reading-column space-y-5 pt-3 pb-4">
           {messages.map((turn) => {
             const receipt = receipts.get(turn.id)
             const approval = state.approvals.find((a) => a.id === turn.approvalId)
             const provider = state.providers.find((p) => p.id === turn.provider)
+            const route = (provider?.label ?? turn.provider) + ' · ' + turn.model
+            const streaming = turn.status === 'running'
             return (
-              <article key={turn.id} className="space-y-5">
+              <article key={turn.id} className="chat-turn">
                 {turn.prompt && (
-                  <p className="ml-auto w-fit max-w-[84%] rounded-[22px] rounded-br-md bg-secondary px-4 py-2.5 text-base leading-relaxed whitespace-pre-wrap">
+                  <p className="ml-auto w-fit max-w-[84%] rounded-[20px] rounded-br-md bg-secondary px-3.5 py-2 text-base leading-6 whitespace-pre-wrap">
                     {turn.prompt}
                   </p>
                 )}
                 {turn.attachments && (
-                  <div className="ml-auto w-full max-w-[min(92%,340px)]">
+                  <div className="ml-auto w-full max-w-[min(92%,340px)] pt-1.5">
                     <Attachments items={turn.attachments} />
                   </div>
                 )}
                 <div>
-                  <div className="mb-2 flex items-center gap-2 text-sm font-semibold">
+                  <div className="mt-2 -mr-2 flex min-h-11 items-center gap-2 text-sm font-semibold">
                     <BotAvatar
                       id={botId}
                       name={turn.botName ?? 'Piteser'}
-                      className="size-6 text-xs"
+                      className="size-5 text-xs"
                     />
                     <span className="max-w-[48%] truncate">
                       {turn.botName ?? (botId === coordinator ? 'Piteser' : 'Specialist')}
                     </span>
-                    <span className="min-w-0 truncate text-xs font-normal text-muted-foreground">
-                      {provider?.label} · {turn.model}
+                    <span
+                      title={route}
+                      className="min-w-0 flex-1 truncate text-xs font-normal text-muted-foreground"
+                    >
+                      {route}
                     </span>
+                    {turn.status === 'completed' && !approval && (
+                      <CopyButton text={turn.reply} label="Copy reply" />
+                    )}
                   </div>
-                  {turn.status === 'running' && !turn.reply ? (
+                  {streaming && !turn.reply ? (
                     <div
                       className="flex items-center gap-2 py-2 text-sm text-muted-foreground"
                       role="status"
@@ -370,18 +418,19 @@ export function Conversation({
                     </div>
                   ) : approval ? (
                     <ApprovalCard item={approval} state={state} dispatch={dispatch} />
-                  ) : turn.status === 'completed' ? (
-                    <div className="prose">
-                      <Suspense fallback={<p className="whitespace-pre-wrap">{turn.reply}</p>}>
-                        <Markdown text={turn.reply} />
-                      </Suspense>
-                      <div className="-ml-3 mt-2 flex flex-wrap items-center">
-                        <CopyButton text={turn.reply} />
-                        {botId === coordinator && state.automaticMemory !== undefined && receipt ? (
-                          <MemoryReceipt turnId={turn.id} items={receipt} dispatch={dispatch} />
-                        ) : null}
+                  ) : streaming || turn.status === 'completed' ? (
+                    <>
+                      <div className="prose" aria-busy={streaming}>
+                        <Suspense fallback={<p className="whitespace-pre-wrap">{turn.reply}</p>}>
+                          <Markdown text={turn.reply} streaming={streaming} />
+                        </Suspense>
                       </div>
-                    </div>
+                      {botId === coordinator && state.automaticMemory !== undefined && receipt && (
+                        <div className="-ml-3 flex flex-wrap items-center">
+                          <MemoryReceipt turnId={turn.id} items={receipt} dispatch={dispatch} />
+                        </div>
+                      )}
+                    </>
                   ) : (
                     <p
                       className={cn(

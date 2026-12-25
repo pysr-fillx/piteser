@@ -2,9 +2,16 @@ import './validation.ts'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { useQuery, QueryClientProvider } from '@tanstack/react-query'
-import { ChevronDown, ChevronLeft, PanelLeftOpen, SquarePen, WifiOff } from 'lucide-react'
+import { ChevronDown, ChevronLeft, PanelLeftOpen, SquarePen, Sunrise, WifiOff } from 'lucide-react'
 import { RunRejected } from '@piteser/ag-ui'
-import { id as roomId, model, type Command, type Model, type Workspace } from '@piteser/core'
+import {
+  id as chatId,
+  model,
+  promptLimit,
+  type Command,
+  type Model,
+  type Workspace,
+} from '@piteser/core'
 import { z } from 'zod'
 import { Button, cn, Panel } from '@piteser/ui'
 import { api, queries, refresh, clearWorkspace } from './api.ts'
@@ -22,6 +29,8 @@ import {
   type Edit,
   type Section,
 } from './sidebar.tsx'
+import { Home } from './home.tsx'
+import { Activity } from './activity.tsx'
 import { Board } from './board.tsx'
 import { useFiles } from './attachments.tsx'
 import { discardUploads } from './file-transfer.ts'
@@ -132,8 +141,8 @@ function Connected({ appearance }: { appearance: Appearance }) {
 const draftId = z
   .string()
   .startsWith('@')
-  .refine((value) => roomId.safeParse(value.slice(1)).success)
-const roomModels = z.array(z.tuple([z.union([roomId, draftId]), model]))
+  .refine((value) => chatId.safeParse(value.slice(1)).success)
+const roomModels = z.array(z.tuple([z.union([chatId, draftId]), model]))
 function pendingRoomModels() {
   try {
     const data = roomModels.safeParse(JSON.parse(sessionStorage.getItem('room-models') ?? '[]'))
@@ -216,6 +225,9 @@ function useRoomModel(
     else sessionStorage.removeItem('room-models')
   }, [active, saved?.provider, saved?.model, pending, state.threads, state.bots])
   function restoreChoice(next: Model) {
+    // New Piteser drafts read the device preference directly. An override
+    // for the empty key would shadow later choices after a rejected run.
+    if (!key) return
     update((previous) => (previous.has(key) ? previous : new Map(previous).set(key, next)))
   }
   return { bot, provider, selection, unavailable, choose, clearChoice, restoreChoice }
@@ -223,10 +235,28 @@ function useRoomModel(
 
 type View = Section | 'chat'
 
-function lastView(compact: boolean): View {
+function restore(state: Workspace) {
   const saved = sessionStorage.getItem('view')
-  if (saved === 'rooms' || saved === 'chat' || saved === 'board' || saved === 'tools') return saved
-  return compact && !sessionStorage.getItem('thread') ? 'rooms' : 'chat'
+  const threadId = sessionStorage.getItem('thread')
+  const old = state.threads.find((item) => item.id === threadId)
+  const channel = old && old.source !== 'web'
+  // A legacy Rooms screen becomes a briefing. An explicitly opened channel
+  // stays readable after OTA, but can no longer be a private send target.
+  const view: View =
+    saved === 'chat' && channel
+      ? 'activity'
+      : saved === 'chats' ||
+          saved === 'chat' ||
+          saved === 'activity' ||
+          saved === 'board' ||
+          saved === 'tools'
+        ? saved
+        : 'brief'
+  return {
+    view,
+    chat: old?.source === 'web' ? old.id : '',
+    activity: channel ? old.id : (sessionStorage.getItem('activity-thread') ?? ''),
+  }
 }
 
 function Desk({
@@ -243,14 +273,28 @@ function Desk({
   const compact = useMedia('(max-width: 759px)')
   const inlineComposer = useMedia('(min-width: 550px)')
   const [collapsed, collapse] = useState(false)
-  const [view, setView] = useState<View>(() => lastView(compact))
+  const [initial] = useState(() => restore(state))
+  const [view, setView] = useState<View>(initial.view)
+  const briefing = view === 'brief'
+  const [channelId, showChannel] = useState(initial.activity)
+  const channel = state.threads.find((item) => item.id === channelId && item.source !== 'web')
+  const [discussion, confirmDiscussion] = useState('')
   const [tool, open] = useState<Tool | null>(null)
   const [edit, setEdit] = useState<Edit | null>(null)
   const [boardKey, resetBoard] = useState(0)
   const [notice, notify] = useState('')
-  const [active, setActive] = useState(() => sessionStorage.getItem('thread') ?? '')
+  const [selected, setActive] = useState(initial.chat)
+  useEffect(() => {
+    // Migrate sessions that used the same slot for web and channel threads.
+    if (!initial.chat && initial.activity) {
+      sessionStorage.removeItem('thread')
+      sessionStorage.setItem('activity-thread', initial.activity)
+      sessionStorage.setItem('view', initial.view)
+    }
+  }, [initial])
+  const active = briefing ? '' : selected
   const [newBot, setNewBot] = useState(
-    () => roomId.safeParse(sessionStorage.getItem('chat-bot')).data ?? coordinator,
+    () => chatId.safeParse(sessionStorage.getItem('chat-bot')).data ?? coordinator,
   )
   const [drafts, setDrafts] = useDrafts()
   // A late rejection must not replace a newer draft or follow the owner
@@ -259,7 +303,7 @@ function Desk({
   const [runs, setRuns] = useState<Record<string, Streaming>>({})
   const connection = useRef(new AbortController())
   const pending = state.approvals.filter((item) => item.status === 'pending').length
-  const summary = state.threads.find((t) => t.id === active)
+  const summary = state.threads.find((t) => t.id === active && t.source === 'web')
   const live = runs[active]
   const thread = useQuery({
     queryKey: ['thread', active],
@@ -269,18 +313,22 @@ function Desk({
   const last = summary ? thread.data?.turns.at(-1) : undefined
   const runId = live?.runId ?? (last?.status === 'running' ? last.id : undefined)
   const empty = !summary && !live
-  const botId = empty ? newBot : (summary?.botId ?? live?.botId ?? coordinator)
+  const botId = briefing
+    ? coordinator
+    : empty
+      ? newBot
+      : (summary?.botId ?? live?.botId ?? coordinator)
   const draft = summary ? active : botDraft(botId)
   const { bot, provider, selection, unavailable, choose, clearChoice, restoreChoice } =
     useRoomModel(state, active, botId, last, live, empty)
   const name = bot?.name ?? summary?.botName ?? live?.botName ?? 'Removed bot'
-  const sidebar = !compact && !collapsed
-  const chat = view === 'chat' || (!compact && view === 'rooms')
+  const sidebar = !briefing && !compact && !collapsed
+  const chat = view === 'chat' || (!compact && view === 'chats')
   const files = useFiles(
     draft,
     selection ? (provider?.attachmentTypes?.[selection.model] ?? []) : [],
     undefined,
-    [chat, paused, botId, selection?.provider, selection?.model].join(':'),
+    [chat || briefing, paused, botId, selection?.provider, selection?.model].join(':'),
     () => recoverable.current.delete(draft),
   )
   const previews = { ...drafts }
@@ -298,27 +346,69 @@ function Desk({
       previews[id] = items.map((item) => item.name).join(', ')
   }
   const navigate = useCallback((next: View) => {
+    if (next === 'chats') collapse(false)
     setView(next)
     sessionStorage.setItem('view', next)
     open(null)
   }, [])
+  const activity = useCallback(
+    (id: string) => {
+      showChannel(id)
+      if (id) sessionStorage.setItem('activity-thread', id)
+      else sessionStorage.removeItem('activity-thread')
+      navigate('activity')
+    },
+    [navigate],
+  )
   const select = useCallback(
     (id: string) => {
+      const item = queries.getQueryData<Workspace>(['workspace'])?.threads.find((t) => t.id === id)
+      if (item && item.source !== 'web') {
+        activity(id)
+        return
+      }
       setActive(id)
       sessionStorage.setItem('thread', id)
       navigate('chat')
     },
-    [navigate],
+    [navigate, activity],
   )
   function begin(id: string) {
     setNewBot(id)
     sessionStorage.setItem('chat-bot', id)
     select('')
   }
+  function startDiscussion(text: string) {
+    const key = botDraft(coordinator)
+    recoverable.current.delete(key)
+    setDrafts((previous) => {
+      const next = { ...previous, [key]: text }
+      if (view === 'activity' && channel && previous[channel.id]) delete next[channel.id]
+      return next
+    })
+    confirmDiscussion('')
+    begin(coordinator)
+  }
+  function discuss(text: string) {
+    // Discuss stages a private prompt. Never send automatically or silently
+    // merge it with the owner's existing draft or staged attachments.
+    if (previews[botDraft(coordinator)]?.trim()) confirmDiscussion(text)
+    else startDiscussion(text)
+  }
+  const combined = [drafts[botDraft(coordinator)], discussion].filter(Boolean).join('\n\n')
+  function section(next: Section) {
+    if (next === 'activity') activity('')
+    else if (next === 'chats' && !compact) {
+      // In split view the private chat is already on screen. Keep it open
+      // when folding the device, even if we returned through another tab.
+      collapse(false)
+      navigate('chat')
+    } else navigate(next)
+  }
   function openChatTool(key: Tool) {
-    // The split view can show both Rooms and the chat. Remember which pane
+    // The split view can show both the sidebar and the chat. Remember which pane
     // is being used if the device folds while a chat panel is open.
-    if (view === 'rooms') navigate('chat')
+    if (view === 'chats') navigate('chat')
     open(key)
   }
   useEffect(() => {
@@ -332,7 +422,10 @@ function Desk({
   }, [notice])
   useEffect(() => {
     const activate = async (target: string) => {
-      if (target === 'approvals') open('approvals')
+      if (target === 'approvals') {
+        if (document.querySelector('[role="dialog"]')) notify('A request needs your review.')
+        else open('approvals')
+      }
       if (target === 'board') {
         // A notification must not unmount an editor with unsaved input.
         if (document.querySelector('[role="dialog"]')) {
@@ -345,7 +438,13 @@ function Desk({
       }
       if (target === 'latest') {
         await refresh()
-        select(queries.getQueryData<Workspace>(['workspace'])?.threads[0]?.id ?? '')
+        if (document.querySelector('[role="dialog"]')) {
+          notify('A new reply is ready.')
+          return
+        }
+        const items = queries.getQueryData<Workspace>(['workspace'])?.threads ?? []
+        const latest = items.toSorted((a, b) => b.updatedAt - a.updatedAt)[0]
+        if (latest) select(latest.id)
       }
     }
     if (location.hash) {
@@ -389,7 +488,11 @@ function Desk({
       createdAt: Date.now(),
       ...(attachments.length ? { attachments } : {}),
     }
-    if (attachments.length) recoverable.current.set(draft, request.runId)
+    recoverable.current.set(draft, request.runId)
+    if (briefing) {
+      setNewBot(coordinator)
+      sessionStorage.setItem('chat-bot', coordinator)
+    }
     files.forget()
     setDrafts((previous) => ({ ...previous, [draft]: '' }))
     if (empty && !bot.coordinator) clearChoice(bot.id)
@@ -417,7 +520,7 @@ function Desk({
           latest?.bots.some((item) => item.id === botId) &&
           (empty || latest.threads.some((item) => item.id === draft))
         ) {
-          files.restore()
+          if (attachments.length) files.restore()
           setDrafts((previous) => ({ ...previous, [draft]: drafts[draft] ?? '' }))
           restoreChoice(selection)
         }
@@ -443,22 +546,19 @@ function Desk({
       delete next[id]
       return next
     })
-    if (active === id) {
+    if (id === channelId) activity('')
+    if (selected === id) {
       setNewBot(coordinator)
       sessionStorage.removeItem('chat-bot')
       setActive('')
       sessionStorage.removeItem('thread')
-      if (compact && chat) navigate('rooms')
+      if (compact && chat) navigate('chats')
     }
   }
   const primary = (
-    <PrimaryNav
-      section={chat ? 'rooms' : view}
-      pending={pending}
-      navigate={(section) => navigate(section === 'rooms' && !compact ? 'chat' : section)}
-    />
+    <PrimaryNav section={view === 'chat' ? 'chats' : view} pending={pending} navigate={section} />
   )
-  const rooms = (
+  const chats = (
     <Sidebar
       state={state}
       active={chat ? active : ''}
@@ -479,12 +579,12 @@ function Desk({
     <Composer
       key={draft}
       files={files}
-      channel={!!summary && summary.source !== 'web'}
+      brief={briefing}
       name={name}
       prompt={drafts[draft] ?? ''}
       setPrompt={(text) => {
         recoverable.current.delete(draft)
-        if (view === 'rooms') navigate('chat')
+        if (view === 'chats') navigate('chat')
         setDrafts((previous) => ({ ...previous, [draft]: text }))
       }}
       provider={provider}
@@ -500,7 +600,7 @@ function Desk({
     />
   ) : (
     <div className="rounded-2xl bg-secondary p-4 text-sm">
-      <p role="status">This bot was removed. You can still read this room.</p>
+      <p role="status">This bot was removed. You can still read this chat.</p>
       {drafts[draft] && <p className="mt-2 whitespace-pre-wrap">{drafts[draft]}</p>}
       {files.files.length > 0 && (
         <Button variant="outline" onClick={() => files.forget()}>
@@ -512,23 +612,29 @@ function Desk({
       </Button>
     </div>
   )
-  const reopen = !compact && !sidebar && (
+  const reopen = !briefing && !compact && !sidebar && (
     <Button variant="ghost" size="icon" aria-label="Open sidebar" onClick={() => collapse(false)}>
       <PanelLeftOpen className="size-[18px]" />
     </Button>
   )
   return (
     <>
-      {sidebar && rooms}
-      <main className={cn('flex h-full min-h-0 min-w-0 flex-1 flex-col', chat && 'desk')}>
+      {sidebar && chats}
+      <main
+        className={cn(
+          'flex h-full min-h-0 min-w-0 flex-1 flex-col',
+          (chat || briefing || view === 'activity') && 'desk',
+          briefing && 'home',
+        )}
+      >
         {chat ? (
           <header className="reading-column flex h-[60px] shrink-0 items-center gap-1">
             {compact ? (
               <Button
                 variant="ghost"
                 size="icon"
-                aria-label="Back to Rooms"
-                onClick={() => navigate('rooms')}
+                aria-label="Back to chats"
+                onClick={() => navigate('chats')}
               >
                 <ChevronLeft className="size-6" />
               </Button>
@@ -560,6 +666,17 @@ function Desk({
                 </span>
               </h1>
             )}
+            {!sidebar && (
+              <Button
+                size="icon"
+                variant="ghost"
+                title="Briefing"
+                aria-label="Briefing"
+                onClick={() => navigate('brief')}
+              >
+                <Sunrise className="size-[20px]" />
+              </Button>
+            )}
             <ReviewButton pending={pending} open={open} />
             {!sidebar && summary && <RoomMenu room={summary} edit={setEdit} dispatch={dispatch} />}
             {(!compact || !empty) && (
@@ -586,12 +703,35 @@ function Desk({
             Reconnecting…
           </div>
         )}
-        {view === 'board' ? (
+        {briefing ? (
+          <Home
+            state={state}
+            drafts={previews}
+            begin={begin}
+            open={open}
+            dispatch={dispatch}
+            select={select}
+            navigate={section}
+            discuss={discuss}
+            composer={composer}
+          />
+        ) : view === 'activity' ? (
+          <Activity
+            state={state}
+            selected={channel}
+            select={activity}
+            edit={setEdit}
+            dispatch={dispatch}
+            open={open}
+            discuss={discuss}
+            draft={drafts[channelId]}
+          />
+        ) : view === 'board' ? (
           <Board key={boardKey} state={state} dispatch={dispatch} />
         ) : view === 'tools' ? (
           <WorkspaceTools state={state} pending={pending} open={open} settings={!sidebar} />
         ) : !chat ? (
-          rooms
+          chats
         ) : empty ? (
           <div className="start-content flex min-h-0 flex-1 flex-col">
             <div className="start-inner reading-column mx-auto flex flex-col items-center">
@@ -629,12 +769,12 @@ function Desk({
             <div className="composer-wrap reading-column mx-auto">{composer}</div>
           </>
         )}
-        {compact && !chat && primary}
+        {compact && !chat && !briefing && primary}
       </main>
       {tool && (
         <ToolPanel
           key={tool}
-          conversationId={chat ? summary?.id : undefined}
+          conversationId={view === 'activity' ? channel?.id : undefined}
           tool={tool}
           state={state}
           dispatch={dispatch}
@@ -648,6 +788,34 @@ function Desk({
             open(null)
           }}
         />
+      )}
+      {discussion && (
+        <Panel title="Keep your draft?" close={() => confirmDiscussion('')}>
+          <p className="text-sm leading-relaxed text-muted-foreground">
+            You already have a private Piteser draft. Add this question below it and keep any
+            selected files. You can edit everything before sending.
+          </p>
+          <p className="my-4 max-h-44 overflow-y-auto rounded-xl bg-secondary p-3 text-sm whitespace-pre-wrap">
+            {discussion}
+          </p>
+          {combined.length > promptLimit && (
+            <p role="alert" className="mb-3 text-sm">
+              Shorten your private draft first to fit the message limit.
+            </p>
+          )}
+          <div className="flex gap-2">
+            <Button className="h-11 flex-1" variant="outline" onClick={() => confirmDiscussion('')}>
+              Cancel
+            </Button>
+            <Button
+              className="h-11 flex-1"
+              disabled={combined.length > promptLimit}
+              onClick={() => startDiscussion(combined)}
+            >
+              Add to draft
+            </Button>
+          </div>
+        </Panel>
       )}
       {edit && (
         <EditRoom edit={edit} close={() => setEdit(null)} dispatch={dispatch} removed={removed} />

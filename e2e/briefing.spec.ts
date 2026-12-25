@@ -1,0 +1,132 @@
+import { test as base, expect, type Page } from '@playwright/test'
+import type { Command, Workspace } from '@piteser/core'
+import { serve, type Fixture } from './fixture.ts'
+
+const test = base.extend<{ app: Fixture }>({ app: serve })
+const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true })
+const field = (page: Page) => page.getByRole('textbox', { name: 'Message Piteser' })
+
+async function state(page: Page, app: Fixture): Promise<Workspace> {
+  const response = await page.request.get(app.origin + '/api/state')
+  expect(response.ok()).toBe(true)
+  return response.json()
+}
+
+async function command(page: Page, app: Fixture, command: Command) {
+  const response = await page.request.post(app.origin + '/api/commands', {
+    headers: { Origin: app.origin },
+    data: { requestId: crypto.randomUUID(), command },
+  })
+  expect(response.ok()).toBe(true)
+}
+
+test.beforeEach(async ({ page, app }) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, 'standalone', { value: true })
+    Object.defineProperty(navigator, 'platform', { value: 'MacIntel' })
+    Object.defineProperty(navigator, 'maxTouchPoints', { value: 5 })
+  })
+  await page.goto(app.origin)
+  await page.getByLabel('One-time code').fill(app.code())
+  await button(page, 'Connect device').click()
+  await page.getByRole('button', { name: /Not now|Continue/ }).click()
+  await expect(page.getByRole('region', { name: 'Private briefing' })).toBeVisible()
+  await page.evaluate(async () => {
+    await navigator.serviceWorker.ready
+  })
+})
+
+test('one request becomes a report and moves to Handled only after owner sign-off', async ({
+  page,
+  app,
+}) => {
+  await field(page).fill('Ask Planner to draft a plan')
+  await button(page, 'Send message').click()
+  await expect(button(page, 'Allow once')).toBeVisible()
+  await button(page, 'Briefing').click()
+  await expect(page.getByRole('article')).toContainText('Delegate to Planner?')
+  await expect(button(page, 'Allow once')).toHaveCount(0)
+  await button(page, 'Review request').click()
+  const dialog = page.getByRole('dialog')
+  await expect(dialog).toContainText('Planner’s role')
+  await expect(dialog).toContainText('via cod · gpt-6.3-astra')
+  const before = await state(page, app)
+  expect(before.tasks).toHaveLength(0)
+  expect(before.approvals[0]?.status).toBe('pending')
+  const accepted = page.waitForRequest(app.origin + '/api/commands')
+  await button(page, 'Allow once').click()
+  expect((await accepted).postDataJSON().command).toEqual({
+    type: 'approval.decide',
+    id: before.approvals[0]?.id,
+    approve: true,
+    confirmDelegation: true,
+  })
+  await expect(dialog).toContainText('Report ready')
+  await button(page, 'Close').click()
+  await expect(button(page, 'Handled')).toContainText('0')
+  await expect(button(page, 'Following up')).toContainText('0')
+  await expect(page.getByRole('article')).toHaveCount(1)
+  await button(page, 'Review report').click()
+  await expect(dialog.getByText('Planner reports on Draft a plan')).toBeVisible()
+  await button(page, 'Mark done').click()
+  await expect(button(page, 'Reopen Draft a plan')).toBeVisible()
+  await button(page, 'Close').click()
+  await expect(page.getByRole('article')).toHaveCount(0)
+  await expect(button(page, 'Handled')).toContainText('1')
+  await button(page, 'Handled').click()
+  await dialog.getByRole('button', { name: /Draft a plan/ }).click()
+  await expect(dialog.getByText('Planner reports on Draft a plan')).toBeVisible()
+  expect((await state(page, app)).tasks).toMatchObject([{ title: 'Draft a plan', done: true }])
+})
+
+test('a draft survives a fold, review, retry and an external task removal', async ({
+  page,
+  app,
+}) => {
+  await field(page).fill('Keep this private draft')
+  await command(page, app, { type: 'task.create', title: 'Read the notes' })
+  await command(page, app, { type: 'task.delegate', title: 'Fail once', botId: 'planner' })
+  await expect(button(page, 'Following up')).toContainText('1')
+  await button(page, 'Following up').click()
+  const dialog = page.getByRole('dialog')
+  await dialog.getByRole('button', { name: /Read the notes/ }).click()
+  await page.setViewportSize({ width: 669, height: 951 })
+  await expect(button(page, 'Complete Read the notes')).toBeVisible()
+  await button(page, 'Back to Following up').click()
+  await button(page, 'Close').click()
+  const work = page.getByRole('complementary', { name: 'Work status' })
+  await expect(work.getByRole('button', { name: /Read the notes/ })).toBeInViewport()
+  await button(page, 'Review task').click()
+  await expect(dialog).toContainText('The specialist could not reply.')
+  await button(page, 'Retry').click()
+  await expect(dialog.getByText('Planner reports on Fail once')).toBeVisible()
+  const task = (await state(page, app)).tasks.find((item) => item.title === 'Fail once')!
+  await command(page, app, { type: 'task.delete', id: task.id })
+  await expect(dialog).toContainText('This item is no longer available.')
+  await expect(button(page, 'Mark done')).toHaveCount(0)
+  await button(page, 'Close').click()
+  await page.setViewportSize({ width: 320, height: 568 })
+  await expect(field(page)).toHaveValue('Keep this private draft')
+  await expect(field(page)).toBeInViewport()
+})
+
+test('Discuss stages a private question and does not approve or send it', async ({ page, app }) => {
+  await field(page).fill('Private plan')
+  for (const query of ['First batch', 'Launch checklist', 'Release blockers']) {
+    await command(page, app, { type: 'lookup.request', service: 'github', query })
+  }
+  await button(page, 'Show all 3 decisions').click()
+  const request = page.getByRole('article').filter({ hasText: 'First batch' })
+  const discuss = request.getByRole('button', { name: 'Discuss' })
+  await discuss.click()
+  await button(page, 'Cancel').click()
+  await expect(field(page)).toHaveValue('Private plan')
+  await discuss.click()
+  await button(page, 'Add to draft').click()
+  await expect(field(page)).toHaveValue(/^Private plan\n\n[\s\S]*First batch/)
+  await expect(button(page, 'Send message')).toBeEnabled()
+  const after = await state(page, app)
+  expect(after.threads).toEqual([])
+  expect(after.approvals.map((record) => record.status)).toEqual(['pending', 'pending', 'pending'])
+})

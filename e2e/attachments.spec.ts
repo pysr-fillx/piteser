@@ -121,7 +121,7 @@ test('Home Screen export stays in chat when cancelled and saves Board files only
   await panel.getByRole('button', { name: 'Close' }).click()
   expect(reads()).toHaveLength(2)
   expect(exports).toHaveLength(1)
-  await button(page, 'Back to Rooms').click()
+  await button(page, 'Back to chats').click()
   await button(page, 'Board').click()
   await button(page, 'New post').click()
   await page.getByLabel('Title', { exact: true }).fill('Route plan')
@@ -224,12 +224,45 @@ async function firstRun(page: Page, mode: 'reject' | 'delay' | 'disconnect') {
   }, mode)
 }
 
+test('a rejected briefing message returns to Piteser and retries on the newly chosen route', async ({
+  page,
+  app,
+}) => {
+  await firstRun(page, 'reject')
+  const sent = await connect(page, app)
+  await button(page, 'Switch work').click()
+  await button(page, 'Chat with Planner').click()
+  const planner = page.getByRole('textbox', { name: 'Message Planner' })
+  await planner.fill('A specialist draft')
+  await button(page, 'Briefing').click()
+  await input(page).fill('Keep this question private')
+  await button(page, 'Send message').click()
+  await expect(page.getByText('File not found or expired. Attach it again.')).toBeVisible()
+  await expect(input(page)).toHaveValue('Keep this question private')
+  expect(sent('agent')).toHaveLength(1)
+  await button(page, 'Choose a model').click()
+  await button(page, 'deepseek-v4-flash').click()
+  await expect(button(page, 'Choose a model')).toContainText('Codeo · deepseek-v4-flash')
+  await button(page, 'Send message').click()
+  await expect(button(page, 'Copy reply')).toBeVisible()
+  expect(sent('agent')).toHaveLength(2)
+  expect(sent('agent')[1]!.postDataJSON().forwardedProps).toMatchObject({
+    botId: 'piteser',
+    provider: 'codeo',
+    model: 'deepseek-v4-flash',
+  })
+  await button(page, 'Back to chats').click()
+  await button(page, 'Resume draft with Planner').click()
+  await expect(planner).toHaveValue('A specialist draft')
+})
+
 test('a rejected upload returns to the same bot, route and draft until the owner retries', async ({
   page,
   app,
 }) => {
   await firstRun(page, 'reject')
   const sent = await connect(page, app)
+  await button(page, 'Switch work').click()
   await button(page, 'Chat with Planner').click()
   await button(page, 'Choose a model').click()
   await button(page, 'deepseek-v4-flash').click()
@@ -271,7 +304,7 @@ test('a delayed rejection cannot replace a newer file draft or change rooms', as
   await expect(input(page)).toHaveValue('')
   await input(page).fill('Newer draft')
   await attach(page, [txt('new.txt')])
-  await button(page, 'Back to Rooms').click()
+  await button(page, 'Back to chats').click()
   await button(page, 'Chat with Planner').click()
   const second = page.getByRole('textbox', { name: 'Message Planner' })
   await second.fill('Other room')
@@ -280,7 +313,7 @@ test('a delayed rejection cannot replace a newer file draft or change rooms', as
     page.getByText('File not found or expired. Attach it again.', { exact: true }),
   ).toBeVisible()
   await expect(second).toHaveValue('Other room')
-  await button(page, 'Back to Rooms').click()
+  await button(page, 'Back to chats').click()
   await button(page, 'Resume draft with Piteser').click()
   await expect(input(page)).toHaveValue('Newer draft')
   await expect(button(page, 'Remove new.txt')).toBeVisible()
@@ -319,11 +352,11 @@ test('files stay with their bot draft and a supported route sends exactly the ch
   await expect(page.getByRole('dialog', { name: 'File preview' })).toContainText('Bring a map.')
   await button(page, 'Close').click()
   await expect(button(page, 'Send message')).toBeEnabled()
-  await button(page, 'Back to Rooms').click()
+  await button(page, 'Back to chats').click()
   await expect(button(page, 'Resume draft with Piteser')).toContainText('route.txt')
   await button(page, 'Chat with Planner').click()
   await expect(button(page, 'Remove route.txt')).toHaveCount(0)
-  await button(page, 'Back to Rooms').click()
+  await button(page, 'Back to chats').click()
   await button(page, 'Resume draft with Piteser').click()
   await button(page, 'Choose a model').click()
   await button(page, 'deepseek-v4-flash').click()
@@ -502,16 +535,17 @@ test('Slack and Telegram bot file transfers require individual recipient and fil
 }) => {
   await app.restart({ channelFiles: '1' })
   const sent = await connect(page, app)
+  await button(page, 'Channel activity').click()
   for (const [name, file] of [
     ['Slack', 'slack-notes.txt'],
     ['Telegram', 'telegram-checklist.txt'],
   ] as const) {
-    await button(page, 'Open room ' + name + ' check-in').click()
+    await button(page, 'Open ' + name + ' activity ' + name + ' check-in').click()
     await expect(button(page, 'Attach files')).toHaveCount(0)
     await button(page, 'Channel files').click()
     await expect(button(page, 'Download ' + file)).toBeVisible()
     await button(page, 'Close').click()
-    await button(page, 'Back to Rooms').click()
+    await button(page, 'Back to activity').click()
   }
   await button(page, 'Tools').click()
   await button(page, 'Channel files').click()

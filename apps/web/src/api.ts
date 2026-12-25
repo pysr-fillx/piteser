@@ -71,6 +71,7 @@ export function clearWorkspace() {
   }
   queries.removeQueries({ predicate: (q) => q.queryKey[0] !== 'session' })
   sessionStorage.removeItem('thread')
+  sessionStorage.removeItem('activity-thread')
   sessionStorage.removeItem('chat-bot')
   sessionStorage.removeItem('room-models')
   sessionStorage.removeItem('view')

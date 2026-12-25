@@ -9,7 +9,7 @@ type ServerOptions = {
   slack?: boolean
   codeo?: boolean
   scribe?: boolean
-  channelFiles?: '1' | 'limited'
+  channelFiles?: '1' | 'limited' | 'followup'
   pastChats?: 'sample' | 'many'
 }
 

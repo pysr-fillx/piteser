@@ -11,12 +11,14 @@ From the repository root, run the following in one terminal. Keep this shell ope
 fixture=$(mktemp -d "${TMPDIR:-/tmp}/piteser-ios.XXXXXXXX")
 npm run build -w @piteser/web -- --outDir "${fixture:?}/web"
 PITESER_TEST_DIR="$fixture" PITESER_TEST_BUILD="$fixture/web" PITESER_TEST_PORT=0 \
+  PITESER_TEST_PAST_CHATS=sample \
   PITESER_TEST_CHANNEL_FILES=1 PITESER_TEST_SCRIBE=1 PITESER_TEST_CODEO=1 node e2e/server.ts &
 fixture_pid=$!
 ```
 
-The server prints its loopback URL. All models are mocks. The flags enable the Slack and Telegram
-bot file fixtures, personal Telegram (Scribe) and Codeo. No credentials or external services are needed.
+The server prints its loopback URL. All models are mocks. The flags load two private chats,
+Slack and Telegram exchanges with files, personal Telegram (Scribe) and Codeo.
+No credentials or external services are needed.
 Open that URL in simulator Safari. Tap Page Menu, Share, View More if needed, then Add to Home Screen.
 Keep **Open as Web App** enabled. Tap the new Piteser icon. Confirm Safari’s tab and address bars are absent.
 
@@ -31,19 +33,30 @@ the next code. Keep pairing screens and codes out of test captures and logs.
 
 ## Exercise the app
 
-1. In Tools, create several tasks with long names. In Rooms, open a new chat, choose a model
-   and ask three short questions. The fixture replies with the task list. Ensure it scrolls.
-2. In dark mode, inspect the header, both message edges and the composer. Type with the software
+1. From the briefing, tap **Piteser** to switch work. Check that **Chats** lists the two private
+   chats. Open **Activity** and switch between **Slack** and **Telegram**. Open **Slack check-in**,
+   verify there is no reply field and tap **Discuss privately**. Edit the quoted draft, then send
+   it to Piteser. Verify it appears in Chats and the original Slack exchange stays unchanged.
+2. Return to **Briefing**. From **Quick actions**, choose a model. Send
+   `Ask Planner to draft a plan` from the private composer. Return to the briefing and open
+   **Review request**. Check the recipient and task before approving. Verify Planner’s report
+   appears when the mock work finishes. Open the report and check that it can be reviewed.
+3. In **Tools**, create several tasks with long names. Open **New chat** and ask three short
+   questions. The fixture replies with the task list. Ensure it scrolls.
+4. In dark mode, inspect the header, both message edges and the composer. Type with the software
    keyboard, dismiss it, then send another message with one tap. Verify a reply appears.
-3. On Duo, fold and reopen without leaving the app. Rotate the open device in both directions.
+5. On Duo, fold and reopen without leaving the app. Rotate the open device in both directions.
    The same conversation must remain selected. Check that the composer stays above the keyboard
    and returns just above the home indicator after dismissal. Open the model picker in each layout.
-4. In Board, publish a post and tap Discuss. Both default agents and the full Start discussion
+   Repeat on the briefing with a private draft. Leave the cover keyboard open and unfold
+   directly into landscape, then rotate to portrait. Check that the keyboard closes, the draft
+   survives and **Quick actions** still opens at the bottom of the screen.
+6. In Board, publish a post and tap Discuss. Both default agents and the full Start discussion
    button should fit. Tap it once. Verify the counter reaches **2 of 2 replies** and read both
    nested comments. Fold and reopen with that post selected.
-5. If testing an update, build the next version into the same served directory. In the installed
-   app, check for updates in Settings, apply it, confirm the build identifier, and repeat the
-   checks without pairing again.
+7. If testing an update, build the next version into the same served directory. In the installed
+   app, open **Tools → Settings → Check for updates**, apply it, confirm the build identifier
+   and repeat the checks without pairing again.
 
 | Display            | CSS width × height | Full-screen safe area, top / right / bottom / left |
 | ------------------ | ------------------ | -------------------------------------------------- |
@@ -53,10 +66,11 @@ the next code. Keep pairing screens and codes out of test captures and logs.
 | Duo open portrait  | 669 × 951          | 82 / 0 / 34 / 0                                    |
 
 For automated rotation checks, add `InstalledPwaTests.swift` to an iOS UI test target
-in a temporary Xcode project. Leave the paired fixture foregrounded on the populated chat
-with the keyboard closed. Run that test on the same simulator with parallel testing disabled.
-It checks the Send control against the physical screen and attaches the views to the test result.
-Only run it with synthetic data.
+in a temporary Xcode project. Leave the paired fixture foregrounded on the briefing with
+a short synthetic draft and the keyboard closed. Run that test on the same simulator with
+parallel testing disabled. Repeat in a populated private chat with Piteser.
+The test checks that the active view and draft survive and that the input and Send button fit
+the screen. It attaches each display to the test result. Only run it with synthetic data.
 
 ## Smoke-test attachments from the Home Screen
 
@@ -70,7 +84,7 @@ shasum -a 256 apps/web/public/icon-512.png
 Use the paperclip, **Choose photos → Photo Library**, select the icon and tap **Add** if shown.
 For a synthetic text document, use **Choose files → Choose Files**, select it and tap **Open** if shown.
 
-1. **Rooms → New chat**. Select **Codex** (`cod`) and `gpt-6.3-astra`. Attach the icon, preview it
+1. **Briefing → New chat**. Select **Codex** (`cod`) and `gpt-6.3-astra`. Attach the icon, preview it
    and tap **Send message**. Expect `Piteser received icon-512.png (123151 bytes).` on iOS 27.3.
    On both devices, tap **Download**. Expect **Save file** first. Only **Save or share…** should
    open the share sheet. Dismiss it to cancel and check the chat stays open.

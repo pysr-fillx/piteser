@@ -1,0 +1,112 @@
+/* Keep the briefing field a single row until the user needs additional controls. */
+.composer.brief-composer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  min-width: 0;
+  column-gap: 4px;
+  padding: 4px;
+  border-radius: 23px;
+  box-shadow: 0 2px 8px #00000004;
+}
+.brief-composer:focus-within {
+  border-color: light-dark(#3b56ad, #a7bdff);
+}
+.brief-composer textarea {
+  flex: 1;
+  min-width: 0;
+  min-height: 44px;
+  padding: 10px 0;
+  letter-spacing: -0.012em;
+}
+.brief-composer .chosen-files,
+.brief-composer .route-warning,
+.brief-composer .brief-options {
+  order: -1;
+  flex-basis: 100%;
+}
+.brief-composer .chosen-files,
+.brief-composer .route-warning {
+  padding: 5px 6px 0;
+}
+.brief-composer section.brief-options {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  border-bottom: 1px solid var(--border);
+}
+.brief-composer .brief-options button[aria-label='Choose a model'] {
+  min-height: 44px;
+  margin-left: auto;
+}
+/* A 34px circle inside a 44px tap target. */
+.brief-composer .composer-send {
+  border: 5px solid transparent;
+  background-clip: padding-box;
+}
+.brief-composer .composer-send:disabled {
+  opacity: 1;
+  color: var(--muted);
+  background-color: var(--accent);
+}
+
+.chat-turn .prose {
+  line-height: 1.55;
+  letter-spacing: -0.01em;
+}
+.chat-turn .prose > :first-child {
+  margin-top: 0;
+}
+.prose :not(pre) > code {
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+  overflow-wrap: anywhere;
+}
+.prose .answer-table {
+  max-width: 100%;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+}
+.prose .answer-table table {
+  overflow-wrap: anywhere;
+  line-height: 1.5;
+  font-variant-numeric: tabular-nums;
+}
+.prose .answer-table :is(th, td) {
+  padding: 0.45em 0.5em;
+  min-width: 5em;
+  vertical-align: top;
+  border: none;
+  border-bottom: 1px solid var(--border);
+}
+.prose .answer-table th {
+  font-size: 0.94em;
+  font-weight: 550;
+  color: var(--muted);
+}
+.prose .answer-table tbody tr:last-child td {
+  border-bottom: none;
+}
+.prose .answer-table :is(th, td):first-child {
+  padding-left: 0;
+}
+.prose .answer-table :is(th, td):last-child {
+  padding-right: 0;
+}
+.prose .answer-snippet {
+  max-width: 100%;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--secondary);
+}
+.prose .answer-snippet pre {
+  padding: 0 12px 12px;
+  line-height: 1.5;
+  overscroll-behavior-x: contain;
+}
+.prose .answer-snippet code {
+  display: block;
+  padding: 0;
+  background: transparent;
+  letter-spacing: normal;
+}

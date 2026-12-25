@@ -1,5 +1,6 @@
 // A separate executable with no production flag or real accounts. Exercise the
 // production HTTP, AG-UI, SQLite and PWA paths through controlled boundaries.
+import { EventEmitter, once } from 'node:events'
 import { setTimeout as delay } from 'node:timers/promises'
 import { Agent, Store, type Models } from '@piteser/agent'
 import { attachmentTypes, type Thread, type Turn } from '@piteser/core'
@@ -8,6 +9,8 @@ import { syntheticScribe } from './telegram-fixture.ts'
 import { syntheticChannels } from './channel-files-fixture.ts'
 
 const failedOnce = new Set<string>()
+const checkpoints = new EventEmitter()
+const followup = 'New invoice due now\n' + 'x\n\n'.repeat(1325) + 'end'
 const models: Models = {
   providers: () => [
     {
@@ -73,8 +76,31 @@ const models: Models = {
       return
     }
     if (prompt === 'Wait for stop') await delay(60000, undefined, { signal })
+    if (prompt === followup) {
+      yield 'y\n\n'.repeat(1325) + 'end'
+      return
+    }
     if (bot && !bot.coordinator) {
       yield bot.name + ' received your message.'
+      return
+    }
+    if (prompt === 'Show a streaming example') {
+      yield '**Ready'
+      await once(checkpoints, 'advance', { signal })
+      yield [
+        '**. [Report](https://example.test/report) [Internal](http://example.test/private)',
+        '![Diagram](https://example.test/diagram.png)',
+        '',
+        '| Area | Status |',
+        '| --- | --- |',
+        '| App | Verified |',
+        '',
+        '```ts',
+        'const ready = true',
+        'console.log(ready)',
+        '```',
+      ].join('\n')
+      await once(checkpoints, 'advance', { signal })
       return
     }
     if (bot?.coordinator && prompt.startsWith('What do you remember about ')) {
@@ -106,7 +132,10 @@ const models: Models = {
 const directory = process.env.PITESER_TEST_DIR
 if (!directory) throw new Error('Set a temporary PITESER_TEST_DIR.')
 const mode = process.env.PITESER_TEST_CHANNEL_FILES
-const channelFiles = mode === '1' || mode === 'limited' ? syntheticChannels(mode) : undefined
+const channelFiles =
+  mode === '1' || mode === 'limited' || mode === 'followup'
+    ? syntheticChannels(mode === 'limited' ? mode : '1')
+    : undefined
 const agent = new Agent(
   new Store(directory),
   models,
@@ -126,6 +155,11 @@ const agent = new Agent(
   },
   { slack: !!channelFiles || process.env.PITESER_TEST_SLACK === '1', telegram: !!channelFiles },
 )
+// The paired test releases each chunk after inspecting the previous one.
+// A real workspace event also exercises refresh while the turn is streaming.
+agent.store.subscribe(({ type }) => {
+  if (type === 'task.created') checkpoints.emit('advance')
+})
 // Reproduce chats from before automatic learning, including the original
 // owner command receipts. Going through agent.run would learn the facts now.
 const pastChats = process.env.PITESER_TEST_PAST_CHATS
@@ -182,6 +216,20 @@ for (const { id: threadId, source } of channelFiles?.list().conversations ?? [])
       prompt: source === 'slack' ? 'Slack check-in' : 'Telegram check-in',
     },
     source,
+    () => {},
+  )
+}
+if (mode === 'followup') {
+  const slack = channelFiles!.list().conversations.find((item) => item.source === 'slack')!
+  await agent.run(
+    {
+      threadId: slack.id,
+      runId: crypto.randomUUID(),
+      provider: 'cod',
+      model: 'gpt-6.3-astra',
+      prompt: followup,
+    },
+    'slack',
     () => {},
   )
 }

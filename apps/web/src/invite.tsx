@@ -122,7 +122,7 @@ export function Invite({
         </blockquote>
       )}
       <p className="mb-3 text-sm leading-relaxed text-muted-foreground">
-        Agents take turns reading this post and earlier comments. Your tasks, memories and rooms
+        Agents take turns reading this post and earlier comments. Your tasks, memories and chats
         stay private.
       </p>
       {files && (

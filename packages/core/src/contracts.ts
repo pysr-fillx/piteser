@@ -101,10 +101,11 @@ export const approval = z.object({
   results: z.array(resultItem).optional(),
   error: z.string().optional(),
 })
+export const promptLimit = 16000
 export const turn = model
   .extend({
     id,
-    prompt: z.string().trim().max(16000),
+    prompt: z.string().trim().max(promptLimit),
     attachments: attachments.optional(),
     reply: z.string(),
     createdAt: z.number(),
@@ -117,7 +118,7 @@ export const turn = model
     botName: bot.shape.name.optional(),
   })
   .refine((value) => value.prompt || value.attachments, 'Write a message or attach a file.')
-export const threadSummary = z.object({
+const threadFields = z.object({
   id,
   title: z.string(),
   pinned: z.boolean().optional(),
@@ -128,7 +129,9 @@ export const threadSummary = z.object({
   updatedAt: z.number(),
   running: z.boolean(),
 })
-export const thread = threadSummary.extend({ turns: z.array(turn) })
+// Derived on read for channel activity. Never persist a second copy of a prompt.
+export const threadSummary = threadFields.extend({ latestPrompt: z.string().max(120).optional() })
+export const thread = threadFields.extend({ turns: z.array(turn) })
 export type Task = z.infer<typeof task>
 export type Memory = z.infer<typeof memory>
 export type Approval = z.infer<typeof approval>
