@@ -1,5 +1,23 @@
 type Fact = { text: string; key?: string }
 
+// Only exact, unqualified preferences share a slot. The live learner still
+// requires an explicit statement such as “I prefer …”. A few shorter forms
+// (e.g. “I like short answers”) are only eligible for owner review.
+export function preferenceKey(text: string) {
+  if (
+    /^(?:(?:I like|(?:I|we) prefer) (?:short|concise|brief|detailed) (?:replies|answers|responses)|(?:ผม|ฉัน|ดิฉัน|เรา)?ชอบคำตอบ(?:ที่)?(?:สั้น ๆ|กระชับ|ละเอียด))\.?$/iu.test(
+      text,
+    )
+  )
+    return 'preference:response-length'
+  if (
+    /^(?:(?:My preferred language is|(?:I|we) prefer) (?:English|Thai)(?: (?:replies|answers|responses))?|(?:ผม|ฉัน|ดิฉัน|เรา)?ชอบคำตอบภาษา(?:ไทย|อังกฤษ))\.?$/iu.test(
+      text,
+    )
+  )
+    return 'preference:language'
+}
+
 // Keep the owner's words for display. This form is only for comparing notes.
 export function normalizeMemory(text: string): string {
   return (

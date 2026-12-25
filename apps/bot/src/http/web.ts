@@ -216,6 +216,8 @@ export async function listen(agent: Agent, options: Options) {
         return json(res, { paired: false })
       case 'GET /api/state':
         return json(res, agent.snapshot())
+      case 'GET /api/memory/history':
+        return json(res, agent.memoryHistory())
       case 'GET /api/events':
         startEvents(res)
         retain(res, session)

@@ -1,7 +1,8 @@
 import { useState } from 'react'
 import { ChevronDown, Notebook, Pencil, Search, Trash2 } from 'lucide-react'
-import type { Memory, Turn, Workspace } from '@piteser/core'
+import type { Memory, Workspace } from '@piteser/core'
 import { Button, cn } from '@piteser/ui'
+import { MemoryHistory } from './memory-history.tsx'
 import type { Dispatch } from './tools.tsx'
 
 const source = { web: 'private chat', slack: 'Slack', telegram: 'Telegram' }
@@ -69,6 +70,18 @@ export function Memories({ state, dispatch }: { state: Workspace; dispatch: Disp
             Replies use relevant details from across all saved memories.
           </p>
         </div>
+      )}
+      {state.memoryHistory && (
+        <MemoryHistory
+          key={String(enabled)}
+          disabled={!enabled || busy}
+          revision={state.revision}
+          dispatch={dispatch}
+          onSaved={() => {
+            setQuery('')
+            setVisible(pageSize)
+          }}
+        />
       )}
       <form
         className="flex items-center gap-2"
@@ -250,30 +263,23 @@ function MemoryRow({
 }
 
 export function MemoryReceipt({
-  turn,
-  threadId,
-  memories,
+  turnId,
+  items,
   dispatch,
 }: {
-  turn: Turn
-  threadId: string
-  memories: ReadonlyMap<string, Memory>
+  turnId: string
+  items: readonly Memory[]
   dispatch: Dispatch
 }) {
   const [open, setOpen] = useState(false)
   const [busy, setBusy] = useState(false)
-  const items = turn.learnedMemoryIds?.flatMap((id) => {
-    const item = memories.get(id)
-    return item?.learned?.threadId === threadId && item.learned.turnId === turn.id ? [item] : []
-  })
-  if (!items?.length) return null
   async function forget(item: Memory) {
     setBusy(true)
     await dispatch({
       type: 'memory.forget',
       id: item.id,
       expected: item.text,
-      learnedTurnId: turn.id,
+      learnedTurnId: turnId,
     })
     setBusy(false)
   }

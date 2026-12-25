@@ -10,6 +10,7 @@ type ServerOptions = {
   codeo?: boolean
   scribe?: boolean
   channelFiles?: '1' | 'limited'
+  pastChats?: 'sample' | 'many'
 }
 
 export type Fixture = {
@@ -30,7 +31,7 @@ export async function serve(
     await cp(process.env.PITESER_TEST_BUILD ?? 'apps/web/dist', build, { recursive: true })
     const start = (
       port: string,
-      { slack = false, codeo = true, scribe = false, channelFiles }: ServerOptions = {},
+      { slack = false, codeo = true, scribe = false, channelFiles, pastChats }: ServerOptions = {},
     ) =>
       spawn(process.execPath, ['e2e/server.ts'], {
         env: {
@@ -41,6 +42,7 @@ export async function serve(
           PITESER_TEST_CODEO: codeo ? '1' : '0',
           PITESER_TEST_SCRIBE: scribe ? '1' : '0',
           PITESER_TEST_CHANNEL_FILES: channelFiles ?? '0',
+          PITESER_TEST_PAST_CHATS: pastChats ?? '',
         },
       })
     let child = start('0')

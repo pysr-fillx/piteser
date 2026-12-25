@@ -64,6 +64,12 @@ export const memory = z.object({
     })
     .optional(),
 })
+export type MemoryHistoryPreview = {
+  revision: number
+  checked: number
+  candidates: { id: string; text: string; source: Source; createdAt: number }[]
+  more: boolean
+}
 const personalActions = [
   z.object({ kind: z.literal('search'), service, query: text(300) }).strict(),
   z.object({ kind: z.literal('task'), title: text(300) }).strict(),
@@ -105,6 +111,9 @@ export const turn = model
     status: z.enum(['running', 'completed', 'failed', 'cancelled']),
     approvalId: id.optional(),
     learnedMemoryIds: z.array(id).optional(),
+    // The server can exclude a turn permanently, including during a pause.
+    // Older messages lack this field and require a matching journal receipt.
+    memoryReviewable: z.boolean().optional(),
     botName: bot.shape.name.optional(),
   })
   .refine((value) => value.prompt || value.attachments, 'Write a message or attach a file.')
@@ -147,6 +156,11 @@ export const teamCommand = z.discriminatedUnion('type', [
   z.object({ type: z.literal('task.delete'), id }),
 ])
 export type TeamCommand = z.infer<typeof teamCommand>
+export const memoryReviewSize = 100
+const memorySelection = {
+  revision: z.int().nonnegative(),
+  ids: z.array(id).min(1).max(memoryReviewSize),
+}
 export const agentCommand = z.discriminatedUnion('type', [
   ...teamCommand.options,
   z.object({ type: z.literal('memory.save'), text: memory.shape.text }),
@@ -163,6 +177,8 @@ export const agentCommand = z.discriminatedUnion('type', [
     learnedTurnId: id.optional(),
   }),
   z.object({ type: z.literal('memory.automatic'), enabled: z.boolean() }),
+  z.strictObject({ type: z.literal('memory.import'), ...memorySelection }),
+  z.strictObject({ type: z.literal('memory.skip'), ...memorySelection }),
   z.object({ type: z.literal('lookup.request'), service, query: text(300) }),
   z.object({
     type: z.literal('approval.decide'),
@@ -201,6 +217,7 @@ export type Workspace = MessagingChannels & {
   tasks: Task[]
   memories: Memory[]
   automaticMemory?: boolean
+  memoryHistory?: boolean
   approvals: Approval[]
   threads: ThreadSummary[]
   discussions: DiscussionSummary[]

@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import type { Command, Memory, Source } from '@piteser/core'
-import { learnFromPrompt } from './learn.ts'
+import { learnFromPrompt, preferenceKey } from './learn.ts'
+import { historyPreview, importHistory } from './memory-history.ts'
 import { MemoryIndex } from './recall.ts'
 import { AgentError, type DomainEvent, type Store } from './store.ts'
 
@@ -26,7 +27,11 @@ export class PersonalMemory {
         // An older, slower reply must not bring a forgotten note back.
         this.generation++
         this.index.remove(id)
-      } else if (type === 'memory.saved' || type === 'memory.updated') {
+      } else if (
+        type === 'memory.saved' ||
+        type === 'memory.imported' ||
+        type === 'memory.updated'
+      ) {
         const memory = store.read('memory', id)
         if (type === 'memory.updated' && !memory?.learned) this.generation++
         if (memory) this.index.upsert(memory)
@@ -36,6 +41,10 @@ export class PersonalMemory {
 
   get automatic() {
     return this.enabled
+  }
+
+  preview() {
+    return historyPreview(this.store, this.index, this.enabled)
   }
 
   recall(prompt: string, history: readonly { prompt: string }[]) {
@@ -49,6 +58,9 @@ export class PersonalMemory {
 
   dispatch(key: string, cmd: MemoryCommand) {
     switch (cmd.type) {
+      case 'memory.skip':
+      case 'memory.import':
+        return importHistory(this.store, this.index, this.enabled, key, cmd)
       case 'memory.automatic':
         this.store.commit(key, {
           type: 'memory.automatic_changed',
@@ -91,14 +103,23 @@ export class PersonalMemory {
   // as a successful reply. A pause during generation invalidates pending saves.
   prepare(prompt: string, source: Source, threadId: string, turnId: string) {
     if (!this.enabled) return
+    const generation = this.generation
     const [candidate] = learnFromPrompt(prompt)
-    if (!candidate || this.index.hasText(candidate.text)) return
-    const { key, text } = candidate
+    // A future review can apply additional rules to eligible messages that
+    // did not match. Never retry duplicate, rejected or interrupted saves.
+    if (!candidate) {
+      const key = preferenceKey(prompt)
+      const eligible = () => generation === this.generation && !(key && this.index.definition(key))
+      if (eligible()) return { review: eligible }
+      return
+    }
+    if (this.index.hasText(candidate.text)) return
+    const { text } = candidate
+    const key = candidate.key ?? preferenceKey(text)
     const previous = key ? this.index.definition(key) : undefined
     if (previous && !previous.learned) return
-    const generation = this.generation
     const startRevision = this.store.revision
-    return (): Save | undefined => {
+    const save = (): Save | undefined => {
       if (generation !== this.generation || this.index.hasText(text)) return
       const current = key ? this.index.definition(key) : undefined
       // Never undo an owner edit or removal, or overwrite a newer correction
@@ -115,5 +136,6 @@ export class PersonalMemory {
         },
       }
     }
+    return { save }
   }
 }
