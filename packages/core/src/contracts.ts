@@ -48,7 +48,22 @@ export const task = z.object({
   work: taskWork.optional(),
   workHistory: z.array(taskWork).max(3).optional(),
 })
-export const memory = z.object({ id, text: text(2000), createdAt: z.number() })
+// Only the server attaches provenance. A saved or edited note belongs to the
+// owner and must never be overwritten by a later automatic correction.
+export const memory = z.object({
+  id,
+  text: text(2000),
+  createdAt: z.number(),
+  learned: z
+    .object({
+      source,
+      threadId: id,
+      turnId: id,
+      startRevision: z.int().positive(),
+      key: text(200).optional(),
+    })
+    .optional(),
+})
 const personalActions = [
   z.object({ kind: z.literal('search'), service, query: text(300) }).strict(),
   z.object({ kind: z.literal('task'), title: text(300) }).strict(),
@@ -89,6 +104,7 @@ export const turn = model
     createdAt: z.number(),
     status: z.enum(['running', 'completed', 'failed', 'cancelled']),
     approvalId: id.optional(),
+    learnedMemoryIds: z.array(id).optional(),
     botName: bot.shape.name.optional(),
   })
   .refine((value) => value.prompt || value.attachments, 'Write a message or attach a file.')
@@ -134,7 +150,19 @@ export type TeamCommand = z.infer<typeof teamCommand>
 export const agentCommand = z.discriminatedUnion('type', [
   ...teamCommand.options,
   z.object({ type: z.literal('memory.save'), text: memory.shape.text }),
-  z.object({ type: z.literal('memory.forget'), id }),
+  z.object({
+    type: z.literal('memory.update'),
+    id,
+    expected: memory.shape.text,
+    text: memory.shape.text,
+  }),
+  z.object({
+    type: z.literal('memory.forget'),
+    id,
+    expected: memory.shape.text.optional(),
+    learnedTurnId: id.optional(),
+  }),
+  z.object({ type: z.literal('memory.automatic'), enabled: z.boolean() }),
   z.object({ type: z.literal('lookup.request'), service, query: text(300) }),
   z.object({
     type: z.literal('approval.decide'),
@@ -172,6 +200,7 @@ export type Workspace = MessagingChannels & {
   bots: Bot[]
   tasks: Task[]
   memories: Memory[]
+  automaticMemory?: boolean
   approvals: Approval[]
   threads: ThreadSummary[]
   discussions: DiscussionSummary[]
@@ -191,6 +220,7 @@ export type ChatContext = {
   selection: Model
   history: Pick<Turn, 'prompt' | 'reply'>[]
   memories: string[]
+  learning?: boolean
   tasks: string[]
   prompt: string
 }

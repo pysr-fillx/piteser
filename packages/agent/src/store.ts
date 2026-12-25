@@ -1,6 +1,7 @@
 import { DatabaseSync } from 'node:sqlite'
 import { mkdirSync, chmodSync } from 'node:fs'
 import { join } from 'node:path'
+import { z } from 'zod'
 import { Files, type FileClaim } from './files.ts'
 import {
   approval,
@@ -20,12 +21,14 @@ import {
   type Thread,
 } from '@piteser/core'
 
-const schemas = { approval, bot, task, memory, thread, discussion }
+const memorySettings = z.object({ id: z.literal('automatic'), enabled: z.boolean() })
+const schemas = { approval, bot, task, memory, memorySettings, thread, discussion }
 type Records = {
   approval: Approval
   bot: Bot
   task: Task
   memory: Memory
+  memorySettings: z.infer<typeof memorySettings>
   thread: Thread
   discussion: Discussion
 }
@@ -49,7 +52,8 @@ export type DomainEvent =
         | 'task.cancelled'
       task: Task
     }
-  | { type: 'memory.saved'; memory: Memory }
+  | { type: 'memory.saved' | 'memory.updated'; memory: Memory }
+  | { type: 'memory.automatic_changed'; settings: Records['memorySettings'] }
   | { type: 'memory.forgotten'; id: string }
   | {
       type:
@@ -272,7 +276,10 @@ function projection(event: DomainEvent): [Collection, Records[Collection] | stri
     case 'task.deleted':
       return ['task', event.id]
     case 'memory.saved':
+    case 'memory.updated':
       return ['memory', event.memory]
+    case 'memory.automatic_changed':
+      return ['memorySettings', event.settings]
     case 'memory.forgotten':
       return ['memory', event.id]
     case 'approval.requested':
