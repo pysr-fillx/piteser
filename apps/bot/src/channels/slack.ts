@@ -29,6 +29,7 @@ export function slackMessages(
         conversation: [message.channelId, message.threadTs],
         deliveryId: message.id,
         text: message.text,
+        ...(message.allowLearning === false ? { allowLearning: false } : {}),
       },
       signal,
     )
