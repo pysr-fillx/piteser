@@ -175,8 +175,8 @@ export function EditRoom({
           />
         ) : (
           <p className="text-sm leading-relaxed text-muted-foreground">
-            This removes <strong>{room.title}</strong> and its review history on all devices. Tasks
-            and saved memories are kept.
+            This deletes <strong>{room.title}</strong>, its review history and any memories Piteser
+            learned here on all devices. Tasks and memories you saved or edited are kept.
           </p>
         )}
         <div className="flex gap-2">
@@ -454,9 +454,11 @@ export function WorkspaceTools({
   const descriptions = {
     bots: state.bots.length + ' bots · Manage roles and models',
     tasks: openTasks ? openTasks + ' open' : 'Plan and track your work',
-    memory: state.memories.length
-      ? state.memories.length + ' saved'
-      : 'Save details for future chats',
+    memory:
+      state.automaticMemory === undefined
+        ? state.memories.length + ' saved'
+        : state.memories.length +
+          (state.automaticMemory ? ' saved · Learning on' : ' saved · Learning paused'),
     approvals: pending ? pending + ' waiting for review' : 'Review requests and past decisions',
     search: 'Search your connected apps',
   }

@@ -15,6 +15,7 @@ export type SlackMessage = Readonly<{
   channelId: string
   threadTs: string
   text: string
+  allowLearning?: false
   files?: Array<{ ref: string; name: string; type: string; size: number }>
 }>
 
@@ -30,6 +31,15 @@ export type Reply = {
 }
 
 const id = z.string().min(1)
+// An ordinary web link can also have a preview. Only flag a shared message.
+const messageShare = z
+  .object({
+    is_share: z.boolean().optional(),
+    is_msg_unfurl: z.boolean().optional(),
+    is_reply_unfurl: z.boolean().optional(),
+    is_thread_root_unfurl: z.boolean().optional(),
+  })
+  .transform((flags) => Object.values(flags).some(Boolean))
 const callback = z.object({
   type: z.literal('event_callback'),
   event_id: id,
@@ -52,6 +62,14 @@ const callback = z.object({
     ts: id,
     thread_ts: id.optional(),
     text: z.string().trim().optional(),
+    attachments: z.array(messageShare).optional(),
+    blocks: z
+      .array(
+        z.object({
+          elements: z.array(z.object({ type: z.string() })).optional(),
+        }),
+      )
+      .optional(),
     subtype: z.literal('file_share').optional(),
     files: z.array(z.unknown()).max(100).optional(),
     bot_id: z.never().optional(),
@@ -110,6 +128,15 @@ export function normalize(body: unknown, identity: Identity): SlackMessage | und
     text = text.slice(mention.length).trim()
   }
   if (!text && !files?.length) return
+  // Slack flattens rich text into a fallback string. Keep the chat usable,
+  // but do not treat a share or quoted passage as the owner's own words.
+  const sharedOrQuoted =
+    event.attachments?.some(Boolean) ||
+    event.blocks?.some((block) =>
+      block.elements?.some(
+        ({ type }) => type === 'rich_text_quote' || type === 'rich_text_preformatted',
+      ),
+    )
   return Object.freeze({
     id: event_id,
     teamId,
@@ -119,6 +146,7 @@ export function normalize(body: unknown, identity: Identity): SlackMessage | und
     channelId: event.channel,
     threadTs: event.thread_ts ?? event.ts,
     text,
+    ...(sharedOrQuoted ? { allowLearning: false as const } : {}),
     ...(files?.length ? { files } : {}),
   })
 }

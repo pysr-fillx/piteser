@@ -16,6 +16,7 @@ export type DirectMessage = Readonly<{
   conversation: readonly [string, ...string[]]
   deliveryId: string
   text: string
+  allowLearning?: boolean
 }>
 export type ChannelHandler = (
   message: DirectMessage,
@@ -27,7 +28,7 @@ const help = [
   'Tasks • task <title>, tasks, done <id>',
   'Team • bots, delegate <bot> <work>, assign <id> <bot>',
   'Specialists • work <id>, stop <id>, report <id>',
-  'Memory • remember <text>, memories, forget <id>',
+  'Memory • remember <text>, memories [search], forget <id>, memory on/off',
   'Request a search • github, notion or gmail followed by a query',
   'Review • approvals, approve <id>, deny <id>',
   'Use at least 8 characters of an ID.',
@@ -79,7 +80,7 @@ function listing<T extends { id: string }>(
 }
 
 export function createChannelHandler(agent: Agent): ChannelHandler {
-  return async ({ source, account, conversation, deliveryId, text }, signal) => {
+  return async ({ source, account, conversation, deliveryId, text, allowLearning }, signal) => {
     if (
       signal?.aborted ||
       !account.length ||
@@ -112,11 +113,23 @@ export function createChannelHandler(agent: Agent): ChannelHandler {
         source,
         () => {},
         signal,
+        undefined,
+        allowLearning,
       )
-      return turn.reply
+      if (!turn.learnedMemoryIds?.length) return turn.reply
+      // Keep the receipt separate from conversation history and visible even
+      // when the transport needs to truncate a long model reply.
+      const receipt = '\n\nSaved to memory · Manage with “memories” or pause with “memory off”.'
+      return turn.reply.length + receipt.length <= 4000
+        ? turn.reply + receipt
+        : turn.reply.slice(0, 3800).toWellFormed() + '\n' + more + receipt
     }
 
     try {
+      if (allowLearning === false && ['memory', 'remember', 'forget'].includes(verb ?? ''))
+        return 'Send memory commands as a separate plain text message.'
+      if (verb === 'memory' && /^(?:on|off)$/i.test(arg))
+        return await dispatch({ type: 'memory.automatic', enabled: arg.toLowerCase() === 'on' })
       switch (verb) {
         case 'ping':
           return 'Pong!'
@@ -200,12 +213,15 @@ export function createChannelHandler(agent: Agent): ChannelHandler {
             id: resolveId(agent.store.list('task'), arg),
             done: true,
           })
-        case 'memories':
+        case 'memories': {
+          const query = arg.toLowerCase()
           return listing(
             agent.store.list('memory'),
-            'No saved memories.',
-            (memory, id) => id + ' ' + memory.text,
+            query ? 'No matching memories.' : 'No saved memories.',
+            (memory, id) =>
+              memory.text.toLowerCase().includes(query) ? id + ' ' + memory.text : undefined,
           )
+        }
         case 'remember':
           return await dispatch({ type: 'memory.save', text: arg })
         case 'forget':

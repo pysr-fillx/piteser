@@ -38,6 +38,9 @@ const direct = z.object({
   message_id: telegramId,
   message_thread_id: telegramId.optional(),
   text: z.string().trim().min(1).optional(),
+  entities: z.array(z.object({ type: z.string() })).optional(),
+  quote: z.unknown().optional(),
+  external_reply: z.unknown().optional(),
   document: asset.extend({ file_name: z.string(), mime_type: z.string().default('') }).optional(),
   photo: z.array(asset).min(1).max(50).optional(),
   has_protected_content: z.literal(false).optional(),
@@ -116,6 +119,15 @@ export function createTelegramChannel(
     if (!text && !media) return
     files?.observe('telegram', conversation, String(id), media ? [media] : [])
     if (media || !text) return
+    // Telegram's plain text omits quote boundaries and spoiler formatting.
+    const { quote, external_reply, entities } = parsed.data
+    const sharedOrQuoted =
+      quote !== undefined ||
+      external_reply !== undefined ||
+      entities?.some(
+        ({ type }) =>
+          type === 'blockquote' || type === 'expandable_blockquote' || type === 'spoiler',
+      )
     const reply = await handle(
       {
         source: 'telegram',
@@ -123,6 +135,7 @@ export function createTelegramChannel(
         conversation,
         deliveryId: String(id),
         text,
+        ...(sharedOrQuoted ? { allowLearning: false } : {}),
       },
       signal,
     )

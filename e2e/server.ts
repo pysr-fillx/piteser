@@ -34,7 +34,7 @@ const models: Models = {
       defaultModel: 'claude-opus-5-6',
     },
   ],
-  async *generate({ prompt, tasks, discussion, assignment, bot, attachments }, signal) {
+  async *generate({ prompt, tasks, discussion, assignment, bot, attachments, memories }, signal) {
     if (attachments?.length) {
       yield (
         (discussion?.name ?? bot?.name ?? 'Piteser') +
@@ -75,6 +75,11 @@ const models: Models = {
     if (prompt === 'Wait for stop') await delay(60000, undefined, { signal })
     if (bot && !bot.coordinator) {
       yield bot.name + ' received your message.'
+      return
+    }
+    if (bot?.coordinator && prompt.startsWith('What do you remember about ')) {
+      // Echo exactly the context of the current model call, independent of chat history.
+      yield memories.join('\n') || 'No matching memories.'
       return
     }
     if (bot?.coordinator && prompt === 'Ask Planner to draft a plan') {

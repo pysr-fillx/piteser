@@ -538,3 +538,28 @@ test(
     assert.equal(requests, 3)
   },
 )
+
+test('owner DMs can pause learning across transports and inspect or forget a learned fact', async (t) => {
+  const { agent, send, calls } = fixture()
+  t.after(() => agent.close())
+  const telegram = { source: 'telegram' } as const
+  assert.match((await send('Harbor is our product.'))!, /Saved to memory/)
+  assert.equal(agent.store.list('memory')[0]?.learned?.source, 'slack')
+  const id = agent.store.list('memory')[0]!.id
+  assert.match((await send('memory off', telegram))!, /paused/)
+  assert.equal(await send('ask Harbor is our website.', telegram), 'cod reply')
+  assert.deepEqual(calls.at(-1)?.memories, ['Harbor is our product.'])
+  assert.equal(await send('Beacon is our app.'), 'cod reply')
+  assert.equal(await send('memories', telegram), id.slice(0, 8) + ' Harbor is our product.')
+  assert.match((await send('memory on'))!, /is on/)
+  assert.match((await send('/ask Beacon is our app.', telegram))!, /Saved to memory/)
+  assert.equal(agent.store.list('memory')[0]?.learned?.source, 'telegram')
+  assert.equal(await send('memories HARBOR'), id.slice(0, 8) + ' Harbor is our product.')
+  assert.equal(await send('memories absent', telegram), 'No matching memories.')
+  assert.equal(await send('forget ' + id.slice(0, 8)), 'Memory removed.')
+  assert.equal(await send('Lyra is our app.', { allowLearning: false }), 'cod reply')
+  assert.match((await send('memory off', { allowLearning: false }))!, /separate/)
+  assert.equal(agent.snapshot().automaticMemory, true)
+  assert.equal(agent.store.list('memory').length, 1)
+  assert.ok(calls.every((c) => c.history.every((h) => !h.reply.includes('Saved to memory'))))
+})

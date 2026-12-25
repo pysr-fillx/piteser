@@ -1,4 +1,3 @@
-import { randomUUID } from 'node:crypto'
 import {
   ask,
   command,
@@ -19,6 +18,7 @@ import { decide, parseProposal, propose } from './actions.ts'
 import { DiscussionBoard } from './board.ts'
 import type { Connectors } from './connectors.ts'
 import { checkSupport, type Files } from './files.ts'
+import { PersonalMemory } from './memories.ts'
 import { AgentError, Store, type DomainEvent } from './store.ts'
 import { coordinator, Team } from './team.ts'
 
@@ -40,6 +40,7 @@ export class Agent {
   readonly services: Connectors
   readonly channels: MessagingChannels
   readonly shutdown = new AbortController()
+  private readonly memories: PersonalMemory
   private readonly board: DiscussionBoard
   private readonly team: Team
   private readonly running = new Map<string, { controller: AbortController; thread: Thread }>()
@@ -57,6 +58,7 @@ export class Agent {
     this.models = models
     this.services = services
     this.channels = { slack: channels.slack, telegram: channels.telegram }
+    this.memories = new PersonalMemory(store)
     this.board = new DiscussionBoard(store, models, this.shutdown.signal)
     this.team = new Team(store, models, this.shutdown.signal)
     // A terminated process cannot confirm a partially completed action.
@@ -91,6 +93,7 @@ export class Agent {
       bots: this.team.list(),
       tasks: this.store.list('task'),
       memories: this.store.list('memory'),
+      automaticMemory: this.memories.automatic,
       approvals: this.store.list('approval'),
       threads: this.store.summaries(),
       discussions: this.store.discussions(),
@@ -110,7 +113,6 @@ export class Agent {
     const key = source + ':' + id.parse(requestId)
     if (this.shutdown.signal.aborted) throw new AgentError('Stopping.', 503)
     if (this.store.has(key)) throw new AgentError('Already processed.', 409)
-    const created = { id: randomUUID(), createdAt: Date.now() }
     switch (cmd.type) {
       case 'discussion.create':
       case 'discussion.comment':
@@ -136,11 +138,10 @@ export class Agent {
       case 'task.delete':
         return this.team.dispatch(key, cmd, source, this.running.size + this.board.running)
       case 'memory.save':
-        this.store.commit(key, { type: 'memory.saved', memory: { ...created, text: cmd.text } })
-        return 'Saved to memory.'
+      case 'memory.update':
       case 'memory.forget':
-        this.store.commit(key, { type: 'memory.forgotten', id: cmd.id })
-        return 'Memory removed.'
+      case 'memory.automatic':
+        return this.memories.dispatch(key, cmd)
       case 'lookup.request': {
         const approval = propose({ kind: 'search', service: cmd.service, query: cmd.query }, source)
         this.store.commit(key, { type: 'approval.requested', approval })
@@ -190,6 +191,10 @@ export class Agent {
           key,
           { type: 'thread.deleted', id: cmd.id },
           ...related.map((a): DomainEvent => ({ type: 'approval.deleted', id: a.id })),
+          ...this.store
+            .list('memory')
+            .filter((m) => m.learned?.threadId === cmd.id)
+            .map((m): DomainEvent => ({ type: 'memory.forgotten', id: m.id })),
         )
         return 'Conversation deleted.'
       }
@@ -218,16 +223,18 @@ export class Agent {
     send: (delta: string) => void,
     signal?: AbortSignal,
     session?: string,
+    allowLearning = true,
   ) {
-    return this.track(this.generate(ask.parse(input), source, send, signal, session))
+    return this.track(this.generate(ask.parse(input), source, send, signal, session, allowLearning))
   }
 
   private async generate(
     input: Ask,
     source: Source,
     send: (delta: string) => void,
-    signal?: AbortSignal,
-    session?: string,
+    signal: AbortSignal | undefined,
+    session: string | undefined,
+    allowLearning: boolean,
   ) {
     const { threadId, runId, prompt, provider, model } = input
     if (signal?.aborted) throw new AgentError('Run stopped.', 409)
@@ -296,6 +303,14 @@ export class Agent {
             .filter((t) => !t.done)
             .slice(0, 30)
         : []
+      const history = (previous?.turns ?? [])
+        .filter((t) => t.status === 'completed')
+        .slice(-10)
+        .map((t) => ({ prompt: t.prompt.slice(0, 4000), reply: t.reply.slice(0, 6000) }))
+      const learn =
+        bot.coordinator && allowLearning && !files
+          ? this.memories.prepare(prompt, source, threadId, runId)
+          : undefined
       const context: ChatContext = {
         bot,
         ...(files
@@ -305,16 +320,9 @@ export class Agent {
         prompt,
         threadId,
         runId,
-        history: (previous?.turns ?? [])
-          .filter((t) => t.status === 'completed')
-          .slice(-10)
-          .map((t) => ({ prompt: t.prompt.slice(0, 4000), reply: t.reply.slice(0, 6000) })),
-        memories: bot.coordinator
-          ? this.store
-              .list('memory')
-              .slice(0, 25)
-              .map((m) => m.text)
-          : [],
+        history,
+        memories: bot.coordinator ? this.memories.recall(prompt, history) : [],
+        ...(learn ? { learning: true } : {}),
         tasks: tasks.map((t) => t.title),
       }
       if (bot.coordinator) {
@@ -360,14 +368,18 @@ export class Agent {
       } else if (suggestion) approval = propose(suggestion, source, threadId)
       const reply = approval ? this.review(approval) : output
       if (!streamed) send(reply)
+      abort.throwIfAborted()
+      const learned = suggestion ? undefined : learn?.()
       const completed: Turn = {
         ...pending,
         status: 'completed',
         reply,
         ...(approval ? { approvalId: approval.id } : {}),
+        ...(learned ? { learnedMemoryIds: [learned.memory.id] } : {}),
       }
       const facts: DomainEvent[] = [{ type: 'run.completed', thread: finish(thread, completed) }]
       if (approval) facts.push({ type: 'approval.requested', approval })
+      if (learned) facts.push(learned)
       this.store.commit(null, ...facts)
       return completed
     } catch {

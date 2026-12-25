@@ -85,7 +85,8 @@ Piteser receives owner DMs and sends replies in the original Slack thread. Ordin
 | `bots`, `assign <id> <bot>`                         | List the team or change a task’s owner     |
 | `delegate <bot> <work>`                             | Create and run a specialist task           |
 | `work <id>`, `stop <id>`, `report <id>`             | Start or stop work, or read a report       |
-| `remember <text>`, `memories`, `forget <id>`        | Manage saved context                       |
+| `remember <text>`, `memories [term]`, `forget <id>` | Manage saved context                       |
+| `memory off`, `memory on`                           | Pause or resume automatic learning         |
 | `github <query>`, `notion <title>`, `gmail <query>` | Propose a read-only search                 |
 | `approvals`, `approve <id>`, `deny <id>`            | Review or resolve a proposal once          |
 
@@ -94,6 +95,16 @@ IDs accept a unique prefix of at least eight characters. Direct owner commands s
 For example, DM `delegate Planner Plan a picnic for six`. Piteser replies with Planner’s report and a task ID. Use `report 12ab34cd` to read it again and `done 12ab34cd` after review, replacing the example ID with yours. To ask another specialist, use `assign 12ab34cd Reviewer` and `work 12ab34cd` before marking it done.
 
 For a plain-language request such as “Ask Planner to draft a picnic plan”, Piteser proposes the exact instructions and recipient first. Review the proposal, then send `approve` or `deny` with the **approval** ID. If the recipient’s role or model has changed, request a new proposal.
+
+## Personal memory
+
+Piteser looks for relevant details across **all saved memories** when you chat. A project definition can resurface months later, even if you saved many unrelated notes in the meantime. An in-process index ranks matching words, giving uncommon names more weight. A short follow-up can reuse the previous question’s topic. Up to two short communication preferences can carry across topics. The selected notes fit in 6,000 serialized characters. Matching uses words and may miss synonyms.
+
+**Automatic memory** is enabled by default. Short, clear English and Thai statements such as “Harbor is our app”, “By event I mean an announcement for users” or “I prefer concise replies” can teach Piteser directly. Related statements in one clarification stay together. A new single definition can correct an earlier automatic definition of the same term. Your manually saved or edited notes take priority.
+
+- Learning uses new text you send to Piteser from the paired app, your own Slack DMs or a private Telegram bot chat command such as `ask`. A successful ordinary reply and its learned note are saved together. The rules run locally without another model call or a scan of old chats.
+- Board posts, specialist conversations, other people’s messages, files, bot output and model proposals are excluded. The rules skip mixed requests, marked quotes, and common sensitive or temporary details. They can miss unfamiliar wording or mistake an unmarked paste for your own words. Model-proposed saves still require approval.
+- Tap **Saved to memory** under a reply to inspect or forget the note. **Tools → Memory** lets you search, edit, forget or pause learning across devices. Pausing keeps existing memories available. Deleting a conversation removes memories learned from it. Saved or edited notes survive, and forgetting a note leaves existing chat and review history intact.
 
 ## Models and connected apps
 
@@ -107,7 +118,7 @@ For a plain-language request such as “Ask Planner to draft a picnic plan”, P
 
 Override defaults with `PITESER_COD_MODEL`, `PITESER_CODEO_MODEL` and `PITESER_CLAUDE_MODEL`. The model picker also exposes other text model IDs advertised by the pool. The app calls the pool directly to avoid inheriting interactive wrapper permissions. CLI clients receive stdin in a temporary directory with a restricted environment. Their final answer arrives as one chunk. The Responses adapter streams text deltas.
 
-In personal chats the selected provider receives your prompt, up to ten recent completed turns, the 25 most recent memories and up to 30 open tasks. It also receives the enabled Slack and Telegram flags from Settings and the names of available search services. Bot messaging gives the model no access to Slack workspace search, channel history or other DMs. The model cannot test live delivery. Forgetting a memory removes it from future memory context. Existing conversations or review records that mention it are independent. Connector results are displayed to the owner and excluded from automatic model context.
+In personal chats the selected provider receives your prompt, up to ten recent completed turns, relevant saved memories and up to 30 open tasks. It also receives the enabled Slack and Telegram flags from Settings and the names of available search services. Bot messaging gives the model no access to Slack workspace search, channel history or other DMs. The model cannot test live delivery. Forgetting a memory removes it from future memory context. Existing conversations or review records that mention it are independent. Connector results are displayed to the owner and excluded from automatic model context.
 
 | Search                                                                                           | Server configuration and returned data                                                                                                                                                                          |
 | ------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
