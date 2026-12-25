@@ -107,7 +107,11 @@ test('bot editor validates names, binds the selected route and retains removed r
   await button(page, 'Remove bot').click()
   await expect(dialog(page)).toContainText('read-only')
   await button(page, 'Remove').click()
-  await expect(button(page, 'Edit Editor')).toBeHidden()
+  // The confirmation also hides the bot list and has its own Close button.
+  // Wait for the refreshed list before checking removal or closing the panel.
+  const bots = page.getByRole('dialog', { name: 'Bots', exact: true })
+  await expect(bots).toBeVisible()
+  await expect(button(page, 'Edit Editor')).toHaveCount(0)
   await button(page, 'Close').click()
   await button(page, 'Open room First draft').click()
   await expect(page.getByText('This bot was removed.', { exact: false })).toBeVisible()
