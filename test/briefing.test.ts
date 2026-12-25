@@ -1,0 +1,131 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import type { Approval, Bot, Task, TaskWork, ThreadSummary } from '@piteser/core'
+import { brief } from '../apps/web/src/brief.ts'
+
+const bot: Bot = {
+  id: 'reviewer',
+  name: 'Reviewer',
+  role: 'Check the plan.',
+  provider: 'cod',
+  model: 'test',
+  coordinator: false,
+}
+const task: Task = { id: 'plan', title: 'Check the milestones', createdAt: 1, done: false }
+const work: TaskWork = { id: 'work', bot, startedAt: 2, approvalId: 'ask', status: 'running' }
+const approval: Approval = {
+  id: 'ask',
+  action: { kind: 'delegate', title: task.title, bot },
+  createdAt: 1,
+  status: 'pending',
+  source: 'slack',
+}
+
+test('the brief follows one delegation through approval, review and sign-off without counting it twice', () => {
+  const project = (status: Approval['status'], active?: Task) =>
+    brief({
+      approvals: [{ ...approval, status, taskId: active?.id }],
+      tasks: active ? [active] : [],
+      threads: [],
+    })
+  assert.equal(project('pending').decisions[0]?.value.id, approval.id)
+  const started = project('running', { ...task, work })
+  assert.deepEqual(
+    started.following.map((item) => item.value.id),
+    [task.id],
+  )
+  assert.equal(started.decisions.length, 0)
+  const reported: Task = {
+    ...task,
+    work: { ...work, status: 'completed', finishedAt: 3, report: 'Ready to review' },
+  }
+  const ready = project('completed', reported)
+  assert.deepEqual(
+    ready.decisions.map((item) => item.value.id),
+    [task.id],
+  )
+  assert.equal(ready.handled.length + ready.following.length, 0)
+  const finished = project('completed', { ...reported, done: true })
+  assert.equal(finished.decisions.length + finished.following.length, 0)
+  assert.deepEqual(
+    finished.handled.map((item) => item.value.id),
+    [task.id],
+  )
+  assert.deepEqual(project('completed', reported), ready)
+})
+
+test('failures need a decision, stopped work remains open and old reports stay archived', () => {
+  const { decisions, following, handled } = brief({
+    tasks: [
+      { ...task, work: { ...work, status: 'failed', finishedAt: 20 } },
+      { ...task, id: 'stopped', work: { ...work, status: 'cancelled', finishedAt: 3 } },
+      { ...task, id: 'reassigned', workHistory: [{ ...work, status: 'completed', report: 'Old' }] },
+    ],
+    approvals: [
+      { ...approval, id: 'new', createdAt: 10 },
+      { ...approval, taskId: task.id, status: 'failed' },
+      { ...approval, id: 'denied', status: 'denied' },
+    ],
+    threads: [],
+  })
+  assert.deepEqual(
+    decisions.map((item) => item.value.id),
+    [task.id, 'new'],
+  )
+  assert.deepEqual(
+    following.map((item) => item.value.id),
+    ['stopped', 'reassigned'],
+  )
+  assert.deepEqual(handled, [])
+})
+
+test('personal actions count only once and a failed search never appears as handled', () => {
+  const search = { kind: 'search', service: 'github', query: 'issues' } as const
+  const { following, handled } = brief({
+    tasks: [task],
+    approvals: [
+      { ...approval, status: 'completed', action: { kind: 'task', title: task.title } },
+      { ...approval, action: search, status: 'running', id: 'busy', createdAt: 3 },
+      { ...approval, action: search, status: 'completed', id: 'searched' },
+      { ...approval, action: search, status: 'failed', id: 'failed' },
+      {
+        ...approval,
+        action: { kind: 'memory', text: 'Note' },
+        status: 'completed',
+        id: 'note',
+        createdAt: 2,
+      },
+    ],
+    threads: [],
+  })
+  assert.deepEqual(
+    following.map((item) => item.value.id),
+    ['busy', task.id],
+  )
+  assert.deepEqual(
+    handled.map((item) => item.value.id),
+    ['note', 'searched'],
+  )
+})
+
+test('the activity shortcut follows channel timestamps independently of pins and private activity', () => {
+  const state = { tasks: [], approvals: [] }
+  const thread: ThreadSummary = {
+    id: 'mine',
+    source: 'web',
+    updatedAt: 10,
+    title: 'Plan',
+    running: false,
+  }
+  assert.equal(brief({ ...state, threads: [thread] }).latest, undefined)
+  const threads: ThreadSummary[] = [
+    thread,
+    { ...thread, id: 'pinned', source: 'telegram', updatedAt: 2, pinned: true },
+    { ...thread, id: 'new', source: 'slack', updatedAt: 7 },
+  ]
+  assert.equal(brief({ ...state, threads }).latest?.id, 'new')
+  assert.deepEqual(
+    threads.map((item) => item.id),
+    ['mine', 'pinned', 'new'],
+  )
+})

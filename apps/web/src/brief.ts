@@ -1,0 +1,48 @@
+import type { Approval, Task, ThreadSummary, Workspace } from '@piteser/core'
+
+export type BriefItem = { kind: 'approval'; value: Approval } | { kind: 'task'; value: Task }
+
+export function itemTime(item: BriefItem) {
+  const work = item.kind === 'task' ? item.value.work : undefined
+  return work?.finishedAt ?? work?.startedAt ?? item.value.createdAt
+}
+
+function newest(a: BriefItem, b: BriefItem) {
+  return itemTime(b) - itemTime(a)
+}
+
+// One decision can produce an approval, a task and a report. The task is the
+// source of truth once it exists. A report still needs the owner's sign-off.
+export function brief(state: Pick<Workspace, 'tasks' | 'approvals' | 'threads'>) {
+  const decisions: BriefItem[] = []
+  const following: BriefItem[] = []
+  const handled: BriefItem[] = []
+  for (const value of state.tasks) {
+    const item = { kind: 'task', value } as const
+    if (value.done) handled.push(item)
+    else if (value.work?.status === 'completed' || value.work?.status === 'failed')
+      decisions.push(item)
+    else following.push(item)
+  }
+  for (const value of state.approvals) {
+    const item = { kind: 'approval', value } as const
+    if (value.status === 'pending') decisions.push(item)
+    else if (value.action.kind === 'search' || value.action.kind === 'memory') {
+      if (value.status === 'running') following.push(item)
+      if (value.status === 'completed') handled.push(item)
+    }
+  }
+
+  // Workspace order can reflect pinning and renames. Choose the latest
+  // channel update without changing which private conversation is active.
+  let latest: ThreadSummary | undefined
+  for (const thread of state.threads) {
+    if (thread.source !== 'web' && (!latest || thread.updatedAt > latest.updatedAt)) latest = thread
+  }
+  return {
+    decisions: decisions.sort(newest),
+    following: following.sort(newest),
+    handled: handled.sort(newest),
+    latest,
+  }
+}

@@ -74,14 +74,16 @@ export function Report({
   work,
   state,
   previous = false,
+  expanded = false,
 }: {
   work: TaskWork
   state: Workspace
   previous?: boolean
+  expanded?: boolean
 }) {
   const date = new Date(work.finishedAt ?? work.startedAt)
   return (
-    <details className="group/report rounded-xl bg-secondary px-3">
+    <details open={expanded} className="group/report rounded-xl bg-secondary px-3">
       <summary className="flex min-h-11 cursor-pointer items-center gap-2 text-sm font-medium">
         <FileText className="size-4 shrink-0 text-muted-foreground" />
         <span className="min-w-0 flex-1">
@@ -109,7 +111,12 @@ export function Report({
 }
 
 type Props = { state: Workspace; dispatch: Dispatch }
-export function TaskItem({ state, dispatch, task }: Props & { task: Task }) {
+export function TaskItem({
+  state,
+  dispatch,
+  task,
+  expandReport,
+}: Props & { task: Task; expandReport?: boolean }) {
   const [busy, setBusy] = useState(false)
   const [removing, remove] = useState(false)
   const { id, title, done, work } = task
@@ -222,7 +229,9 @@ export function TaskItem({ state, dispatch, task }: Props & { task: Task }) {
             {locked && <LoaderCircle className="size-4 animate-spin" />}
             {work.error ?? statuses[work.status]}
           </p>
-          {work.report && <Report key={work.id} state={state} work={work} />}
+          {work.report && (
+            <Report key={work.id} state={state} work={work} expanded={!!expandReport} />
+          )}
         </div>
       )}
       {!!task.workHistory?.length && (

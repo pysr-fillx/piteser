@@ -1,0 +1,203 @@
+.briefing {
+  --brief-space: clamp(16px, 4.5vw, 24px);
+  --brief-green: light-dark(#126b52, #79daba);
+  --brief-mint: light-dark(#edf8f3, #172d28);
+  --brief-copy: light-dark(#414248, #d0d0d8);
+  container: briefing / inline-size;
+  flex: 1;
+  min-height: 0;
+  width: min(100%, 932px);
+  margin-inline: auto;
+}
+.brief-stage {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr) auto auto;
+  height: 100%;
+  letter-spacing: -0.012em;
+}
+.brief-feed,
+.brief-rail,
+.brief-dock {
+  min-width: 0;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: none;
+}
+.brief-feed {
+  padding: 14px var(--brief-space) 12px;
+}
+.brief-greeting {
+  padding-bottom: 16px;
+}
+.brief-greeting h1 {
+  font-size: clamp(1.625rem, 4cqw, 1.875rem);
+  font-weight: 600;
+  line-height: 1.2;
+  letter-spacing: -0.048em;
+}
+.brief-activity,
+.brief-source,
+.brief-work-row,
+.brief-group-title {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  min-height: 44px;
+  gap: 8px;
+  text-align: left;
+}
+:is(.brief-activity, .brief-source, .brief-work-row, .brief-group-title) svg {
+  flex: none;
+}
+.brief-activity {
+  margin-bottom: 8px;
+  padding: 9px 12px;
+  border-radius: 14px;
+  background: var(--brief-mint);
+  color: var(--brief-green);
+}
+.brief-activity > span:first-child {
+  background: color-mix(in srgb, var(--brief-green) 15%, transparent);
+}
+.brief-activity > span:nth-child(2) {
+  color: var(--foreground);
+}
+.brief-activity > span:nth-child(2) > span + span {
+  color: var(--brief-copy);
+}
+.brief-activity:hover {
+  background: color-mix(in srgb, var(--brief-green) 8%, var(--brief-mint));
+}
+.brief-decision {
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--border);
+}
+.brief-decision p {
+  color: var(--brief-copy);
+}
+.brief-source {
+  gap: 6px;
+  color: var(--muted);
+  font-size: 0.8125rem;
+}
+.brief-source:hover {
+  color: var(--foreground);
+}
+.brief-review {
+  min-height: 44px;
+  border-radius: 24px;
+}
+.brief-review > span {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  border-radius: 24px;
+  padding: 9px 15px;
+  font-weight: 550;
+  font-size: 0.84375rem;
+  line-height: 1.4;
+  color: var(--background);
+  background: var(--foreground);
+}
+.brief-review:hover > span {
+  opacity: 0.88;
+}
+.brief-rail {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  margin-inline: var(--brief-space);
+  border-block: 1px solid var(--border);
+}
+.brief-group + .brief-group {
+  border-left: 1px solid var(--border);
+}
+.brief-group-title {
+  justify-content: center;
+  gap: 6px;
+  min-height: 46px;
+  font-size: 0.8125rem;
+  font-weight: 520;
+}
+.brief-samples,
+.brief-chevron {
+  display: none;
+}
+.brief-work-row {
+  align-items: flex-start;
+  padding: 10px 2px;
+  border-radius: 8px;
+}
+.brief-work-row:hover,
+.brief-group-title:hover {
+  background: color-mix(in srgb, var(--foreground) 4%, transparent);
+}
+.brief-dock {
+  padding-inline: calc(var(--brief-space) - 4px);
+  padding-top: 12px;
+}
+@container briefing (width < 18rem) {
+  .brief-activity > span:first-child,
+  .brief-time,
+  .brief-group-title svg {
+    display: none;
+  }
+  .brief-source {
+    flex-wrap: wrap;
+  }
+}
+@container briefing (width < 21.25rem) {
+  .brief-group-title {
+    gap: 4px;
+    font-size: 0.75rem;
+  }
+  .brief-source {
+    font-size: 0.75rem;
+  }
+}
+@container briefing (width < 38.75rem) {
+  :root[data-keyboard] .brief-rail {
+    display: none;
+  }
+}
+@container briefing (min-width: 38.75rem) {
+  .brief-stage {
+    grid-template-columns: minmax(0, 1fr) min(31%, 273px);
+    grid-template-rows: minmax(0, 1fr) auto;
+    padding-right: var(--brief-space);
+  }
+  .brief-rail {
+    display: block;
+    grid-area: 1 / 2 / -1 / 3;
+    background: color-mix(in srgb, var(--secondary) 80%, var(--background));
+    margin: 10px 0 14px;
+    border: none;
+    border-radius: 20px;
+    padding: 4px clamp(12px, 1.7cqw, 16px);
+    align-self: start;
+    max-height: calc(100% - 24px);
+  }
+  .brief-group + .brief-group {
+    border-left: none;
+    border-top: 1px solid var(--border);
+  }
+  .brief-group-title {
+    justify-content: flex-start;
+    flex-wrap: wrap;
+    row-gap: 0;
+    padding-block: 6px;
+  }
+  .brief-group-title span {
+    margin-left: auto;
+    font-size: 0.75rem;
+    font-weight: 450;
+  }
+  .brief-samples {
+    display: block;
+    padding-bottom: 10px;
+  }
+  .brief-chevron {
+    display: block;
+  }
+}
