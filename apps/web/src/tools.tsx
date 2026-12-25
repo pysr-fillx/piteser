@@ -12,7 +12,6 @@ import {
   LockKeyhole,
   LogOut,
   Notebook,
-  Trash2,
   Unplug,
   UsersRound,
   X,
@@ -29,6 +28,7 @@ import { Button, Panel, cn } from '@piteser/ui'
 import { Alert, AppearanceSwitch, Notifications, type Appearance } from './welcome.tsx'
 import { Report, TaskItem, Tasks } from './tasks.tsx'
 import { available, Bots } from './bots.tsx'
+import { Memories } from './memory.tsx'
 import { ModelPicker } from './model-picker.tsx'
 import { Telegram } from './telegram.tsx'
 import { ChannelFiles } from './channel-files.tsx'
@@ -204,78 +204,6 @@ function Approvals({ state, dispatch }: Props) {
         <ApprovalCard key={item.id} item={item} state={state} dispatch={dispatch} />
       ))}
     </div>
-  )
-}
-
-function Memories({ state, dispatch }: Props) {
-  const [value, set] = useState('')
-  const [removing, remove] = useState('')
-  const [busy, setBusy] = useState(false)
-  async function add() {
-    setBusy(true)
-    if (await dispatch({ type: 'memory.save', text: value })) set('')
-    setBusy(false)
-  }
-  const items = state.memories
-  return (
-    <>
-      <form
-        className="flex items-center gap-2 pb-3"
-        onSubmit={(e) => {
-          e.preventDefault()
-          void add()
-        }}
-      >
-        <input
-          className="field h-11"
-          value={value}
-          required
-          maxLength={2000}
-          onChange={(e) => set(e.target.value)}
-          placeholder="What should I remember?"
-        />
-        <Button className="h-11" disabled={!value.trim() || busy}>
-          Save
-        </Button>
-      </form>
-      <p className="mb-3 text-xs leading-relaxed text-muted-foreground">
-        The 25 most recent memories are included in Piteser requests.
-      </p>
-      {!items.length && <Empty icon={<Notebook />}>No saved memories yet.</Empty>}
-      {items.map((item) => {
-        return (
-          <div
-            key={item.id}
-            className="flex items-center gap-1 border-t py-2 text-[15px] leading-relaxed"
-          >
-            <p className="min-w-0 flex-1 whitespace-pre-wrap">{item.text}</p>
-            {removing === item.id ? (
-              <div className="flex shrink-0 gap-1">
-                <Button variant="ghost" size="icon" aria-label="Keep" onClick={() => remove('')}>
-                  <X />
-                </Button>
-                <Button
-                  variant="destructive"
-                  onClick={() => void dispatch({ type: 'memory.forget', id: item.id })}
-                >
-                  Forget
-                </Button>
-              </div>
-            ) : (
-              <Button
-                size="icon"
-                variant="ghost"
-                className="text-muted-foreground"
-                aria-label={'Remove ' + item.text}
-                onClick={() => remove(item.id)}
-              >
-                <Trash2 />
-              </Button>
-            )}
-          </div>
-        )
-      })}
-    </>
   )
 }
 

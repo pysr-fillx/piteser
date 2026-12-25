@@ -618,6 +618,7 @@ function Desk({
           <>
             <Conversation
               key={active}
+              threadId={active}
               botId={botId}
               state={state}
               turns={thread.data?.turns}

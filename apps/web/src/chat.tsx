@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { ArrowDown, ArrowUp, ChevronDown, Check, Copy, Plus, Square, Paperclip } from 'lucide-react'
 import {
   type Ask,
@@ -12,6 +12,7 @@ import { Button, cn, Menu } from '@piteser/ui'
 import { ApprovalCard, tools, type Dispatch, type Tool } from './tools.tsx'
 import { Loading, Orb } from './welcome.tsx'
 import { BotAvatar, coordinator } from './bots.tsx'
+import { MemoryReceipt } from './memory.tsx'
 import { Attachments, FileButton, SelectedFiles, type FileDraft } from './attachments.tsx'
 
 const Markdown = lazy(() => import('./markdown.tsx'))
@@ -238,7 +239,7 @@ function CopyButton({ text }: { text: string }) {
     <Button
       className="text-muted-foreground"
       variant="ghost"
-      size="icon-sm"
+      size="icon"
       aria-label={copied ? 'Copied' : 'Copy reply'}
       onClick={() => {
         void navigator.clipboard
@@ -264,6 +265,7 @@ export type Streaming = Ask & {
 
 export function Conversation({
   state,
+  threadId,
   botId,
   turns,
   live,
@@ -271,6 +273,7 @@ export function Conversation({
   retry,
 }: {
   state: Workspace
+  threadId: string
   botId: string
   turns: Turn[] | undefined
   live: Streaming | undefined
@@ -279,6 +282,10 @@ export function Conversation({
 }) {
   const pane = useRef<HTMLDivElement>(null)
   const [scrolled, setScrolled] = useState(false)
+  const memories = useMemo(
+    () => new Map(state.memories.map((item) => [item.id, item])),
+    [state.memories],
+  )
   const messages: Turn[] = [...(turns ?? [])]
   if (live) {
     const existing = messages.findIndex((m) => m.id === live.runId)
@@ -357,8 +364,18 @@ export function Conversation({
                       <Suspense fallback={<p className="whitespace-pre-wrap">{turn.reply}</p>}>
                         <Markdown text={turn.reply} />
                       </Suspense>
-                      <div className="-ml-2 mt-2">
+                      <div className="-ml-3 mt-2 flex flex-wrap items-center">
                         <CopyButton text={turn.reply} />
+                        {botId === coordinator &&
+                        state.automaticMemory !== undefined &&
+                        turn.learnedMemoryIds?.length ? (
+                          <MemoryReceipt
+                            turn={turn}
+                            threadId={threadId}
+                            memories={memories}
+                            dispatch={dispatch}
+                          />
+                        ) : null}
                       </div>
                     </div>
                   ) : (
