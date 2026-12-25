@@ -3,6 +3,7 @@ import { ArrowDown, ArrowUp, ChevronDown, Check, Copy, Plus, Square, Paperclip }
 import {
   type Ask,
   type Attachment,
+  type Memory,
   type Model,
   type ProviderInfo,
   type Turn,
@@ -282,10 +283,19 @@ export function Conversation({
 }) {
   const pane = useRef<HTMLDivElement>(null)
   const [scrolled, setScrolled] = useState(false)
-  const memories = useMemo(
-    () => new Map(state.memories.map((item) => [item.id, item])),
-    [state.memories],
-  )
+  // Link receipts from the current provenance. Reviewing a previous message
+  // must not rewrite that conversation or move it to the top of the inbox.
+  const receipts = useMemo(() => {
+    const byTurn = new Map<string, Memory[]>()
+    for (const memory of state.memories) {
+      if (memory.learned?.threadId !== threadId) continue
+      const id = memory.learned.turnId
+      const items = byTurn.get(id) ?? []
+      items.push(memory)
+      byTurn.set(id, items)
+    }
+    return byTurn
+  }, [state.memories, threadId])
   const messages: Turn[] = [...(turns ?? [])]
   if (live) {
     const existing = messages.findIndex((m) => m.id === live.runId)
@@ -321,6 +331,7 @@ export function Conversation({
       >
         <div className="reading-column space-y-6 pt-3 pb-4">
           {messages.map((turn) => {
+            const receipt = receipts.get(turn.id)
             const approval = state.approvals.find((a) => a.id === turn.approvalId)
             const provider = state.providers.find((p) => p.id === turn.provider)
             return (
@@ -366,15 +377,8 @@ export function Conversation({
                       </Suspense>
                       <div className="-ml-3 mt-2 flex flex-wrap items-center">
                         <CopyButton text={turn.reply} />
-                        {botId === coordinator &&
-                        state.automaticMemory !== undefined &&
-                        turn.learnedMemoryIds?.length ? (
-                          <MemoryReceipt
-                            turn={turn}
-                            threadId={threadId}
-                            memories={memories}
-                            dispatch={dispatch}
-                          />
+                        {botId === coordinator && state.automaticMemory !== undefined && receipt ? (
+                          <MemoryReceipt turnId={turn.id} items={receipt} dispatch={dispatch} />
                         ) : null}
                       </div>
                     </div>

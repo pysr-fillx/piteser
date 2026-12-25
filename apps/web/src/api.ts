@@ -1,6 +1,13 @@
 import { QueryClient } from '@tanstack/react-query'
 import { readReply, runInput } from '@piteser/ag-ui'
-import type { Ask, Command, Discussion, Thread, Workspace } from '@piteser/core'
+import type {
+  Ask,
+  Command,
+  Discussion,
+  MemoryHistoryPreview,
+  Thread,
+  Workspace,
+} from '@piteser/core'
 
 export const queries = new QueryClient({
   defaultOptions: { queries: { retry: false, networkMode: 'always', staleTime: 15000 } },
@@ -36,6 +43,8 @@ export const api = {
   pair: (code: string) => json('session', 'POST', { code }),
   logout: () => json('session', 'DELETE'),
   workspace: () => json<Workspace>('state'),
+  memoryHistory: async (signal: AbortSignal): Promise<MemoryHistoryPreview> =>
+    (await request('memory/history', 'GET', undefined, signal)).json(),
   discussion: (id: string) => json<Discussion>('discussions/' + id),
   thread: (id: string) => json<Thread>('threads/' + id),
   run: async (input: Ask, update: (delta: string) => void, signal: AbortSignal) => {

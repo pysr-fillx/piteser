@@ -102,9 +102,17 @@ Piteser looks for relevant details across **all saved memories** when you chat. 
 
 **Automatic memory** is enabled by default. Short, clear English and Thai statements such as “Harbor is our app”, “By event I mean an announcement for users” or “I prefer concise replies” can teach Piteser directly. Related statements in one clarification stay together. A new single definition can correct an earlier automatic definition of the same term. Your manually saved or edited notes take priority.
 
-- Learning uses new text you send to Piteser from the paired app, your own Slack DMs or a private Telegram bot chat command such as `ask`. A successful ordinary reply and its learned note are saved together. The rules run locally without another model call or a scan of old chats.
+- Automatic learning uses new text you send to Piteser from the paired app, your own Slack DMs or a private Telegram bot chat command such as `ask`. A successful ordinary reply and its learned note are saved together. The rules run locally without another model call or a scan of old chats.
 - Board posts, specialist conversations, other people’s messages, files, bot output and model proposals are excluded. The rules skip mixed requests, marked quotes, and common sensitive or temporary details. They can miss unfamiliar wording or mistake an unmarked paste for your own words. Model-proposed saves still require approval.
 - Tap **Saved to memory** under a reply to inspect or forget the note. **Tools → Memory** lets you search, edit, forget or pause learning across devices. Pausing keeps existing memories available. Deleting a conversation removes memories learned from it. Saved or edited notes survive, and forgetting a note leaves existing chat and review history intact.
+
+### Review past chats
+
+Open **Tools → Memory → Review past chats** to find facts in older private chats with Piteser in the paired app. The server checks your own completed text messages locally. It leaves Slack, Telegram, Board, specialist chats, files and assistant replies out of the suggestions. Nothing goes to a model during review. After you save a memory, it can be included in future replies just like other saved notes.
+
+Suggestions start selected. Uncheck any you want to skip and save the rest together. **Cancel** leaves the batch unchanged. Saving dismisses unchecked items from that batch. For more than 100 suggestions, review another batch after saving, or clear the selection and use **Skip this batch**. A saved note appears under its original reply without changing the order of your chats.
+
+Review respects pauses, existing saved definitions and previous reviews. It keeps the newest explicit definition or recognized language and reply-length preference. Older versions did not record whether each message was eligible, so review skips uncertain turns after the first change to automatic learning. If an edit or removal has no traceable source, review skips earlier messages to avoid suggesting a forgotten detail.
 
 ## Models and connected apps
 

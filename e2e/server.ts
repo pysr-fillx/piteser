@@ -2,7 +2,7 @@
 // production HTTP, AG-UI, SQLite and PWA paths through controlled boundaries.
 import { setTimeout as delay } from 'node:timers/promises'
 import { Agent, Store, type Models } from '@piteser/agent'
-import { attachmentTypes } from '@piteser/core'
+import { attachmentTypes, type Thread, type Turn } from '@piteser/core'
 import { listen } from '../apps/bot/src/http/web.ts'
 import { syntheticScribe } from './telegram-fixture.ts'
 import { syntheticChannels } from './channel-files-fixture.ts'
@@ -126,6 +126,49 @@ const agent = new Agent(
   },
   { slack: !!channelFiles || process.env.PITESER_TEST_SLACK === '1', telegram: !!channelFiles },
 )
+// Reproduce chats from before automatic learning, including the original
+// owner command receipts. Going through agent.run would learn the facts now.
+const pastChats = process.env.PITESER_TEST_PAST_CHATS
+if (pastChats === 'sample' || pastChats === 'many') {
+  const chats: Record<string, string[]> = {
+    product: ['Harbor is our app.', 'What is shipping this week?'],
+    details: ['Launch means a release notice.', 'I prefer concise replies.'],
+  }
+  if (pastChats === 'many') {
+    // One more suggestion than fits in the first review.
+    for (let i = 0; i < 98; i++) chats['app-' + i] = ['Harbor ' + i + ' is our app.']
+  }
+  for (const [id, prompts] of Object.entries(chats)) {
+    if (agent.store.read('thread', id)) continue
+    const turns: Turn[] = []
+    for (const prompt of prompts) {
+      const turn: Turn = {
+        id: crypto.randomUUID(),
+        provider: 'cod',
+        model: 'gpt-6.3-astra',
+        createdAt: Date.now(),
+        prompt,
+        status: 'running',
+        reply: '',
+      }
+      const thread: Thread = {
+        id,
+        title: id,
+        botId: 'piteser',
+        source: 'web',
+        updatedAt: turn.createdAt,
+        running: true,
+        turns: [...turns, turn],
+      }
+      agent.store.commit('web:' + turn.id, { type: 'run.started', thread })
+      turns.push({ ...turn, status: 'completed', reply: 'Summit is our company.' })
+      agent.store.commit(null, {
+        type: 'run.completed',
+        thread: { ...thread, running: false, turns },
+      })
+    }
+  }
+}
 // Mirror a direct message for each synthetic file destination, without ever
 // passing its private file list or bytes to the agent.
 for (const { id: threadId, source } of channelFiles?.list().conversations ?? []) {

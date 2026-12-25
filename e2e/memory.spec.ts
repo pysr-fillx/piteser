@@ -2,7 +2,10 @@ import { test as base, expect, type Page } from '@playwright/test'
 import type { Command, Workspace } from '@piteser/core'
 import { serve, type Fixture } from './fixture.ts'
 
-const test = base.extend<{ app: Fixture }>({ app: serve })
+const test = base.extend<{ app: Fixture; pastChats: false | 'sample' | 'many' }>({
+  app: serve,
+  pastChats: false,
+})
 const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true })
 
 async function send(page: Page, message: string) {
@@ -23,7 +26,8 @@ async function command(page: Page, app: Fixture, command: Command) {
   expect(response.ok()).toBe(true)
 }
 
-test.beforeEach(async ({ page, app }) => {
+test.beforeEach(async ({ page, app, pastChats }) => {
+  if (pastChats) await app.restart({ pastChats })
   await page.setViewportSize({ width: 375, height: 812 })
   await page.addInitScript(() => {
     Object.defineProperty(navigator, 'standalone', { value: true })
@@ -128,4 +132,157 @@ test('a new chat receives the matching learned note after many unrelated saves',
   await expect(page.locator('article')).toHaveCount(1)
   await expect(page.locator('article .prose').getByText(note, { exact: true })).toBeVisible()
   await expect(page.locator('article')).not.toContainText('Shopping list')
+})
+
+test.describe('Review past chats', () => {
+  test.use({ pastChats: 'sample' })
+
+  test('preview is private until the owner saves a selection, then fresh chats recall it', async ({
+    app,
+    page,
+  }) => {
+    const state = async (): Promise<Workspace> =>
+      (await page.request.get(app.origin + '/api/state')).json()
+    const before = await state()
+    expect(before.memories).toEqual([])
+    const review = button(page, 'Review past chats')
+    const dialog = page.getByRole('dialog', { name: 'Review past chats' })
+    const preference = dialog.getByRole('checkbox', {
+      name: 'I prefer concise replies.',
+      exact: true,
+    })
+    const requests: string[] = []
+    page.on('request', (request) => {
+      if (request.url() === app.origin + '/api/memory/history') requests.push(request.method())
+    })
+    await openMemory(page)
+    await expect(review).toBeEnabled()
+    expect(requests).toEqual([])
+    const preview = page.waitForResponse(app.origin + '/api/memory/history')
+    await review.click()
+    await expect(dialog.getByRole('checkbox')).toHaveCount(3)
+    await expect(dialog).toContainText('Checked 4 messages')
+    const response = await preview
+    expect(response.headers()['cache-control']).toContain('no-store')
+    expect(await response.text()).not.toMatch(/Summit|shipping/)
+    expect(requests).toEqual(['GET'])
+    await button(page, 'Cancel').click()
+    await expect(dialog).toHaveCount(0)
+    expect((await state()).revision).toBe(before.revision)
+    expect(await page.evaluate(() => JSON.stringify([localStorage, sessionStorage]))).not.toContain(
+      'Harbor',
+    )
+
+    await review.click()
+    await expect(preference).toBeChecked()
+    await button(page, 'Clear all').click()
+    await expect(preference).not.toBeChecked()
+    await expect(dialog.getByRole('button', { name: /^Save/ })).toBeDisabled()
+    await button(page, 'Select all').click()
+    await preference.uncheck()
+    await expect(dialog).toContainText('unchecked suggestions')
+    const save = button(page, 'Save 2 memories')
+    for (const [width, height] of [
+      [466, 678],
+      [669, 951],
+      [951, 669],
+    ] as const) {
+      await page.setViewportSize({ width, height })
+      await expect(preference).not.toBeChecked()
+      await expect(save).toBeInViewport()
+      await expect
+        .poll(() => dialog.evaluate((element) => element.scrollWidth))
+        .toBeLessThanOrEqual(width)
+    }
+    const saving = page.waitForRequest(app.origin + '/api/commands')
+    await save.click()
+    const sent = await saving
+    expect(sent.postDataJSON().command.type).toBe('memory.import')
+    expect(sent.postDataJSON().command.ids).toHaveLength(2)
+    expect(sent.postData()).not.toMatch(/Harbor|Launch|concise/)
+    await expect(page.getByText('Saved 2 memories.')).toBeVisible()
+    const saved = (await state()).memories
+    expect(saved.map((item) => item.text).sort()).toEqual([
+      'Harbor is our app.',
+      'Launch means a release notice.',
+    ])
+    expect(saved.every((item) => item.learned?.source === 'web')).toBe(true)
+    await page.goto('about:blank')
+    await app.restart({})
+    await page.goto(app.origin)
+    await openMemory(page)
+    await review.click()
+    // Deselecting the preference intentionally leaves it out of future batches too.
+    await expect(dialog).toContainText('No new memories found.')
+    await button(page, 'Cancel').click()
+    await button(page, 'Close').click()
+    await button(page, 'Open room product').click()
+    await button(page, 'Saved to memory').click()
+    await expect(button(page, 'Forget Harbor is our app.')).toBeVisible()
+    await button(page, 'Start a new chat').click()
+    await send(page, 'What do you remember about Harbor?')
+    await expect(page.locator('article')).toHaveCount(1)
+    await expect(page.locator('article .prose')).toHaveText('Harbor is our app.')
+  })
+
+  test('pause blocks review and a stale selection cannot recover deleted or forgotten facts', async ({
+    page,
+    app,
+  }) => {
+    const review = button(page, 'Review past chats')
+    const dialog = page.getByRole('dialog', { name: 'Review past chats' })
+    const learning = page.getByRole('switch', { name: 'Automatic memory' })
+    await openMemory(page)
+    await learning.click()
+    await expect(learning).not.toBeChecked()
+    await expect(review).toBeDisabled()
+    await learning.click()
+    await review.click()
+    await expect(button(page, 'Save 3 memories')).toBeEnabled()
+    await command(page, app, { type: 'thread.delete', id: 'product' })
+    await button(page, 'Review again').click()
+    await expect(dialog.getByRole('checkbox')).toHaveCount(2)
+    await expect(dialog).not.toContainText('Harbor')
+    await button(page, 'Save 2 memories').click()
+    await button(page, 'Remove I prefer concise replies.').click()
+    await button(page, 'Forget').click()
+    await expect(button(page, 'Remove I prefer concise replies.')).toHaveCount(0)
+    await button(page, 'Edit Launch means a release notice.').click()
+    await page
+      .getByRole('textbox', { name: 'Edit memory' })
+      .fill('A release is announced on Friday.')
+    await button(page, 'Save changes').click()
+    await expect(page.getByText('Saved by you')).toBeVisible()
+    await review.click()
+    await expect(dialog).toContainText('No new memories found.')
+    await expect(dialog.getByRole('checkbox')).toHaveCount(0)
+    await button(page, 'Cancel').click()
+    await expect(page.getByText('A release is announced on Friday.')).toBeVisible()
+  })
+})
+
+test.describe('Review past chats in batches', () => {
+  test.use({ pastChats: 'many' })
+
+  test('the owner can skip all 100 suggestions and save only the next one', async ({
+    app,
+    page,
+  }) => {
+    await openMemory(page)
+    await button(page, 'Review past chats').click()
+    const dialog = page.getByRole('dialog', { name: 'Review past chats' })
+    await expect(dialog.getByRole('checkbox')).toHaveCount(100)
+    await expect(button(page, 'Save 100 memories')).toBeInViewport()
+    await button(page, 'Clear all').click()
+    await button(page, 'Skip this batch').click()
+    await expect(dialog.getByRole('checkbox')).toHaveCount(1)
+    const last = 'Harbor 97 is our app.'
+    await expect(dialog.getByRole('checkbox', { name: last })).toBeChecked()
+    await button(page, 'Save 1 memory').click()
+    await expect(page.getByText('Saved 1 memory.')).toBeVisible()
+    const state: Workspace = await (await page.request.get(app.origin + '/api/state')).json()
+    expect(state.memories.map((memory) => memory.text)).toEqual([last])
+    await button(page, 'Review past chats').click()
+    await expect(dialog).toContainText('No new memories found.')
+  })
 })
