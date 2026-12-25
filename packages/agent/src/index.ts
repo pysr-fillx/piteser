@@ -94,6 +94,7 @@ export class Agent {
       tasks: this.store.list('task'),
       memories: this.store.list('memory'),
       automaticMemory: this.memories.automatic,
+      memoryHistory: true,
       approvals: this.store.list('approval'),
       threads: this.store.summaries(),
       discussions: this.store.discussions(),
@@ -101,6 +102,10 @@ export class Agent {
       connections: this.services.connections,
       ...this.channels,
     }
+  }
+
+  memoryHistory() {
+    return this.memories.preview()
   }
 
   private track<T>(operation: Promise<T>) {
@@ -137,6 +142,10 @@ export class Agent {
       case 'task.set':
       case 'task.delete':
         return this.team.dispatch(key, cmd, source, this.running.size + this.board.running)
+      case 'memory.skip':
+      case 'memory.import':
+        if (source !== 'web') throw new AgentError('Review past chats in the app.', 403)
+        return this.memories.dispatch(key, cmd)
       case 'memory.save':
       case 'memory.update':
       case 'memory.forget':
@@ -322,7 +331,7 @@ export class Agent {
         runId,
         history,
         memories: bot.coordinator ? this.memories.recall(prompt, history) : [],
-        ...(learn ? { learning: true } : {}),
+        ...(learn?.save ? { learning: true } : {}),
         tasks: tasks.map((t) => t.title),
       }
       if (bot.coordinator) {
@@ -369,11 +378,12 @@ export class Agent {
       const reply = approval ? this.review(approval) : output
       if (!streamed) send(reply)
       abort.throwIfAborted()
-      const learned = suggestion ? undefined : learn?.()
+      const learned = suggestion ? undefined : learn?.save?.()
       const completed: Turn = {
         ...pending,
         status: 'completed',
         reply,
+        memoryReviewable: source === 'web' && !suggestion && learn?.review?.() === true,
         ...(approval ? { approvalId: approval.id } : {}),
         ...(learned ? { learnedMemoryIds: [learned.memory.id] } : {}),
       }

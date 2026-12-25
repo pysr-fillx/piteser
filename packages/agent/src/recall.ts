@@ -1,5 +1,5 @@
 import type { Memory } from '@piteser/core'
-import { learnFromPrompt, normalizeMemory } from './learn.ts'
+import { learnFromPrompt, normalizeMemory, preferenceKey } from './learn.ts'
 
 const budget = 6000 // Serialized characters, including quotes, escapes and separators.
 const words = new Intl.Segmenter('und', { granularity: 'word' })
@@ -37,9 +37,10 @@ function standing(text: string) {
     !/[.!?。]|\b(?:for|when|unless|during|except|only|about)\b|(?:สำหรับ|เฉพาะ|เวลา|ถ้า)/u.test(
       text,
     ) &&
-    (/^(?:always |please )?(?:(?:reply|respond|answer) (?:in|with|using)|call me|address me)\b/u.test(
-      text,
-    ) ||
+    (!!preferenceKey(text) ||
+      /^(?:always |please )?(?:(?:reply|respond|answer) (?:in|with|using)|call me|address me)\b/u.test(
+        text,
+      ) ||
       /^(?:(?:i|we) (?:prefer|use)|use|my preference)\b.*\b(?:replies|responses|answers|language|bullets|units|metric|concise|brief)\b/u.test(
         text,
       ) ||
@@ -94,7 +95,8 @@ export class MemoryIndex {
   }
 
   private overridden(memory: Memory) {
-    const key = memory.learned?.key
+    const key = memory.learned?.key ?? preferenceKey(memory.text)
+    if (key?.startsWith('preference:')) return this.definition(key)?.id !== memory.id
     return key && this.postings.has(definitionTerm('manual', key))
   }
 
@@ -106,7 +108,9 @@ export class MemoryIndex {
       terms: keys(memory.text),
       key: normalizeMemory(memory.text),
     }
-    const definition = memory.learned ? memory.learned.key : manualDefinition(memory.text)
+    const definition =
+      preferenceKey(entry.key) ??
+      (memory.learned ? memory.learned.key : manualDefinition(memory.text))
     if (definition)
       entry.terms.add(definitionTerm(memory.learned ? 'learned' : 'manual', definition))
     this.entries.set(memory.id, entry)
@@ -186,7 +190,10 @@ export class MemoryIndex {
       seen.add(key)
       selected.push(memory)
     }
-    for (const item of Array.from(this.preferences).slice(-2).reverse()) add(item)
+    for (const item of Array.from(this.preferences).reverse()) {
+      if (selected.length === 2) break
+      add(item)
+    }
     // An explicit request for a personal overview can use the whole budget.
     // Otherwise we leave any space after the matching notes empty.
     const candidates = overview ? Array.from(this.entries.values()).reverse() : ranked

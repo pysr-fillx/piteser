@@ -8,7 +8,7 @@ import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { Agent, Store, type Models } from '@piteser/agent'
 import { readReply, runInput, RunRejected } from '@piteser/ag-ui'
-import { SetupError, type ChatContext } from '@piteser/core'
+import { SetupError, type ChatContext, type MemoryHistoryPreview } from '@piteser/core'
 import { generateVAPIDKeys } from 'web-push'
 import { Sessions } from '../apps/bot/src/http/sessions.ts'
 import { listen, webOptions } from '../apps/bot/src/http/web.ts'
@@ -105,7 +105,13 @@ test('the PWA shell and worker use no-store while built assets are immutable', a
 test('pairing is one-time, rotates the previous browser session and leaves other devices alone', async (t) => {
   const { call, post, pair } = await fixture(t)
   assert.deepEqual(await (await call('/api/session')).json(), { paired: false })
-  for (const path of ['/api/state', '/api/events', '/api/notifications', '/api/threads/chat']) {
+  for (const path of [
+    '/api/state',
+    '/api/events',
+    '/api/notifications',
+    '/api/threads/chat',
+    '/api/memory/history',
+  ]) {
     assert.equal((await call(path)).status, 401)
   }
   for (const path of [
@@ -126,6 +132,54 @@ test('pairing is one-time, rotates the previous browser session and leaves other
   assert.match(logout.headers.get('set-cookie') ?? '', /Max-Age=0/)
   assert.equal((await call('/api/state', replacement.cookie)).status, 401)
   assert.equal((await call('/api/state', other.cookie)).status, 200)
+})
+
+test('paired history review accepts only the current server suggestions and exposes no transcript', async (t) => {
+  const { agent, calls, call, post, pair, store } = await fixture(t)
+  const { cookie } = await pair()
+  const prompt = 'I like short answers.'
+  await agent.run(
+    { threadId: 'old-chat', runId: 'old-turn', prompt, model: 'test', provider: 'cod' },
+    'web',
+    ignore,
+  )
+  assert.deepEqual(store.list('memory'), [])
+  const path = '/api/memory/history'
+  const response = await call(path, cookie)
+  assert.equal(response.status, 200)
+  assert.equal(response.headers.get('cache-control'), 'no-store')
+  const preview = (await response.json()) as MemoryHistoryPreview
+  assert.equal(preview.checked, 1)
+  assert.equal(preview.candidates[0]?.text, prompt)
+  assert.doesNotMatch(JSON.stringify(preview), /old-chat|old-turn|Hi 👋/)
+  const command = {
+    type: 'memory.import',
+    revision: preview.revision,
+    ids: [preview.candidates[0]!.id],
+  }
+  const submit = (value: unknown) =>
+    post('/api/commands', cookie, { requestId: 'review', command: value })
+  for (const extra of [
+    { text: 'Unexpected' },
+    { source: 'slack' },
+    { ids: [] },
+    { ids: Array(101).fill('one') },
+  ]) {
+    assert.equal((await submit({ ...command, ...extra })).status, 400)
+  }
+  assert.equal((await submit({ ...command, ids: ['unknown'] })).status, 409)
+  assert.equal(store.revision, preview.revision)
+  assert.equal((await submit(command)).status, 200)
+  assert.equal((await submit(command)).status, 409)
+  assert.deepEqual(
+    store.list('memory').map((item) => item.text),
+    [prompt],
+  )
+  assert.equal(calls.length, 1)
+  await agent.dispatch('pause', { type: 'memory.automatic', enabled: false }, 'web')
+  assert.equal((await call(path, cookie)).status, 409)
+  await call('/api/session', cookie, 'DELETE')
+  assert.equal((await call(path, cookie)).status, 401)
 })
 
 test('web options require an HTTPS proxy origin and a valid port', () => {

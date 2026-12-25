@@ -22,13 +22,15 @@ import {
 } from '@piteser/core'
 
 const memorySettings = z.object({ id: z.literal('automatic'), enabled: z.boolean() })
-const schemas = { approval, bot, task, memory, memorySettings, thread, discussion }
+const memoryReview = z.object({ id: z.literal('history'), through: z.int().positive() })
+const schemas = { approval, bot, task, memory, memorySettings, memoryReview, thread, discussion }
 type Records = {
   approval: Approval
   bot: Bot
   task: Task
   memory: Memory
   memorySettings: z.infer<typeof memorySettings>
+  memoryReview: z.infer<typeof memoryReview>
   thread: Thread
   discussion: Discussion
 }
@@ -52,8 +54,9 @@ export type DomainEvent =
         | 'task.cancelled'
       task: Task
     }
-  | { type: 'memory.saved' | 'memory.updated'; memory: Memory }
+  | { type: 'memory.saved' | 'memory.updated' | 'memory.imported'; memory: Memory }
   | { type: 'memory.automatic_changed'; settings: Records['memorySettings'] }
+  | { type: 'memory.history_reviewed'; review: Records['memoryReview'] }
   | { type: 'memory.forgotten'; id: string }
   | {
       type:
@@ -276,10 +279,13 @@ function projection(event: DomainEvent): [Collection, Records[Collection] | stri
     case 'task.deleted':
       return ['task', event.id]
     case 'memory.saved':
+    case 'memory.imported':
     case 'memory.updated':
       return ['memory', event.memory]
     case 'memory.automatic_changed':
       return ['memorySettings', event.settings]
+    case 'memory.history_reviewed':
+      return ['memoryReview', event.review]
     case 'memory.forgotten':
       return ['memory', event.id]
     case 'approval.requested':
