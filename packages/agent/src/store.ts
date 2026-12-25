@@ -19,7 +19,12 @@ import {
   type Task,
   type Memory,
   type Thread,
+  type ThreadSummary,
 } from '@piteser/core'
+
+export function preview(text: string) {
+  return text.replace(/\s+/g, ' ').trim().slice(0, 120).toWellFormed()
+}
 
 const memorySettings = z.object({ id: z.literal('automatic'), enabled: z.boolean() })
 const memoryReview = z.object({ id: z.literal('history'), through: z.int().positive() })
@@ -190,12 +195,27 @@ export class Store {
   }
 
   summaries() {
-    return this.db
-      .prepare(
-        "SELECT json_remove(data, '$.turns') AS summary FROM entities WHERE kind='thread' ORDER BY version DESC",
-      )
-      .all()
-      .map((row) => threadSummary.parse(JSON.parse(String(row.summary))))
+    // Older clients could continue a channel thread privately in the app.
+    // The unique command index lets us exclude that turn without reading the
+    // conversation in JS or scanning the journal for every thread.
+    const rows = this.db
+      .prepare(`
+      SELECT json_remove(data, '$.turns', '$.latestPrompt') AS summary,
+        CASE WHEN data ->> 'source' IN ('slack', 'telegram') AND NOT EXISTS (
+          SELECT 1 FROM events
+          WHERE command = 'web:' || (e.data ->> '$.turns[#-1].id')
+            AND type = 'run.started' AND entity = e.id
+        ) THEN data ->> '$.turns[#-1].prompt' END AS prompt
+      FROM entities e WHERE kind = 'thread' ORDER BY version DESC
+    `)
+      .iterate()
+    const summaries: ThreadSummary[] = []
+    for (const row of rows) {
+      const summary = threadSummary.parse(JSON.parse(String(row.summary)))
+      if (typeof row.prompt === 'string' && row.prompt) summary.latestPrompt = preview(row.prompt)
+      summaries.push(summary)
+    }
+    return summaries
   }
 
   discussions() {

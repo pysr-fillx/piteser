@@ -19,7 +19,7 @@ import { DiscussionBoard } from './board.ts'
 import type { Connectors } from './connectors.ts'
 import { checkSupport, type Files } from './files.ts'
 import { PersonalMemory } from './memories.ts'
-import { AgentError, Store, type DomainEvent } from './store.ts'
+import { AgentError, Store, preview, type DomainEvent } from './store.ts'
 import { coordinator, Team } from './team.ts'
 
 export { AgentError, Store, type DomainEvent, type Notice } from './store.ts'
@@ -419,10 +419,6 @@ export class Agent {
     ])
     this.store.close()
   }
-}
-
-function preview(text: string) {
-  return text.replace(/\s+/g, ' ').trim().slice(0, 120).toWellFormed()
 }
 
 function finish(thread: Thread, last: Turn): Thread {
