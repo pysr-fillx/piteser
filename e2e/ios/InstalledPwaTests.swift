@@ -1,10 +1,12 @@
 import XCTest
 
-/// Run in an iOS UI test target with the paired test PWA open on a populated chat.
+/// Run on the briefing or a populated private Piteser chat in the paired test PWA.
 @MainActor
 final class InstalledPwaTests: XCTestCase {
     let pwa = XCUIApplication(bundleIdentifier: "com.apple.webapp")
     let device = XCUIDevice.shared
+    private var isBriefing = false
+    private var draft: String?
 
     func testInstalledChat() async throws {
         guard pwa.state == .runningForeground else {
@@ -12,10 +14,13 @@ final class InstalledPwaTests: XCTestCase {
             return
         }
         let send = pwa.webViews.buttons["Send message"].firstMatch
-        guard send.waitForExistence(timeout: 20) else {
-            XCTFail("Open a populated test chat and dismiss the keyboard.")
+        let field = pwa.webViews.textViews["Message Piteser"].firstMatch
+        guard send.waitForExistence(timeout: 20), field.exists else {
+            XCTFail("Open the test briefing or a populated Piteser chat and dismiss the keyboard.")
             return
         }
+        isBriefing = pwa.webViews.buttons["Switch work"].firstMatch.exists
+        draft = field.value as? String
         if let hinge = device.hinge {
             device.orientation = .portrait
             if hinge.angle > 0.05 {
@@ -78,6 +83,13 @@ final class InstalledPwaTests: XCTestCase {
             return
         }
         XCTAssertTrue(pwa.state == .runningForeground)
+        XCTAssertEqual(pwa.webViews.buttons["Switch work"].firstMatch.exists, isBriefing,
+                       "The active view changed on \(label).")
+        let field = pwa.webViews.textViews["Message Piteser"].firstMatch
+        XCTAssertTrue(field.isHittable, "The private composer is clipped on \(label).")
+        XCTAssertEqual(field.value as? String, draft, "The private draft changed on \(label).")
+        XCTAssertGreaterThanOrEqual(field.frame.minX, 0, label)
+        XCTAssertLessThanOrEqual(field.frame.maxX, width, label)
         XCTAssertTrue(send.isHittable, "Send is clipped on \(label).")
         // The home indicator and composer padding fit within 84 points.
         // A second status-bar inset leaves a gap of over 120 on Duo.
