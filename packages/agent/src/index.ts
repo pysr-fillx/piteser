@@ -18,6 +18,7 @@ import { decide, parseProposal, propose } from './actions.ts'
 import { DiscussionBoard } from './board.ts'
 import type { Connectors } from './connectors.ts'
 import { checkSupport, type Files } from './files.ts'
+import { SlackInbox } from './mentions.ts'
 import { PersonalMemory } from './memories.ts'
 import { AgentError, Store, preview, type DomainEvent } from './store.ts'
 import { coordinator, Team } from './team.ts'
@@ -39,6 +40,7 @@ export class Agent {
   readonly models: Models
   readonly services: Connectors
   readonly channels: MessagingChannels
+  readonly slackInbox: SlackInbox
   readonly shutdown = new AbortController()
   private readonly memories: PersonalMemory
   private readonly board: DiscussionBoard
@@ -58,6 +60,7 @@ export class Agent {
     this.models = models
     this.services = services
     this.channels = { slack: channels.slack, telegram: channels.telegram }
+    this.slackInbox = new SlackInbox(store, this.shutdown.signal)
     this.memories = new PersonalMemory(store)
     this.board = new DiscussionBoard(store, models, this.shutdown.signal)
     this.team = new Team(store, models, this.shutdown.signal)
@@ -101,6 +104,7 @@ export class Agent {
       providers: this.models.providers(),
       connections: this.services.connections,
       ...this.channels,
+      ...this.slackInbox.snapshot(),
     }
   }
 
@@ -119,6 +123,13 @@ export class Agent {
     if (this.shutdown.signal.aborted) throw new AgentError('Stopping.', 503)
     if (this.store.has(key)) throw new AgentError('Already processed.', 409)
     switch (cmd.type) {
+      case 'slack.reply':
+      case 'slack.dismiss':
+      case 'slack.allow':
+      case 'slack.revoke':
+        if (source !== 'web' || !session)
+          throw new AgentError('Review Slack mentions in the paired app.', 403)
+        return this.slackInbox.dispatch(key, cmd)
       case 'discussion.create':
       case 'discussion.comment':
       case 'discussion.vote':
@@ -413,6 +424,7 @@ export class Agent {
   async close() {
     this.shutdown.abort()
     await Promise.all([
+      this.slackInbox.close(),
       this.board.close(),
       this.team.assignments.close(),
       Promise.allSettled(this.work),

@@ -72,6 +72,31 @@ parallel testing disabled. Repeat in a populated private chat with Piteser.
 The test checks that the active view and draft survive and that the input and Send button fit
 the screen. It attaches each display to the test result. Only run it with synthetic data.
 
+## Check Slack mentions from the Home Screen
+
+Use a fresh fixture. Add `PITESER_TEST_MENTIONS=1` to the server command above. This enables
+a simulated Slack transport and a separate loopback test endpoint. All sends stay local.
+Pair the installed app as above. To simulate a mention, run this in the fixture terminal.
+
+```sh
+mention_url=$(cat "${fixture:?}/mention-url")
+curl --fail --json '{"sender":"bot","text":"ping"}' "$mention_url"
+```
+
+1. The briefing starts with Maya’s request in **#release**. Enter a private draft, then
+   simulate the Atlas mention above. Verify it appears without reloading. Check that the
+   draft survives and that Chats has no new conversation.
+2. Tap **Review mention** for Maya. Type a reply and check that **Dismiss** and **Review reply**
+   sit fully above the software keyboard. Tap **Review reply** once, then fold and reopen Duo.
+   Check the channel, thread and exact text in portrait and landscape. Use **Edit reply**,
+   change the text, review again and tap **Send to Slack**. Check the sent text in Activity.
+3. On Atlas’s pending mention, open **Automatic replies**. Check the fixed replies and the
+   sender and channel before enabling. Dismiss the original request. Run the command again.
+   Check for **Auto-replied** in Activity. Change `ping` to `help me deploy` and verify this
+   request still needs review. Turn off the rule from **Activity → Automatic replies**.
+4. Reply to that last mention with exactly `Uncertain delivery`. Verify **Check Slack** appears.
+   Reopen the app. Confirm the reply cannot be sent again and dismiss the item.
+
 ## Smoke-test attachments from the Home Screen
 
 Copy the test image to each dedicated simulator using its UDID from `xcrun simctl list devices booted`.

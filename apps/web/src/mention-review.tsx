@@ -1,0 +1,322 @@
+import { useState } from 'react'
+import { ArrowUpRight, Bot, ChevronDown, Send, SlidersHorizontal, UserRound } from 'lucide-react'
+import {
+  matchesRule,
+  slackChecks,
+  slackReplyLimit,
+  type SlackRequest,
+  type SlackRule,
+  type Workspace,
+} from '@piteser/core'
+import { Button } from '@piteser/ui'
+import { channelName, mentionStatus, mentionText, senderKind, senderName } from './mention.ts'
+import type { Dispatch } from './tools.tsx'
+
+type Props = { state: Pick<Workspace, 'slackReplies' | 'slackRules'>; dispatch: Dispatch }
+
+function threadTime(timestamp: string) {
+  const start = new Date(Number(timestamp) * 1000)
+  if (!Number.isFinite(start.getTime())) return timestamp
+  return start.toLocaleString(undefined, {
+    month: 'short',
+    day: 'numeric',
+    hour: 'numeric',
+    minute: '2-digit',
+  })
+}
+
+// Installed iOS shrinks the sheet after it has already scrolled to the caret.
+// Leave room below the field for Dismiss and Review reply as the keyboard opens.
+function keepReplyVisible(field: HTMLTextAreaElement | null) {
+  const panel = field?.closest('[role="dialog"]')
+  if (!field || !panel) return
+  const reveal = () => {
+    if (document.activeElement === field) field.scrollIntoView({ block: 'nearest' })
+  }
+  const resize = new ResizeObserver(reveal)
+  resize.observe(panel)
+  field.addEventListener('focus', reveal)
+  return () => {
+    resize.disconnect()
+    field.removeEventListener('focus', reveal)
+  }
+}
+
+function Identity({ item }: { item: SlackRequest | SlackRule }) {
+  const Icon = item.sender === 'bot' ? Bot : UserRound
+  return (
+    <div className="flex items-start gap-2">
+      <Icon className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
+      <div>
+        <p className="font-medium">
+          <bdi>{senderName(item)}</bdi> · {senderKind[item.sender]}
+        </p>
+        <p className="text-xs text-muted-foreground">
+          {item.senderLabel && item.senderId + ' · '}
+          <bdi>{channelName(item)}</bdi>
+          {item.channelLabel && ' (' + item.channelId + ')'} · {item.teamId}
+        </p>
+      </div>
+    </div>
+  )
+}
+
+function CheckReplies() {
+  return (
+    <div className="space-y-2 text-sm">
+      <p>
+        Only plain <strong>ping</strong> or <strong>help</strong> mentions get a fixed reply, once
+        per Slack thread. Everyone in the channel can read it. Other requests need review.
+      </p>
+      <dl className="grid grid-cols-[auto_1fr] gap-2 rounded-xl bg-secondary p-3">
+        {Object.entries(slackChecks).map(([name, reply]) => (
+          <div key={name} className="contents">
+            <dt className="font-medium">{name}</dt>
+            <dd>{reply}</dd>
+          </div>
+        ))}
+      </dl>
+    </div>
+  )
+}
+
+function TurnOff({ rule, dispatch }: { rule: SlackRule; dispatch: Dispatch }) {
+  const [busy, setBusy] = useState(false)
+  return (
+    <Button
+      variant="outline"
+      className="h-11 rounded-full"
+      aria-label={'Turn off automatic replies for ' + senderName(rule) + ' in ' + channelName(rule)}
+      disabled={busy}
+      onClick={async () => {
+        setBusy(true)
+        await dispatch({ type: 'slack.revoke', id: rule.id })
+        setBusy(false)
+      }}
+    >
+      Turn off
+    </Button>
+  )
+}
+
+export function AutomaticReplies({ state, dispatch }: Props) {
+  return (
+    <div className="space-y-3 text-sm">
+      <CheckReplies />
+      {state.slackRules?.length ? (
+        <div className="divide-y">
+          <h3 className="pb-2 font-medium">Enabled in Slack</h3>
+          {state.slackRules.map((rule) => (
+            <div key={rule.id} className="flex items-center justify-between gap-2 py-2">
+              <Identity item={rule} />
+              <TurnOff rule={rule} dispatch={dispatch} />
+            </div>
+          ))}
+        </div>
+      ) : (
+        <p role="status" className="text-muted-foreground">
+          Automatic replies are off. Open a Slack mention to allow a specific sender in one channel.
+        </p>
+      )}
+    </div>
+  )
+}
+
+function SenderRule({ request, state, dispatch }: Props & { request: SlackRequest }) {
+  const [expanded, expand] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const rule = state.slackRules?.find((item) => matchesRule(request, item))
+  if (request.sender === 'owner' || !state.slackRules || (!rule && !state.slackReplies)) return null
+  return (
+    <div className="border-t">
+      <Button
+        className="h-11 w-full justify-start px-0 has-[>svg]:px-0"
+        variant="ghost"
+        aria-label="Automatic replies"
+        aria-expanded={expanded}
+        onClick={() => expand(!expanded)}
+      >
+        <SlidersHorizontal /> Automatic replies
+        <span className="ml-auto text-muted-foreground">{rule ? 'On' : 'Off'}</span>
+        <ChevronDown className={expanded ? 'rotate-180' : ''} />
+      </Button>
+      {expanded && (
+        <div className="space-y-3 py-2">
+          <p>Applies only to future mentions from this sender in this channel.</p>
+          <Identity item={request} />
+          <CheckReplies />
+          {rule ? (
+            <TurnOff rule={rule} dispatch={dispatch} />
+          ) : (
+            <Button
+              className="h-11 rounded-full"
+              disabled={busy}
+              onClick={async () => {
+                setBusy(true)
+                await dispatch({ type: 'slack.allow', id: request.id })
+                setBusy(false)
+              }}
+            >
+              Enable automatic replies
+            </Button>
+          )}
+        </div>
+      )}
+    </div>
+  )
+}
+
+export function MentionReview({ request, state, dispatch }: Props & { request: SlackRequest }) {
+  const { id, version, status, reply, teamId, channelId, threadTs } = request
+  // The private composer never owns this draft. Freeze both text and version
+  // for review so a second device can't silently change what is approved.
+  const [draft, write] = useState(status === 'failed' ? (reply ?? '') : '')
+  const [preview, review] = useState<{ text: string; version: number } | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [unconfirmed, warn] = useState<number>()
+  const text = draft.trim()
+  const overLimit = text.length > slackReplyLimit
+  const editable = status === 'pending' || status === 'failed'
+  const confirming = editable && preview?.version === version && state.slackReplies
+  const channel = new URLSearchParams({ channel: channelId, team: teamId })
+  return (
+    <div className="space-y-3 text-sm">
+      <Identity item={request} />
+      <blockquote
+        className="max-h-40 overflow-y-auto rounded-xl bg-secondary px-3 py-2.5 text-[15px] whitespace-pre-wrap"
+        dir="auto"
+      >
+        {mentionText(request)}
+      </blockquote>
+      <div className="flex flex-wrap items-center justify-between gap-x-2 text-xs text-muted-foreground">
+        <span title={threadTs}>Thread · {threadTime(threadTs)}</span>
+        <a
+          href={'https://slack.com/app_redirect?' + channel}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="inline-flex min-h-11 items-center gap-1 text-foreground"
+        >
+          Open channel in Slack <ArrowUpRight className="size-3.5" />
+        </a>
+      </div>
+      <div role="status" className="space-y-1">
+        <p className="font-medium">{mentionStatus(request)}</p>
+        <p className="text-muted-foreground">{request.reason}</p>
+        {reply && (
+          <p
+            className="max-h-40 overflow-y-auto rounded-xl border p-3 whitespace-pre-wrap"
+            dir="auto"
+          >
+            {reply}
+          </p>
+        )}
+        {status === 'unknown' && (
+          <p>Check Slack before dismissing. Delivery is uncertain and Piteser won’t retry.</p>
+        )}
+        {!editable && text && text !== reply && (
+          <div className="rounded-xl border p-3">
+            <p className="text-xs text-muted-foreground">Your unsent draft</p>
+            <p className="whitespace-pre-wrap" dir="auto">
+              {draft}
+            </p>
+          </div>
+        )}
+      </div>
+      {confirming ? (
+        <div className="space-y-3 border-t pt-3">
+          <h3 className="font-semibold">
+            Post to <bdi>{channelName(request)}</bdi> as Piteser?
+          </h3>
+          <p className="text-muted-foreground">
+            Everyone in this channel can read the reply.
+            <span className="block text-xs">
+              {teamId} · {channelId} · Thread {threadTs}
+            </span>
+          </p>
+          <p className="rounded-xl bg-secondary p-3 whitespace-pre-wrap" dir="auto">
+            {preview.text}
+          </p>
+          <div className="flex flex-wrap justify-between gap-2">
+            <Button
+              className="h-11 rounded-full"
+              disabled={busy}
+              onClick={async () => {
+                setBusy(true)
+                const ok = await dispatch({ type: 'slack.reply', id, ...preview })
+                if (!ok) warn(preview.version)
+                review(null)
+                setBusy(false)
+              }}
+            >
+              <Send /> Send to Slack
+            </Button>
+            <Button
+              className="h-11 rounded-full"
+              variant="outline"
+              disabled={busy}
+              onClick={() => review(null)}
+            >
+              Edit reply
+            </Button>
+          </div>
+        </div>
+      ) : (
+        <>
+          {editable &&
+            (state.slackReplies ? (
+              <label className="block font-medium">
+                Reply to Slack
+                <textarea
+                  ref={keepReplyVisible}
+                  aria-label="Reply to Slack"
+                  className="field mt-1.5 block max-h-[max(44px,var(--available)-10rem)] scroll-mb-16 resize-y py-2 font-normal"
+                  rows={3}
+                  value={draft}
+                  disabled={busy}
+                  aria-invalid={overLimit}
+                  onChange={(event) => write(event.target.value)}
+                  placeholder="Reply in the Slack thread…"
+                />
+                {overLimit && (
+                  <span role="alert" className="text-xs text-destructive">
+                    Shorten your reply to {slackReplyLimit} characters.
+                  </span>
+                )}
+              </label>
+            ) : (
+              <p>Slack replies are unavailable.</p>
+            ))}
+          {editable && unconfirmed === version && (
+            <p role="alert">Couldn’t confirm delivery. Check Slack before trying again.</p>
+          )}
+          {(editable || status === 'unknown') && (
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <Button
+                variant="ghost"
+                className="h-11 rounded-full"
+                disabled={busy}
+                onClick={async () => {
+                  setBusy(true)
+                  await dispatch({ type: 'slack.dismiss', id, version })
+                  setBusy(false)
+                }}
+              >
+                Dismiss
+              </Button>
+              {editable && state.slackReplies && (
+                <Button
+                  className="h-11 rounded-full"
+                  disabled={busy || !text || overLimit}
+                  onClick={() => review({ text, version })}
+                >
+                  Review reply
+                </Button>
+              )}
+            </div>
+          )}
+          <SenderRule state={state} request={request} dispatch={dispatch} />
+        </>
+      )}
+    </div>
+  )
+}

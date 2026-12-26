@@ -243,6 +243,12 @@ test('the Duo cover keeps the input and send control on one row with the keyboar
   })
   await expect(button(page, 'Choose a model')).toBeHidden()
   await expect(button(page, 'Back to chats')).toBeHidden()
+  await input.fill('Check the dates\nReview the plan\nConfirm tomorrow')
+  await expect
+    .poll(() => input.evaluate((node) => node.scrollHeight - node.clientHeight))
+    .toBeLessThanOrEqual(1)
+  await expect(input).toBeInViewport({ ratio: 1 })
+  await expect(button(page, 'Send message')).toBeInViewport({ ratio: 1 })
   await input.fill('Show my tasks')
   const send = button(page, 'Send message')
   // Wait for WebKit to reflow the textarea after its content changes.
@@ -633,6 +639,10 @@ test.describe('Installed Duo with a layout viewport shorter than its display', (
     // when the window's compact breakpoint does not change.
     const narrow = await page.addStyleTag({ content: '.composer textarea {width:190px!important}' })
     await expect.poll(() => input.evaluate((node) => node.clientHeight)).toBeGreaterThan(start)
+    // This draft fits below the height cap. All its lines must be visible.
+    await expect
+      .poll(() => input.evaluate((node) => node.scrollHeight - node.clientHeight))
+      .toBeLessThanOrEqual(1)
     await expect(input).toBeFocused()
     await expect(input).toHaveValue(prompt)
     await narrow.evaluate((node) => {
@@ -643,6 +653,7 @@ test.describe('Installed Duo with a layout viewport shorter than its display', (
       content: '.composer textarea {width:24px!important}',
     })
     await input.fill('')
+    await expect.poll(() => input.evaluate((node) => node.clientHeight)).toBeLessThanOrEqual(44)
     await temporary.evaluate((node) => {
       if (node instanceof Element) node.remove()
     })

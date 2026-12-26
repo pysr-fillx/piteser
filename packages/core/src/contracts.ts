@@ -6,6 +6,7 @@ import {
   type AttachmentType,
 } from './attachments.ts'
 import type { DiscussionSummary } from './board.ts'
+import type { SlackRequest, SlackRule } from './mentions.ts'
 
 export const id = z.string().regex(/^[A-Za-z0-9_:.~-]{1,160}$/)
 const text = (limit: number) => z.string().trim().min(1).max(limit)
@@ -223,6 +224,9 @@ export type Workspace = MessagingChannels & {
   memoryHistory?: boolean
   approvals: Approval[]
   threads: ThreadSummary[]
+  slackRequests?: SlackRequest[]
+  slackRules?: SlackRule[]
+  slackReplies?: boolean
   discussions: DiscussionSummary[]
   providers: ProviderInfo[]
   connections: Connection[]

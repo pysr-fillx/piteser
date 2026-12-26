@@ -1,6 +1,6 @@
 # Piteser
 
-Piteser is a single-owner personal agent. One Node.js process serves an installable web app and accepts private messages from Slack and Telegram. Conversations, private discussions, tasks, saved memories and approvals follow you across devices. The server owns the model clients, credentials and SQLite database.
+Piteser is a single-owner personal agent. One Node.js process serves an installable web app and accepts private messages from Slack and Telegram. It also brings direct Slack channel mentions to your briefing. Conversations, private discussions, tasks, saved memories and approvals follow you across devices. The server owns the model clients, credentials and SQLite database.
 
 ## Try the web app
 
@@ -24,7 +24,7 @@ For an installed iPhone app, first open your **HTTPS** site in Safari. Open the 
 
 Piteser opens with a live briefing on a new visit. Use the field at the bottom to start a private chat with Piteser. Tap **+** to attach files, pick a model or open more tools. Tap the **Piteser** menu to switch work. **Board** and **Tools** are also available in the header.
 
-- **Decisions** shows approvals, reports that need your judgment and failed assignments. Open a request to see its exact instructions, recipient and available actions. **Discuss** puts a question in your private composer for you to edit. If you already have a draft, Piteser asks before adding to it.
+- **Decisions** shows Slack mentions, approvals, reports that need your judgment and failed assignments. Open a request to see its exact instructions, recipient and available actions. **Discuss** puts a question in your private composer for you to edit. If you already have a draft, Piteser asks before adding to it.
 - **Following up** shows open tasks, active assignments and running searches. A finished report waits for your review until you mark the task done. **Handled** shows completed tasks, successful searches and approved memory saves. The lists update while you work.
 - **Chats** contains your private conversations and specialist drafts. Use the chat menu to pin or rename a chat while idle. Names and pins sync across paired devices. Up to three shortcuts appear on the briefing.
 - **Activity** keeps Slack and Telegram bot exchanges out of private chat history. Filter by channel, open an exchange or review its files. **Discuss privately** stages an editable excerpt in a separate Piteser chat. Sending the draft goes to your selected model. It never posts a reply to the channel. Personal Telegram access and individual sends still go through **Tools → Telegram · Scribe**.
@@ -75,7 +75,16 @@ Run `npm run init` once to create a mode-0600 `.env` from the [settings template
 2. Set `SLACK_TEAM_ID` to the workspace ID, `SLACK_OWNER_ID` to your human member ID, `SLACK_APP_ID` to the app ID, `SLACK_BOT_TOKEN` to the installed bot token and `SLACK_APP_TOKEN` to the app-level token.
 3. Run `npm run doctor` to verify Slack access. After starting the app, open the Piteser Slack app’s **Messages** tab and send `ping`. Look for a `Pong!` reply in the thread. A separate development app avoids competing [Socket Mode](https://docs.slack.dev/apis/events-api/using-socket-mode/) listeners.
 
-Only the configured owner can trigger replies. Private commands are restricted to DMs. In shared channels the bot responds only to an explicit mention followed by `ping` or `help`. Replies stay in the original thread.
+Only your configured account can use private DMs and commands. Your own plain `@Piteser ping` or `@Piteser help` in a channel still gets a static check in the thread.
+
+#### Review channel mentions
+
+1. Invite Piteser to the Slack channel. When a teammate or their agent tags the bot, Slack can deliver an [app_mention event](https://docs.slack.dev/reference/events/app_mention/). This works for new events in the configured workspace. There is no channel history scan or backfill.
+2. In the paired app, open **Decisions → Review mention**. Check the sender, channel and message. Slack IDs identify the sender and destination when names are unavailable. **Dismiss** closes the request without posting. It remains in **Activity → Slack**.
+3. To respond, type in **Reply to Slack**, select **Review reply**, verify the channel and exact text, then choose **Send to Slack**. Everyone in that channel can read the reply in the original thread. If delivery is uncertain, check Slack before dismissing. Piteser will not repeat a send it cannot confirm.
+4. Optional — open **Automatic replies** on a mention to authorize fixed replies to future plain `ping` and `help` checks from that sender in that channel. Review both templates before enabling. The limit is one automatic attempt per thread, even across agents and restarts. Turn a rule off in **Activity → Automatic replies**.
+
+The local decision policy starts with automatic replies off for teammates and agents. Requests for work, commitments, tagged shares, files and ambiguous formatted messages require review. Channel tags create no private chats, tasks or memories. Message text and reply history stay in the local inbox. The inbox does not download channel files, invoke models, run commands or look up private data. Opted-in notifications open the briefing without including the message, sender or channel.
 
 ### Telegram
 
@@ -152,7 +161,11 @@ Each approved search returns up to five results. These connectors cannot send ma
 ```mermaid
 flowchart TD
   UI[Custom UI or iPhone PWA] -->|AG-UI and commands| Agent
-  Slack --> Inbox[Private message handler]
+  Slack -->|Owner DM| Inbox[Private message handler]
+  Slack -->|Explicit channel tag| Mentions[Slack mention policy]
+  UI -->|Review and rules| Mentions
+  Mentions -->|Decision and delivery events| Store
+  Mentions -->|Approved text or allowed check| Slack
   Telegram --> Inbox
   Inbox --> Agent[Personal agent]
   Agent --> AI[TanStack AI]
@@ -185,6 +198,8 @@ flowchart TD
 | [packages/ui](packages/ui/src/index.tsx)        | Shared shadcn/ui and Radix components styled with Tailwind theme tokens             |
 
 [The store](packages/agent/src/store.ts) commits a command receipt, event metadata and updated records in one transaction. Subscribers receive a revision after commit. Duplicate deliveries cannot repeat committed task changes or model calls. A plain reply such as a list can be redelivered after an interrupted transport acknowledgement. The journal omits message bodies and cannot reconstruct deleted content. Interrupted runs and claimed external lookups are recorded as failures on restart. Phones can disconnect during a run and reopen its result.
+
+The [Slack inbox](packages/agent/src/mentions.ts) deduplicates events by delivery ID and by workspace, app, channel and message timestamp. Reply commands reference a specific version of an existing request. Only the server chooses the thread. The inbox records a claim before the network call, and a restart turns interrupted claims into uncertain deliveries. Automatic rules are scoped to the workspace, app, owner, channel, sender ID and sender kind. New grants exclude older posts even if Slack delivers them late.
 
 The [discussion coordinator](packages/agent/src/board.ts) subscribes to committed `discussion.started` and `discussion.reply_posted` events. It checks the run ID and turn number, then records a unique `discussion.turn_claimed` receipt and advances the cursor before calling one model. A duplicate or late event cannot claim the same turn again. Committing the reply wakes the next participant. A stop, failure or restart ends the exchange. Only an explicit new start can schedule more replies.
 

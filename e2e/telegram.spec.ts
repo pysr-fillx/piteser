@@ -340,12 +340,19 @@ test('declines, uncertain delivery and going offline never queue or repeat a Tel
   await app.restart({ scribe: true })
   const sent = await pair(page, app)
   await grant(page)
-  await draft(page).fill('Unsent message')
-  await button(page, 'Review').click()
+  const review = async (text: string) => {
+    await draft(page).fill(text)
+    const preview = page.waitForResponse(app.origin + '/api/telegram/draft')
+    await button(page, 'Review').click()
+    const { revision } = await (await preview).json()
+    expect(revision).toEqual(expect.any(String))
+    return revision as string
+  }
+  const decisions = () => sent('telegram/decide').map((request) => request.postDataJSON())
+  const cancelled = await review('Unsent message')
   await button(page, 'Cancel draft').click()
   await expect(draft(page)).toHaveValue('')
-  await draft(page).fill('Uncertain delivery')
-  await button(page, 'Review').click()
+  const uncertain = await review('Uncertain delivery')
   await button(page, 'Send to Telegram').click()
   await expect(page.getByText(/Delivery is uncertain/)).toBeVisible()
   await expect(draft(page)).toHaveValue('')
@@ -364,9 +371,14 @@ test('declines, uncertain delivery and going offline never queue or repeat a Tel
   await expect(page.getByRole('alert')).toContainText('Delivery is uncertain.')
   await button(page, 'Reopen Scribe').click()
   await button(page, 'Open Mali').click()
-  await draft(page).fill('Must disappear offline')
-  await button(page, 'Review').click()
+  const abandoned = await review('Must disappear offline')
   await expect(button(page, 'Send to Telegram')).toBeVisible()
+  expect(new Set([cancelled, uncertain, abandoned]).size).toBe(3)
+  const explicit = [
+    { ...target, revision: cancelled, approve: false },
+    { ...target, revision: uncertain, approve: true },
+  ]
+  expect(decisions()).toEqual(explicit)
   await page.context().setOffline(true)
   await expect(page.getByRole('dialog')).toContainText('Scribe needs a connection')
   await expect(page.getByText('Must disappear offline')).toHaveCount(0)
@@ -374,8 +386,11 @@ test('declines, uncertain delivery and going offline never queue or repeat a Tel
   await button(page, 'Reopen Scribe').click()
   await button(page, 'Open Mali').click()
   await expect(draft(page)).toHaveValue('')
-  expect(sent('telegram/decide').map((request) => request.postDataJSON().approve)).toEqual([
-    false,
-    true,
-  ])
+  expect(sent('telegram/draft')).toHaveLength(3)
+  // If connectivity returns before the room unmount cleanup runs, it can
+  // deny the abandoned preview once. No other decision may be queued or replayed.
+  expect([
+    explicit,
+    [...explicit, { ...target, revision: abandoned, approve: false }],
+  ]).toContainEqual(decisions())
 })

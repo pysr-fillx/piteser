@@ -7,6 +7,7 @@ import { createInterface } from 'node:readline'
 
 type ServerOptions = {
   slack?: boolean
+  mentions?: boolean
   codeo?: boolean
   scribe?: boolean
   channelFiles?: '1' | 'limited' | 'followup'
@@ -31,14 +32,22 @@ export async function serve(
     await cp(process.env.PITESER_TEST_BUILD ?? 'apps/web/dist', build, { recursive: true })
     const start = (
       port: string,
-      { slack = false, codeo = true, scribe = false, channelFiles, pastChats }: ServerOptions = {},
+      {
+        slack = false,
+        mentions = false,
+        codeo = true,
+        scribe = false,
+        channelFiles,
+        pastChats,
+      }: ServerOptions = {},
     ) =>
       spawn(process.execPath, ['e2e/server.ts'], {
         env: {
           PITESER_TEST_DIR: dir,
           PITESER_TEST_PORT: port,
           PITESER_TEST_BUILD: build,
-          PITESER_TEST_SLACK: slack ? '1' : '0',
+          PITESER_TEST_MENTIONS: mentions ? '1' : '0',
+          PITESER_TEST_SLACK: slack || mentions ? '1' : '0',
           PITESER_TEST_CODEO: codeo ? '1' : '0',
           PITESER_TEST_SCRIBE: scribe ? '1' : '0',
           PITESER_TEST_CHANNEL_FILES: channelFiles ?? '0',

@@ -238,6 +238,7 @@ export async function listen(agent: Agent, options: Options) {
         return json(res, { accepted: await notifications.test(session) })
       case 'POST /api/commands': {
         const { requestId, command } = request.parse(await body(req))
+        if (!sessions.active(session)) throw new AgentError('Pair this device again.', 401)
         return json(res, { message: await agent.dispatch(requestId, command, 'web', session) })
       }
       case 'POST /api/agent': {

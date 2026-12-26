@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import type { Approval, Bot, Task, TaskWork, ThreadSummary } from '@piteser/core'
+import type { Approval, Bot, SlackRequest, Task, TaskWork, ThreadSummary } from '@piteser/core'
 import { brief } from '../apps/web/src/brief.ts'
+import { channelName, mentionStatus, mentionText, senderName } from '../apps/web/src/mention.ts'
 
 const bot: Bot = {
   id: 'reviewer',
@@ -128,4 +129,62 @@ test('the activity shortcut follows channel timestamps independently of pins and
     threads.map((item) => item.id),
     ['mine', 'pinned', 'new'],
   )
+})
+
+test('Slack mentions stay separate from chats and move through the briefing by last update', () => {
+  const mention = (status: SlackRequest['status'], updatedAt: number): SlackRequest => ({
+    id: status,
+    version: 1,
+    teamId: 'TTEAM',
+    appId: 'AAPP',
+    channelId: 'CRELEASES',
+    sender: 'bot',
+    senderId: 'BATLAS',
+    messageTs: '1781000000.000001',
+    threadTs: '1781000000.000001',
+    text: 'ping',
+    reason: 'Agent mention',
+    createdAt: 1,
+    updatedAt,
+    status,
+    automatic: status === 'sent',
+  })
+  const sent = mention('sent', 9)
+  const requests = [
+    mention('pending', 2),
+    mention('sending', 3),
+    sent,
+    mention('failed', 5),
+    mention('unknown', 7),
+    mention('dismissed', 8),
+  ]
+  const state = {
+    tasks: [],
+    approvals: [{ ...approval, createdAt: 6 }],
+    threads: [
+      { id: 'dm', title: 'Slack DM', source: 'slack' as const, running: false, updatedAt: 4 },
+    ],
+    slackRequests: requests,
+  }
+  const { decisions, following, handled, latest } = brief(state)
+  assert.deepEqual(
+    decisions.map((item) => item.value.id),
+    ['unknown', approval.id, 'failed', 'pending'],
+  )
+  assert.deepEqual(
+    following.map((item) => item.value.id),
+    ['sending'],
+  )
+  assert.deepEqual(
+    handled.map((item) => item.value.id),
+    ['sent', 'dismissed'],
+  )
+  assert.equal(latest, sent)
+  assert.equal(brief({ ...state, slackRequests: requests.slice(0, 2) }).latest?.id, 'dm')
+  assert.equal(state.threads.length, 1)
+  assert.equal(senderName(sent), 'BATLAS')
+  assert.equal(channelName(sent), '#CRELEASES')
+  assert.equal(mentionStatus(sent), 'Auto-replied')
+  assert.equal(mentionStatus(mention('unknown', 7)), 'Check Slack')
+  assert.equal(mentionText({ ...sent, text: '' }), 'Mention without text')
 })

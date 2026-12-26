@@ -5,6 +5,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { Agent, Store, type Models } from '@piteser/agent'
 import { attachmentTypes, type Thread, type Turn } from '@piteser/core'
 import { listen } from '../apps/bot/src/http/web.ts'
+import { syntheticMentions } from './mention-fixture.ts'
 import { syntheticScribe } from './telegram-fixture.ts'
 import { syntheticChannels } from './channel-files-fixture.ts'
 
@@ -153,7 +154,13 @@ const agent = new Agent(
       },
     ],
   },
-  { slack: !!channelFiles || process.env.PITESER_TEST_SLACK === '1', telegram: !!channelFiles },
+  {
+    slack:
+      !!channelFiles ||
+      process.env.PITESER_TEST_SLACK === '1' ||
+      process.env.PITESER_TEST_MENTIONS === '1',
+    telegram: !!channelFiles,
+  },
 )
 // The paired test releases each chunk after inspecting the previous one.
 // A real workspace event also exercises refresh while the turn is streaming.
@@ -233,6 +240,8 @@ if (mode === 'followup') {
     () => {},
   )
 }
+const mentions =
+  process.env.PITESER_TEST_MENTIONS === '1' ? await syntheticMentions(agent, directory) : undefined
 const server = await listen(agent, {
   ...(channelFiles ? { channelFiles } : {}),
   ...(process.env.PITESER_TEST_SCRIBE === '1' ? { scribe: syntheticScribe() } : {}),
@@ -240,6 +249,7 @@ const server = await listen(agent, {
   port: Number(process.env.PITESER_TEST_PORT ?? 47191),
 })
 async function stop() {
+  mentions?.close()
   await server.stop()
   await agent.close()
 }

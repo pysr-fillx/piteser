@@ -2,6 +2,7 @@ import { lazy, Suspense, useMemo, useState, type ReactNode } from 'react'
 import {
   Activity,
   ArrowRight,
+  AtSign,
   Check,
   CheckCheck,
   ChevronLeft,
@@ -14,6 +15,8 @@ import { describeAction, type Workspace } from '@piteser/core'
 import { Button, Panel } from '@piteser/ui'
 import { brief, itemTime, type BriefItem } from './brief.ts'
 import { BotAvatar } from './bots.tsx'
+import { channelName, mentionStatus, mentionText, senderKind, senderName } from './mention.ts'
+import { MentionReview } from './mention-review.tsx'
 import { TaskItem } from './tasks.tsx'
 import { ApprovalCard, sourceLabel, type Dispatch, type Tool } from './tools.tsx'
 import './briefing.css'
@@ -45,6 +48,16 @@ function timestamp(time: number, now: Date) {
 }
 
 function decision(item: BriefItem) {
+  if (item.kind === 'mention') {
+    const request = item.value
+    return {
+      source: 'Slack · ' + channelName(request),
+      reason: mentionStatus(request),
+      title: senderName(request) + ' · ' + senderKind[request.sender],
+      detail: mentionText(request),
+      prompt: undefined,
+    }
+  }
   if (item.kind === 'task') {
     const { title, work } = item.value
     const failed = work?.status === 'failed'
@@ -77,6 +90,7 @@ function decision(item: BriefItem) {
 }
 
 function reviewTitle(item: BriefItem) {
+  if (item.kind === 'mention') return 'Slack mention'
   if (item.kind === 'approval') return 'Review request'
   return item.value.work?.report ? 'Review report' : 'Review task'
 }
@@ -93,7 +107,9 @@ function Decision({
   return (
     <article className="brief-decision" aria-label={title}>
       <button className="brief-source" onClick={review}>
-        {bot ? (
+        {item.kind === 'mention' ? (
+          <AtSign className="size-4 text-fuchsia-700 dark:text-fuchsia-300" />
+        ) : bot ? (
           <BotAvatar id={bot.id} name={bot.name} className="size-5 text-[11px]" />
         ) : (
           <ClipboardCheck className="size-4 text-muted-foreground" />
@@ -105,9 +121,18 @@ function Decision({
         </span>
         <ChevronRight className="size-3.5" />
       </button>
-      <h2 className="line-clamp-2 text-lg leading-tight font-semibold tracking-[-.032em]">
-        {title}
-      </h2>
+      {item.kind === 'mention' ? (
+        <h2 className="flex items-center gap-2 text-lg leading-tight font-semibold tracking-[-.032em]">
+          <bdi className="truncate">{senderName(item.value)}</bdi>
+          <span className="shrink-0 rounded-full bg-secondary px-2 py-0.5 text-xs font-medium tracking-normal text-muted-foreground">
+            {senderKind[item.value.sender]}
+          </span>
+        </h2>
+      ) : (
+        <h2 className="line-clamp-2 text-lg leading-tight font-semibold tracking-[-.032em]">
+          {title}
+        </h2>
+      )}
       <p className="mt-1 line-clamp-2 text-[.9375rem] leading-snug">
         {snippet && item.kind === 'task' && item.value.work?.report ? (
           <Suspense fallback={snippet}>
@@ -120,22 +145,26 @@ function Decision({
       <div className="mt-2 flex flex-wrap items-center gap-x-2">
         <button className="brief-review" onClick={review}>
           <span>
-            {reviewTitle(item)} <ArrowRight className="size-4" />
+            {item.kind === 'mention' ? 'Review mention' : reviewTitle(item)}
+            <ArrowRight className="size-4" />
           </span>
         </button>
-        <Button
-          className="min-h-11 rounded-full px-3 text-[.8125rem]"
-          variant="ghost"
-          onClick={() => discuss(prompt)}
-        >
-          Discuss
-        </Button>
+        {prompt && (
+          <Button
+            className="min-h-11 rounded-full px-3 text-[.8125rem]"
+            variant="ghost"
+            onClick={() => discuss(prompt)}
+          >
+            Discuss
+          </Button>
+        )}
       </div>
     </article>
   )
 }
 
 function workLabel(item: BriefItem) {
+  if (item.kind === 'mention') return mentionStatus(item.value)
   if (item.kind === 'approval')
     return item.value.status === 'completed' ? 'Completed' : 'In progress'
   if (item.value.done) return 'Done'
@@ -151,20 +180,31 @@ function workLabel(item: BriefItem) {
   }
 }
 
-function WorkRow({ item, show }: { item: BriefItem; show: () => void }) {
-  const finished = item.kind === 'task' ? item.value.done : item.value.status === 'completed'
-  const owner =
-    item.kind === 'task'
-      ? (item.value.work?.bot.name ?? item.value.botName ?? 'Piteser')
-      : sourceLabel[item.value.source]
+function workSummary(item: BriefItem) {
+  if (item.kind === 'mention')
+    return {
+      finished: item.value.status === 'sent' || item.value.status === 'dismissed',
+      owner: 'Slack · ' + channelName(item.value),
+      title: mentionText(item.value),
+    }
+  if (item.kind === 'task')
+    return {
+      finished: item.value.done,
+      owner: item.value.work?.bot.name ?? item.value.botName ?? 'Piteser',
+      title: item.value.title,
+    }
   // Approval history outlives a forgotten memory. Don't repeat its text on
   // the home screen, even when the original request is still inspectable.
-  const title =
-    item.kind === 'task'
-      ? item.value.title
-      : item.value.action.kind === 'memory'
-        ? 'Saved a memory'
-        : describeAction(item.value.action)
+  return {
+    finished: item.value.status === 'completed',
+    owner: sourceLabel[item.value.source],
+    title:
+      item.value.action.kind === 'memory' ? 'Saved a memory' : describeAction(item.value.action),
+  }
+}
+
+function WorkRow({ item, show }: { item: BriefItem; show: () => void }) {
+  const { finished, owner, title } = workSummary(item)
   return (
     <button onClick={show} className="brief-work-row">
       {finished ? (
@@ -183,7 +223,10 @@ function WorkRow({ item, show }: { item: BriefItem; show: () => void }) {
 }
 
 function findItem(state: Workspace, selected: Selection): BriefItem | undefined {
-  if (selected.kind === 'task') {
+  if (selected.kind === 'mention') {
+    const value = state.slackRequests?.find((request) => request.id === selected.id)
+    if (value) return { kind: 'mention', value }
+  } else if (selected.kind === 'task') {
     const value = state.tasks.find((task) => task.id === selected.id)
     if (value) return { kind: 'task', value }
   } else {
@@ -205,7 +248,12 @@ export function Briefing({
 }: Props) {
   const summary = useMemo(() => brief(state), [state])
   const { decisions, latest, following } = summary
-  const subject = latest?.latestPrompt || latest?.title
+  const label = latest && 'source' in latest ? sourceLabel[latest.source] : 'Slack'
+  const subject =
+    latest &&
+    ('source' in latest
+      ? latest.latestPrompt || latest.title
+      : channelName(latest) + ' · ' + mentionStatus(latest))
   const tracked = decisions.length + following.length
   const [all, expand] = useState(false)
   const [group, show] = useState<Group | null>(null)
@@ -243,16 +291,14 @@ export function Briefing({
             <button
               className="brief-activity"
               aria-label="Channel activity"
-              aria-description={sourceLabel[latest.source] + ' · ' + subject}
+              aria-description={label + ' · ' + subject}
               onClick={activity}
             >
               <span className="grid size-8 shrink-0 place-items-center rounded-full">
                 <MessagesSquare className="size-4" />
               </span>
               <span className="min-w-0 flex-1">
-                <span className="block truncate text-sm font-medium">
-                  {sourceLabel[latest.source]} activity
-                </span>
+                <span className="block truncate text-sm font-medium">{label} activity</span>
                 <span className="block truncate text-xs">{subject}</span>
               </span>
               <span className="brief-time text-xs tabular-nums">
@@ -328,6 +374,13 @@ export function Briefing({
             <p role="status" className="flex items-center gap-2 py-4 text-sm text-muted-foreground">
               <CircleAlert className="size-4" /> This item is no longer available.
             </p>
+          ) : selected.kind === 'mention' ? (
+            <MentionReview
+              key={selected.value.id}
+              state={state}
+              request={selected.value}
+              dispatch={dispatch}
+            />
           ) : selected.kind === 'task' ? (
             <TaskItem state={state} task={selected.value} dispatch={dispatch} expandReport />
           ) : (

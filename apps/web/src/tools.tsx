@@ -303,8 +303,8 @@ function Settings({ state, appearance }: { state: Workspace; appearance: Appeara
             <span className="font-medium">{sourceLabel[channel]}</span>
             <span className="text-muted-foreground">
               {state[channel]
-                ? channel === 'slack'
-                  ? 'Enabled · Bot messages'
+                ? channel === 'slack' && state.slackReplies
+                  ? 'Enabled · Bot messages and mentions'
                   : 'Enabled · Bot messages'
                 : 'Off in this process'}
             </span>
@@ -313,6 +313,8 @@ function Settings({ state, appearance }: { state: Workspace; appearance: Appeara
         {state.slack && (
           <p className="mt-2 text-sm leading-relaxed text-muted-foreground">
             Message the Slack bot directly to talk to Piteser. It can’t search your Slack workspace.
+            {state.slackReplies &&
+              ' Invite Piteser to a channel to see new @mentions in Decisions. Review replies and manage automatic checks in Activity.'}
           </p>
         )}
       </section>

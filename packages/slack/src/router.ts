@@ -1,8 +1,10 @@
 import { z } from 'zod'
+import { slackMention, type SlackMention } from '@piteser/core'
 import type { SlackSettings } from './config.ts'
 
 type Identity = Pick<SlackSettings, 'teamId' | 'ownerId' | 'appId'> & {
   readonly botUserId: string
+  readonly botId?: string
   readonly appVerified?: boolean
 }
 
@@ -20,6 +22,7 @@ export type SlackMessage = Readonly<{
 }>
 
 export type MessageHandler = (message: SlackMessage) => string | null | Promise<string | null>
+export type MentionHandler = (message: SlackMention) => Promise<void>
 
 export type Reply = {
   channel: string
@@ -40,7 +43,7 @@ const messageShare = z
     is_thread_root_unfurl: z.boolean().optional(),
   })
   .transform((flags) => Object.values(flags).some(Boolean))
-const callback = z.object({
+const envelope = z.object({
   type: z.literal('event_callback'),
   event_id: id,
   team_id: id,
@@ -54,6 +57,8 @@ const callback = z.object({
       }),
     )
     .optional(),
+})
+const callback = envelope.extend({
   event: z.object({
     type: z.enum(['message', 'app_mention']),
     user: id,
@@ -74,6 +79,7 @@ const callback = z.object({
     files: z.array(z.unknown()).max(100).optional(),
     bot_id: z.never().optional(),
     bot_profile: z.never().optional(),
+    app_id: z.never().optional(),
     hidden: z.literal(false).optional(),
   }),
 })
@@ -88,25 +94,31 @@ const hostedFile = z.object({
   size: z.int().positive(),
 })
 
+function authorized(
+  { team_id, api_app_id, authorizations = [] }: z.infer<typeof envelope>,
+  { teamId, appId, botUserId, appVerified }: Identity,
+  publicMention = false,
+) {
+  if (!botUserId || team_id !== teamId || api_app_id !== appId) return false
+  const bots = authorizations.filter((a) => a.is_bot)
+  if (bots.length)
+    return bots.every((a) => a.user_id === botUserId && (!a.team_id || a.team_id === teamId))
+  // Slack can include just a user installation on app_mention. Only accept
+  // this on the public route, which also checks for the auth.test bot tag.
+  if (publicMention && authorizations.length)
+    return authorizations.every(
+      (a) => a.team_id === teamId && /^[UW][A-Z0-9]+$/.test(a.user_id ?? ''),
+    )
+  return appVerified === true
+}
+
 // Only pass the normalized owner message to the handler, never the envelope or tokens.
 export function normalize(body: unknown, identity: Identity): SlackMessage | undefined {
   const parsed = callback.safeParse(body)
-  if (!parsed.success) return
-  const { teamId, ownerId, appId, botUserId, appVerified } = identity
-  const { event, event_id, team_id, api_app_id, authorizations = [] } = parsed.data
-  if (
-    !botUserId ||
-    team_id !== teamId ||
-    api_app_id !== appId ||
-    event.user !== ownerId ||
-    event.user === botUserId
-  )
-    return
-
-  // auth.test may omit app_id. In that case require a matching bot authorization.
-  const bots = authorizations.filter((a) => a.is_bot)
-  const matches = bots.some((a) => a.user_id === botUserId && (!a.team_id || a.team_id === teamId))
-  if (!matches && (!appVerified || bots.length > 0)) return
+  if (!parsed.success || !authorized(parsed.data, identity)) return
+  const { teamId, ownerId, appId, botUserId } = identity
+  const { event, event_id } = parsed.data
+  if (event.user !== ownerId || event.user === botUserId) return
 
   let text = event.text ?? ''
   const dm = event.type === 'message' && event.channel_type === 'im'
@@ -151,27 +163,193 @@ export function normalize(body: unknown, identity: Identity): SlackMessage | und
   })
 }
 
+const botId = z.string().regex(/^B[A-Z0-9]+$/)
+const appId = z.string().regex(/^A[A-Z0-9]+$/)
+const mentionCallback = envelope.extend({
+  is_ext_shared_channel: z.boolean().optional(),
+  event: z.object({
+    type: z.literal('app_mention'),
+    subtype: z.enum(['bot_message', 'file_share']).optional(),
+    hidden: z.literal(false).optional(),
+    edited: z.never().optional(),
+    deleted_ts: z.never().optional(),
+    team: id.optional(),
+    user_team: id.optional(),
+    source_team: id.optional(),
+    user_profile: z
+      .object({
+        team: id.optional(),
+        display_name: z.string().optional(),
+        name: z.string().optional(),
+      })
+      .optional(),
+    channel: slackMention.shape.channelId,
+    channel_type: z.enum(['channel', 'group']).optional(),
+    ts: slackMention.shape.messageTs,
+    thread_ts: slackMention.shape.threadTs.optional(),
+    text: slackMention.shape.text,
+    user: z
+      .string()
+      .regex(/^[UW][A-Z0-9]+$/)
+      .optional(),
+    bot_id: botId.optional(),
+    app_id: appId.optional(),
+    bot_profile: z
+      .object({
+        id: botId,
+        app_id: appId.optional(),
+        team_id: id.optional(),
+        name: z.string().optional(),
+        deleted: z.literal(false).optional(),
+      })
+      .optional(),
+    attachments: z.array(z.unknown()).optional(),
+    files: z.array(z.unknown()).optional(),
+    blocks: z.array(z.unknown()).optional(),
+  }),
+})
+
+// A bot can provide fallback text unrelated to the displayed blocks. Only
+// trust one plain section with a genuine tag matching the entire fallback.
+const plainStyle = z.record(z.string(), z.literal(false)).optional()
+const plainSection = z.strictObject({
+  type: z.literal('rich_text_section'),
+  elements: z.array(
+    z.discriminatedUnion('type', [
+      z.strictObject({ type: z.literal('user'), user_id: id, style: plainStyle }),
+      z.strictObject({ type: z.literal('text'), text: z.string(), style: plainStyle }),
+    ]),
+  ),
+})
+const plainBlock = z.strictObject({
+  type: z.literal('rich_text'),
+  block_id: z.string().optional(),
+  elements: z.tuple([plainSection]),
+})
+
+function matchesFallback(blocks: unknown[], fallback: string, botUserId: string) {
+  if (blocks.length !== 1) return false
+  const block = plainBlock.safeParse(blocks[0])
+  if (!block.success) return false
+  const parts = block.data.elements[0].elements
+  const users = parts.filter((part) => part.type === 'user')
+  if (users.length !== 1 || users[0]?.user_id !== botUserId) return false
+  return (
+    parts.map((part) => (part.type === 'user' ? '<@' + part.user_id + '>' : part.text)).join('') ===
+    fallback
+  )
+}
+
+export function normalizeMention(body: unknown, identity: Identity): SlackMention | undefined {
+  const parsed = mentionCallback.safeParse(body)
+  if (!parsed.success || !authorized(parsed.data, identity, true)) return
+  const { event, event_id, is_ext_shared_channel } = parsed.data
+  const { teamId, appId, botUserId, ownerId } = identity
+  const profile = event.bot_profile
+  const bot = event.bot_id ?? profile?.id
+  const fromBot = Boolean(bot || event.app_id)
+  const teams = [
+    event.team,
+    event.user_team,
+    event.source_team,
+    event.user_profile?.team,
+    profile?.team_id,
+  ]
+  if (
+    event.user === botUserId ||
+    (bot && bot === identity.botId) ||
+    event.app_id === appId ||
+    profile?.app_id === appId ||
+    (profile && profile.id !== bot) ||
+    (event.app_id && profile?.app_id && event.app_id !== profile.app_id) ||
+    teams.some((team) => team && team !== teamId) ||
+    (event.subtype === 'bot_message' && !fromBot) ||
+    (fromBot && event.user === ownerId)
+  )
+    return
+
+  const tag = '<@' + botUserId + '>'
+  const at = event.text.indexOf(tag)
+  if (at === -1) return
+  const before = event.text.slice(0, at).trim()
+  const after = event.text.slice(at + tag.length).trim()
+  const text = [before, after]
+    .filter(Boolean)
+    .join(' ')
+    .replaceAll('&lt;', '<')
+    .replaceAll('&gt;', '>')
+    .replaceAll('&amp;', '&')
+  const reviewOnly =
+    is_ext_shared_channel ||
+    event.attachments?.length ||
+    event.files?.length ||
+    event.subtype === 'file_share' ||
+    (event.blocks && !matchesFallback(event.blocks, event.text, botUserId)) ||
+    /^\s*>/m.test(text) ||
+    text.includes('`')
+  const name = fromBot
+    ? profile?.name
+    : event.user_profile?.display_name || event.user_profile?.name
+  const senderLabel = name?.trim().replace(/\s+/g, ' ').slice(0, 100)
+  const normalized = slackMention.safeParse({
+    eventId: event_id,
+    teamId,
+    appId,
+    channelId: event.channel,
+    threadTs: event.thread_ts ?? event.ts,
+    messageTs: event.ts,
+    senderId: bot ?? event.user,
+    sender: fromBot ? 'bot' : event.user === ownerId ? 'owner' : 'human',
+    ...(senderLabel ? { senderLabel } : {}),
+    text,
+    ...(reviewOnly ? { reviewOnly: true } : {}),
+  })
+  if (normalized.success) return Object.freeze(normalized.data)
+}
+
+function incoming(body: unknown, identity: Identity, withMentions: boolean) {
+  const owner = normalize(body, identity)
+  if (owner?.kind === 'dm') return owner
+  if (!owner && !withMentions) return
+  const mention = normalizeMention(body, identity)
+  if (
+    owner &&
+    mention?.sender === 'owner' &&
+    !mention.reviewOnly &&
+    /^(ping|help)$/i.test(owner.text)
+  )
+    return owner
+  if (withMentions) return mention
+}
+
 export function makeRouter(
   identity: Identity,
   handler: MessageHandler,
   send: (reply: Reply) => void | Promise<void>,
   report: (message: string) => void = console.error,
+  onMention?: MentionHandler,
 ) {
   const active = new Set<string>()
   const recent = new Set<string>()
-  return async (body: unknown): Promise<'ignored' | 'duplicate' | 'sent' | 'failed'> => {
-    const message = normalize(body, identity)
+  return async (
+    body: unknown,
+  ): Promise<'ignored' | 'duplicate' | 'sent' | 'received' | 'failed'> => {
+    const message = incoming(body, identity, !!onMention)
     if (!message) return 'ignored'
-    const { id, channelId, threadTs } = message
+    const id = 'eventId' in message ? message.eventId : message.id
     if (active.has(id) || recent.has(id)) return 'duplicate'
     active.add(id)
     try {
+      if ('eventId' in message) {
+        await onMention?.(message)
+        return 'received'
+      }
       const text = await handler(message)
       if (text == null) return 'ignored'
       if (typeof text !== 'string' || !text.trim()) throw new Error('Expected non-empty text')
       await send({
-        channel: channelId,
-        thread_ts: threadTs,
+        channel: message.channelId,
+        thread_ts: message.threadTs,
         text,
         mrkdwn: false,
         unfurl_links: false,
@@ -181,7 +359,11 @@ export function makeRouter(
     } catch {
       // An ambiguous timeout may mean Slack accepted the message.
       // Avoid reposting it automatically. A fresh command has a new event ID.
-      report('Could not confirm a reply. Check Slack before sending a new command.')
+      report(
+        'eventId' in message
+          ? 'Could not process a Slack mention.'
+          : 'Could not confirm a reply. Check Slack before sending a new command.',
+      )
       return 'failed'
     } finally {
       active.delete(id)
