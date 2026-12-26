@@ -73,7 +73,14 @@ async function start(webOnly: boolean) {
   }
   try {
     if (web && (slack || telegram)) files = new ChannelFiles(directory)
-    if (slack) channels.push(await createSlackChannel(slack, handle, files ? { files } : {}))
+    if (slack)
+      channels.push(
+        await createSlackChannel(slack, handle, {
+          ...(files ? { files } : {}),
+          onMentionTransport: (transport) => agent.slackInbox.bind(transport),
+          onMention: (mention) => agent.slackInbox.receive(mention),
+        }),
+      )
     if (telegram) channels.push(createTelegramChannel(telegram, handle, files ? { files } : {}))
     for (const channel of channels) await channel.start()
     if (slack) console.log('Socket Mode started. Send ping in the Slack app’s Messages tab.')

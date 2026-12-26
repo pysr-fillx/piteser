@@ -1,6 +1,8 @@
 import { App, LogLevel, webApi } from '@slack/bolt'
+import { slackMention, slackReplyLimit, type SlackMentionTransport } from '@piteser/core'
+import { z } from 'zod'
 import { readSettings, SetupError, type SlackSettings } from './config.ts'
-import { makeRouter, type MessageHandler } from './router.ts'
+import { makeRouter, type MessageHandler, type MentionHandler } from './router.ts'
 import manifest from '../../../manifest.json' with { type: 'json' }
 
 export { readSettings, SetupError, type SlackSettings }
@@ -11,9 +13,83 @@ export type ConnectorOptions = {
   fetchImpl?: SlackFetch
   report?: (message: string) => void
   onFilePermissions?: (permissions: { read: boolean; send: boolean }) => void
+  onMention?: MentionHandler
+  onMentionTransport?: (transport: SlackMentionTransport) => void
 }
 
 const required = manifest.oauth_config.scopes.bot
+const postResult = z.discriminatedUnion('ok', [
+  z.object({
+    ok: z.literal(true),
+    channel: slackMention.shape.channelId,
+    ts: slackMention.shape.messageTs,
+    message: z.object({ thread_ts: slackMention.shape.threadTs.optional() }).optional(),
+  }),
+  z.object({ ok: z.literal(false), error: z.string().min(1) }),
+])
+const uncertain = new Set([
+  'internal_error',
+  'fatal_error',
+  'request_timeout',
+  'service_unavailable',
+])
+
+// A durable decision authorizes exactly one attempt. Use the Web API directly
+// so neither an SDK retry nor a redirect can replay an ambiguous public send.
+function mentionTransport(
+  { teamId, appId, ownerId, botToken }: SlackSettings,
+  fetchImpl: SlackFetch,
+  signal: AbortSignal,
+): SlackMentionTransport {
+  return {
+    teamId,
+    appId,
+    ownerId,
+    async send(channel, thread_ts, text) {
+      if (
+        signal.aborted ||
+        !slackMention.shape.channelId.safeParse(channel).success ||
+        !slackMention.shape.threadTs.safeParse(thread_ts).success ||
+        !text.trim() ||
+        text.length > slackReplyLimit
+      )
+        return 'failed'
+      try {
+        const response = await fetchImpl('https://slack.com/api/chat.postMessage', {
+          method: 'POST',
+          redirect: 'error',
+          signal: AbortSignal.any([signal, AbortSignal.timeout(12000)]),
+          headers: {
+            authorization: 'Bearer ' + botToken,
+            'content-type': 'application/json; charset=utf-8',
+          },
+          body: JSON.stringify({
+            channel,
+            thread_ts,
+            text: text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;'),
+            mrkdwn: false,
+            parse: 'none',
+            link_names: false,
+            unfurl_links: false,
+            unfurl_media: false,
+          }),
+        })
+        if (response.status === 429) return 'failed'
+        if (response.status >= 500) return 'unknown'
+        const result = postResult.safeParse(await response.json())
+        if (!result.success) return 'unknown'
+        const reply = result.data
+        if (!reply.ok) return uncertain.has(reply.error) ? 'unknown' : 'failed'
+        if (!response.ok || reply.channel !== channel) return 'unknown'
+        return reply.message?.thread_ts && reply.message.thread_ts !== thread_ts
+          ? 'unknown'
+          : 'sent'
+      } catch {
+        return 'unknown'
+      }
+    },
+  }
+}
 
 // In live use the destination stays fixed. The demo injects an in-memory
 // Web API responder and returns a loopback WebSocket URL.
@@ -77,6 +153,8 @@ export async function createSlackConnector(
   const { fetchImpl = globalThis.fetch, report = console.error } = options
   const identity = await checkInstallation(settings, fetchImpl)
   options.onFilePermissions?.(identity.files)
+  const controller = new AbortController()
+  options.onMentionTransport?.(mentionTransport(settings, fetchImpl, controller.signal))
   const app = new App({
     token: settings.botToken,
     appToken: settings.appToken,
@@ -96,6 +174,7 @@ export async function createSlackConnector(
       if (!response.ok) throw new Error('Slack did not confirm the reply')
     },
     report,
+    options.onMention,
   )
   const receive = async ({ body }: { body: unknown }) => {
     await route(body)
@@ -108,6 +187,7 @@ export async function createSlackConnector(
       await app.start()
     },
     async stop() {
+      controller.abort()
       await app.stop()
     },
   })
