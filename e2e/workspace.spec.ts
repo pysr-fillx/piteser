@@ -633,6 +633,10 @@ test.describe('Installed Duo with a layout viewport shorter than its display', (
     // when the window's compact breakpoint does not change.
     const narrow = await page.addStyleTag({ content: '.composer textarea {width:190px!important}' })
     await expect.poll(() => input.evaluate((node) => node.clientHeight)).toBeGreaterThan(start)
+    // This draft fits below the height cap. All its lines must be visible.
+    await expect
+      .poll(() => input.evaluate((node) => node.scrollHeight - node.clientHeight))
+      .toBeLessThanOrEqual(1)
     await expect(input).toBeFocused()
     await expect(input).toHaveValue(prompt)
     await narrow.evaluate((node) => {
@@ -643,6 +647,7 @@ test.describe('Installed Duo with a layout viewport shorter than its display', (
       content: '.composer textarea {width:24px!important}',
     })
     await input.fill('')
+    await expect.poll(() => input.evaluate((node) => node.clientHeight)).toBeLessThanOrEqual(44)
     await temporary.evaluate((node) => {
       if (node instanceof Element) node.remove()
     })

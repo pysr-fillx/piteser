@@ -22,6 +22,7 @@ import './conversation.css'
 
 const loadMarkdown = () => import('./markdown.tsx')
 const Markdown = lazy(loadMarkdown)
+const nativeDraftSizing = CSS.supports('field-sizing', 'content')
 
 function fitDraft(node: HTMLTextAreaElement) {
   node.style.height = 'auto'
@@ -79,9 +80,10 @@ export function Composer({
     else input.current?.focus()
   }
   useLayoutEffect(() => {
-    if (input.current) fitDraft(input.current)
+    if (!nativeDraftSizing && input.current) fitDraft(input.current)
   }, [prompt])
   useLayoutEffect(() => {
+    if (nativeDraftSizing) return
     const node = input.current
     if (!node) return
     let width = node.clientWidth
