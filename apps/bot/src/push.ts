@@ -52,12 +52,16 @@ const messages = {
   approval: 'A request needs your approval.',
   reply: 'A reply is ready.',
   board: 'A discussion is complete.',
+  mention: 'A Slack request needs review.',
 }
 type Alert = Exclude<keyof typeof messages, 'test'>
 const alerts = new Map<Notice['type'], Alert>([
   ['run.completed', 'reply'],
   ['approval.requested', 'approval'],
   ['discussion.completed', 'board'],
+  ['slack.review_requested', 'mention'],
+  ['slack.reply_failed', 'mention'],
+  ['slack.delivery_unknown', 'mention'],
 ])
 type Sender = (
   subscription: PushSubscription,
@@ -169,7 +173,7 @@ export class Notifications {
     const payload = JSON.stringify({
       title: 'Piteser',
       body: messages[kind],
-      url: kind === 'board' ? '/#board' : '/',
+      url: kind === 'board' ? '/#board' : kind === 'mention' ? '/#brief' : '/',
       tag,
     })
     try {

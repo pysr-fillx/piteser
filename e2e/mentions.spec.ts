@@ -1,0 +1,235 @@
+import { expect, test as base, type Page } from '@playwright/test'
+import { slackChecks, slackReplyLimit, type SlackCommand, type Workspace } from '@piteser/core'
+import { serve, type Fixture } from './fixture.ts'
+import { emitMention } from './mention-fixture.ts'
+
+const test = base.extend<{ app: Fixture }>({ app: serve })
+const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true })
+const dialog = (page: Page) => page.getByRole('dialog', { name: 'Slack mention' })
+const reply = (page: Page) => dialog(page).getByRole('textbox', { name: 'Reply to Slack' })
+const release = 'Can we ship the release today?'
+
+async function state(page: Page, app: Fixture): Promise<Workspace> {
+  const response = await page.request.get(app.origin + '/api/state')
+  expect(response.ok()).toBe(true)
+  return response.json()
+}
+
+function commands(page: Page, app: Fixture) {
+  const sent: SlackCommand[] = []
+  page.on('request', (request) => {
+    if (request.url() === app.origin + '/api/commands') sent.push(request.postDataJSON().command)
+  })
+  return sent
+}
+
+test.beforeEach(async ({ page, app }) => {
+  await app.restart({ mentions: true, pastChats: 'sample' })
+  await page.setViewportSize({ width: 402, height: 874 })
+  await page.addInitScript(() => {
+    Object.defineProperties(navigator, {
+      standalone: { value: true },
+      platform: { value: 'MacIntel' },
+      maxTouchPoints: { value: 5 },
+    })
+  })
+  await page.goto(app.origin)
+  await page.getByLabel('One-time code').fill(app.code())
+  await button(page, 'Connect device').click()
+  await page.getByRole('button', { name: /Not now|Continue/ }).click()
+  await expect(button(page, 'Review mention')).toBeVisible()
+  await page.evaluate(async () => {
+    await navigator.serviceWorker.ready
+  })
+})
+
+test('approving an exact reply to a teammate keeps Slack out of private chats', async ({
+  page,
+  app,
+}) => {
+  const sent = commands(page, app)
+  const before = await state(page, app)
+  const request = before.slackRequests![0]!
+  expect(request).toMatchObject({ text: release, status: 'pending', sender: 'human' })
+  const draft = page.getByRole('textbox', { name: 'Message Piteser' })
+  await draft.fill('Private release notes')
+  const card = page.getByRole('article', { name: /Maya/ })
+  await expect(card).toContainText('#release')
+  await expect(card).toContainText(release)
+  await button(page, 'Review mention').click()
+  await expect(reply(page)).toHaveValue('')
+  await expect(button(page, 'Send to Slack')).toHaveCount(0)
+  const tooLong = 'x'.repeat(slackReplyLimit + 1)
+  await reply(page).fill(tooLong)
+  await expect(reply(page)).toHaveValue(tooLong)
+  await expect(button(page, 'Review reply')).toBeDisabled()
+  await reply(page).fill('First draft')
+  await button(page, 'Review reply').click()
+  await button(page, 'Edit reply').click()
+  const text = 'I’ll check with the team.\nPlease hold the release.'
+  await reply(page).fill(text)
+  await button(page, 'Review reply').click()
+  await expect(dialog(page)).toContainText('#release')
+  await expect(dialog(page)).toContainText(request.threadTs)
+  await expect(dialog(page).getByText(text, { exact: true })).toBeVisible()
+  expect(sent).toEqual([])
+  await button(page, 'Send to Slack').click()
+  await expect(dialog(page).getByRole('status')).toContainText('Sent')
+  expect(sent).toEqual([{ type: 'slack.reply', id: request.id, version: request.version, text }])
+  await button(page, 'Close').click()
+  await expect(card).toHaveCount(0)
+  await expect(draft).toHaveValue('Private release notes')
+  await button(page, 'Channel activity').click()
+  const row = button(page, 'Open Slack mention Maya in #release · ' + release)
+  await expect(row).toContainText('Sent')
+  await row.click()
+  await expect(dialog(page).getByRole('status')).toContainText(text)
+  await expect(reply(page)).toHaveCount(0)
+  const after = await state(page, app)
+  expect(after.threads).toEqual(before.threads)
+  expect(after.slackRequests).toMatchObject([{ status: 'sent', reply: text, automatic: false }])
+})
+
+test('live agent mentions require review unless an exact check matches an enabled sender and channel', async ({
+  page,
+  app,
+}) => {
+  const draft = page.getByRole('textbox', { name: 'Message Piteser' })
+  await draft.fill('Keep this local')
+  const sent = commands(page, app)
+  await emitMention(app, { sender: 'bot', text: 'ping' })
+  const card = page.getByRole('article', { name: /Atlas.*Agent/ })
+  await expect(card).toContainText('Needs review')
+  await expect(draft).toHaveValue('Keep this local')
+  await card.getByRole('button', { name: 'Review mention' }).click()
+  const pending = (await state(page, app)).slackRequests!.find((item) => item.sender === 'bot')!
+  await button(page, 'Automatic replies').click()
+  await expect(dialog(page)).toContainText(slackChecks.ping)
+  await expect(dialog(page)).toContainText(slackChecks.help)
+  expect(sent).toEqual([])
+  await button(page, 'Enable automatic replies').click()
+  const off = button(page, 'Turn off automatic replies for Atlas in #release')
+  await expect(off).toBeVisible()
+  await expect(dialog(page).getByRole('status')).toContainText('Needs review')
+  await button(page, 'Dismiss').click()
+  await expect(dialog(page).getByRole('status')).toContainText('Dismissed')
+  expect(sent).toEqual([
+    { type: 'slack.allow', id: pending.id },
+    { type: 'slack.dismiss', id: pending.id, version: pending.version },
+  ])
+  await button(page, 'Close').click()
+  await button(page, 'Channel activity').click()
+  await button(page, 'Slack').click()
+  const threadTs = '1737044100.000202'
+  await emitMention(app, { sender: 'bot', text: 'help', threadTs })
+  await expect(button(page, 'Open Slack mention Atlas in #release · help')).toContainText(
+    'Auto-replied',
+  )
+  await emitMention(app, { sender: 'bot', text: 'ping' })
+  await emitMention(app, { sender: 'bot', text: 'ping', threadTs })
+  await emitMention(app, { sender: 'bot', text: 'help me deploy' })
+  await emitMention(app, { sender: 'bot', text: 'ping', senderId: 'BOTHER' })
+  await emitMention(app, { sender: 'bot', text: 'ping', channelId: 'COTHER' })
+  const items = (await state(page, app)).slackRequests!
+  const scope = { senderId: pending.senderId, channelId: pending.channelId, automatic: true }
+  const delivered = items.filter((item) => item.status === 'sent')
+  expect(delivered).toHaveLength(2)
+  expect(delivered.find((item) => item.text === 'help')).toMatchObject({
+    ...scope,
+    reply: slackChecks.help,
+  })
+  expect(delivered.find((item) => item.text === 'ping')).toMatchObject({
+    ...scope,
+    reply: slackChecks.ping,
+  })
+  expect(items.find((item) => item.senderId === 'BOTHER')?.status).toBe('pending')
+  expect(items.find((item) => item.channelId === 'COTHER')?.status).toBe('pending')
+  expect(items.find((item) => item.threadTs === threadTs && item.text === 'ping')?.status).toBe(
+    'pending',
+  )
+  expect(items.find((item) => item.text === 'help me deploy')?.status).toBe('pending')
+  await button(page, 'Automatic replies').click()
+  await off.click()
+  await expect(off).toHaveCount(0)
+  await button(page, 'Close').click()
+  await emitMention(app, { sender: 'bot', text: 'help' })
+  const after = await state(page, app)
+  expect(after.slackRules).toEqual([])
+  expect(
+    after.slackRequests!.find((item) => item.text === 'help' && item.status === 'pending'),
+  ).toBeDefined()
+  expect(after.threads.map((item) => item.id).sort()).toEqual(['details', 'product'])
+})
+
+test('a decision on another device invalidates an open reply preview', async ({ page, app }) => {
+  const request = (await state(page, app)).slackRequests![0]!
+  const sent = commands(page, app)
+  await button(page, 'Review mention').click()
+  const text = 'Do not post this after dismissal'
+  await reply(page).fill(text)
+  await button(page, 'Review reply').click()
+  await expect(button(page, 'Send to Slack')).toBeEnabled()
+  const result = await page.request.post(app.origin + '/api/commands', {
+    headers: { Origin: app.origin },
+    data: {
+      requestId: crypto.randomUUID(),
+      command: { type: 'slack.dismiss', id: request.id, version: request.version },
+    },
+  })
+  expect(result.ok()).toBe(true)
+  await expect(dialog(page).getByRole('status')).toContainText('Dismissed')
+  await expect(dialog(page)).toContainText(text)
+  await expect(button(page, 'Send to Slack')).toHaveCount(0)
+  expect(sent).toEqual([])
+})
+
+test('uncertain delivery offers no retry after reconnecting or reopening the PWA', async ({
+  page,
+  app,
+}) => {
+  const sent = commands(page, app)
+  await button(page, 'Review mention').click()
+  await reply(page).fill('Uncertain delivery')
+  await button(page, 'Review reply').click()
+  await button(page, 'Send to Slack').click()
+  await expect(dialog(page).getByRole('status')).toContainText('Check Slack')
+  await app.restart({ mentions: true })
+  await page.reload()
+  await expect(page.getByRole('article', { name: /Maya/ })).toContainText('Check Slack')
+  await button(page, 'Review mention').click()
+  await expect(dialog(page)).toContainText('Uncertain delivery')
+  await expect(reply(page)).toHaveCount(0)
+  await expect(
+    dialog(page).getByRole('button', { name: /Retry|Send to Slack|Review reply/ }),
+  ).toHaveCount(0)
+  await button(page, 'Dismiss').click()
+  await expect(dialog(page).getByRole('status')).toContainText('Dismissed')
+  expect(sent.map((command) => command.type)).toEqual(['slack.reply', 'slack.dismiss'])
+})
+
+test('Slack alert taps open the briefing and leave an open review draft intact', async ({
+  page,
+  app,
+}) => {
+  const notify = () =>
+    page.evaluate(() =>
+      navigator.serviceWorker.dispatchEvent(
+        new MessageEvent('message', { data: { open: 'brief' } }),
+      ),
+    )
+  await button(page, 'Channel activity').click()
+  await button(page, 'Open Slack mention Maya in #release · ' + release).click()
+  await reply(page).fill('Keep this unsent')
+  await notify()
+  await expect(page.getByText('A Slack request needs review.', { exact: true })).toBeVisible()
+  await expect(reply(page)).toHaveValue('Keep this unsent')
+  await button(page, 'Close').click()
+  await notify()
+  await expect(button(page, 'Review mention')).toBeVisible()
+  await button(page, 'Channel activity').click()
+  await page.goto('about:blank')
+  await page.goto(app.origin + '/#brief')
+  await expect(button(page, 'Review mention')).toBeVisible()
+  await expect(page).toHaveURL(app.origin + '/')
+  expect((await state(page, app)).slackRequests![0]!.status).toBe('pending')
+})

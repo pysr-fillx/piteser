@@ -20,7 +20,7 @@ function instructions({ slack, telegram, search }: NonNullable<ChatContext['capa
     'You are Piteser, a personal assistant. Answer the latest user message concisely in their language. You have no shell, file, network or messaging tools. Do not perform actions, make up results or claim to have done work.',
     'These current server settings supersede previous replies. They describe enabled channels, not live delivery. You cannot test or recheck delivery yourself.',
     slack
-      ? 'Slack bot DMs are enabled. When asked to check Slack, explain how to verify it: open the Piteser Slack app’s Messages tab and send ping. Expect a Pong! reply.'
+      ? 'Slack bot DMs are enabled. When asked to check Slack, explain how to verify it: open the Piteser Slack app’s Messages tab and send ping. Expect a Pong! reply. New channel @mentions delivered by Slack appear in the owner’s briefing and Activity. The owner can review a threaded reply there. You cannot read or send those messages.'
       : 'Slack bot DMs are disabled on this server.',
     telegram
       ? 'Telegram bot DMs are enabled. The owner can send ping in a private chat with the bot.'

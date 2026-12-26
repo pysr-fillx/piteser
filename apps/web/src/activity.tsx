@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import {
+  AtSign,
   ChevronLeft,
   ChevronRight,
   History,
@@ -9,12 +10,15 @@ import {
   Paperclip,
   Search,
   Send,
+  SlidersHorizontal,
   Trash2,
 } from 'lucide-react'
 import type { ThreadSummary, Workspace } from '@piteser/core'
-import { Button, cn } from '@piteser/ui'
+import { Button, cn, Panel } from '@piteser/ui'
 import { api } from './api.ts'
 import { Conversation } from './chat.tsx'
+import { channelName, mentionStatus, mentionText, senderKind, senderName } from './mention.ts'
+import { AutomaticReplies, MentionReview } from './mention-review.tsx'
 import { type Edit } from './sidebar.tsx'
 import { sourceLabel, type Dispatch, type Tool } from './tools.tsx'
 
@@ -137,25 +141,44 @@ export function Activity(props: Props) {
   const { state, selected, select } = props
   const [filter, setFilter] = useState<(typeof filters)[number]>('All')
   const [search, setSearch] = useState('')
+  const [mentionId, inspect] = useState('')
+  const [rules, manage] = useState(false)
   if (selected) return <ChannelHistory {...props} selected={selected} />
+  const current = state.slackRequests?.find((request) => request.id === mentionId)
   const query = search.trim().toLowerCase()
-  const channels = state.threads.filter((item) => item.source !== 'web')
+  const channels = [
+    ...state.threads.filter((item) => item.source !== 'web'),
+    ...(state.slackRequests ?? []),
+  ]
   const visible = channels
     .filter((item) => {
-      const label = sourceLabel[item.source]
-      return (
-        (filter === 'All' || label === filter) &&
-        [item.title, item.latestPrompt, item.preview, label].some((value) =>
-          value?.toLowerCase().includes(query),
-        )
-      )
+      const label = 'source' in item ? sourceLabel[item.source] : 'Slack'
+      if (filter !== 'All' && label !== filter) return false
+      if (!query) return true
+      const fields =
+        'source' in item
+          ? [item.title, item.latestPrompt, item.preview, label]
+          : [
+              'Slack mention',
+              senderName(item),
+              item.senderId,
+              senderKind[item.sender],
+              channelName(item),
+              item.channelId,
+              item.text,
+              item.reply,
+              mentionStatus(item),
+            ]
+      return fields.some((value) => value?.toLowerCase().includes(query))
     })
     .sort((a, b) => b.updatedAt - a.updatedAt)
   return (
     <section aria-label="Channel activity" className="reading-column flex min-h-0 flex-1 flex-col">
       <h1 className="pt-3 text-[28px] font-semibold tracking-[-.04em]">Activity</h1>
       <p className="mt-1 text-sm leading-relaxed text-muted-foreground">
-        Your Slack and Telegram bot exchanges, separate from private chats.
+        {state.slackRequests
+          ? 'Your Slack mentions, direct messages and Telegram bot exchanges.'
+          : 'Your Slack and Telegram bot exchanges, separate from private chats.'}
       </p>
       <div
         role="group"
@@ -165,7 +188,7 @@ export function Activity(props: Props) {
         {filters.map((value) => (
           <Button
             key={value}
-            className="h-11 rounded-full px-3.5"
+            className="h-11 rounded-full px-2.5 sm:px-3.5"
             variant={value === filter ? 'secondary' : 'ghost'}
             aria-pressed={filter === value}
             onClick={() => setFilter(value)}
@@ -173,6 +196,18 @@ export function Activity(props: Props) {
             {value}
           </Button>
         ))}
+        {state.slackRules && (
+          <Button
+            aria-label="Automatic replies"
+            title="Automatic replies"
+            className="ml-auto h-11 min-w-11 rounded-full px-2"
+            variant="ghost"
+            onClick={() => manage(true)}
+          >
+            <SlidersHorizontal />
+            <span className="hidden sm:inline">Automatic replies</span>
+          </Button>
+        )}
       </div>
       {channels.length > 0 && (
         <div className="relative mb-2">
@@ -202,17 +237,27 @@ export function Activity(props: Props) {
           </div>
         )}
         {visible.map((item) => {
-          const label = sourceLabel[item.source]
-          const subject = item.latestPrompt || item.title
-          const slack = item.source === 'slack'
-          const Icon = slack ? MessageSquare : Send
+          const mention = !('source' in item)
+          const label = mention ? 'Slack · ' + channelName(item) : sourceLabel[item.source]
+          const subject = mention ? mentionText(item) : item.latestPrompt || item.title
+          const slack = mention || item.source === 'slack'
+          const Icon = mention ? AtSign : slack ? MessageSquare : Send
           return (
             <button
               type="button"
-              key={item.id}
+              key={(mention ? 'mention:' : 'thread:') + item.id}
               className="flex w-full items-center gap-3 py-3 text-left hover:bg-secondary"
-              onClick={() => select(item.id)}
-              aria-label={'Open ' + label + ' activity ' + subject}
+              onClick={() => (mention ? inspect(item.id) : select(item.id))}
+              aria-label={
+                mention
+                  ? 'Open Slack mention ' +
+                    senderName(item) +
+                    ' in ' +
+                    channelName(item) +
+                    ' · ' +
+                    subject.slice(0, 240).toWellFormed()
+                  : 'Open ' + label + ' activity ' + subject
+              }
             >
               <span
                 className={cn(
@@ -233,7 +278,15 @@ export function Activity(props: Props) {
                 </span>
                 <span className="mt-1 block truncate text-[15px] font-medium">{subject}</span>
                 <span className="block truncate text-sm text-muted-foreground">
-                  {item.running ? 'Working…' : item.preview}
+                  {mention
+                    ? mentionStatus(item) +
+                      ' · ' +
+                      senderKind[item.sender] +
+                      ' · ' +
+                      senderName(item)
+                    : item.running
+                      ? 'Working…'
+                      : item.preview}
                 </span>
               </span>
               <ChevronRight className="size-4 shrink-0 text-muted-foreground" />
@@ -241,6 +294,25 @@ export function Activity(props: Props) {
           )
         })}
       </div>
+      {mentionId && (
+        <Panel title="Slack mention" close={() => inspect('')}>
+          {current ? (
+            <MentionReview
+              key={current.id}
+              state={state}
+              request={current}
+              dispatch={props.dispatch}
+            />
+          ) : (
+            <p role="status">This mention is no longer available.</p>
+          )}
+        </Panel>
+      )}
+      {rules && (
+        <Panel title="Automatic replies" close={() => manage(false)}>
+          <AutomaticReplies state={state} dispatch={props.dispatch} />
+        </Panel>
+      )}
     </section>
   )
 }

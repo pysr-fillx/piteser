@@ -1,8 +1,12 @@
-import type { Approval, Task, ThreadSummary, Workspace } from '@piteser/core'
+import type { Approval, SlackRequest, Task, ThreadSummary, Workspace } from '@piteser/core'
 
-export type BriefItem = { kind: 'approval'; value: Approval } | { kind: 'task'; value: Task }
+export type BriefItem =
+  | { kind: 'approval'; value: Approval }
+  | { kind: 'task'; value: Task }
+  | { kind: 'mention'; value: SlackRequest }
 
 export function itemTime(item: BriefItem) {
+  if (item.kind === 'mention') return item.value.updatedAt
   const work = item.kind === 'task' ? item.value.work : undefined
   return work?.finishedAt ?? work?.startedAt ?? item.value.createdAt
 }
@@ -13,7 +17,7 @@ function newest(a: BriefItem, b: BriefItem) {
 
 // One decision can produce an approval, a task and a report. The task is the
 // source of truth once it exists. A report still needs the owner's sign-off.
-export function brief(state: Pick<Workspace, 'tasks' | 'approvals' | 'threads'>) {
+export function brief(state: Pick<Workspace, 'tasks' | 'approvals' | 'threads' | 'slackRequests'>) {
   const decisions: BriefItem[] = []
   const following: BriefItem[] = []
   const handled: BriefItem[] = []
@@ -35,9 +39,16 @@ export function brief(state: Pick<Workspace, 'tasks' | 'approvals' | 'threads'>)
 
   // Workspace order can reflect pinning and renames. Choose the latest
   // channel update without changing which private conversation is active.
-  let latest: ThreadSummary | undefined
+  let latest: ThreadSummary | SlackRequest | undefined
   for (const thread of state.threads) {
     if (thread.source !== 'web' && (!latest || thread.updatedAt > latest.updatedAt)) latest = thread
+  }
+  for (const value of state.slackRequests ?? []) {
+    if (!latest || value.updatedAt > latest.updatedAt) latest = value
+    const item = { kind: 'mention', value } as const
+    if (value.status === 'sent' || value.status === 'dismissed') handled.push(item)
+    else if (value.status === 'sending') following.push(item)
+    else decisions.push(item)
   }
   return {
     decisions: decisions.sort(newest),

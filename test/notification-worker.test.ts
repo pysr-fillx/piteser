@@ -6,7 +6,7 @@ import { transformWithOxc } from 'vite'
 
 // Compile the real worker as the PWA build does. The only clients and
 // notification surface in this context are in-memory test doubles.
-test('board alert taps focus an existing app or open its board, preserving older notification routes', async () => {
+test('board and Slack alerts focus or open their destination, preserving older routes', async () => {
   const source = await readFile(new URL('../apps/web/worker/service.ts', import.meta.url), 'utf8')
   const { code } = await transformWithOxc(source, 'service.ts')
   const handlers = new Map<string, (event: object) => void>()
@@ -74,6 +74,17 @@ test('board alert taps focus an existing app or open its board, preserving older
   existing = false
   await tap(shown.data)
   assert.deepEqual(steps.splice(0), ['closed', '/#board'])
+  await fire('push', {
+    data: { json: () => ({ tag: 'piteser-mention', body: 'Private details', url: '/private' }) },
+  })
+  assert.equal(shown.body, 'A Slack request needs review.')
+  assert.doesNotMatch(JSON.stringify(shown), /private/i)
+  await tap(shown.data)
+  assert.deepEqual(steps.splice(0), ['closed', '/#brief'])
+  existing = true
+  await tap(shown.data)
+  assert.deepEqual(steps.splice(0), ['closed', 'focused', { open: 'brief' }])
+  existing = false
   await tap({ approval: true })
   await tap({ approval: false })
   assert.deepEqual(steps, ['closed', '/#approvals', 'closed', '/#latest'])

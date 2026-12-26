@@ -345,3 +345,50 @@ test(
     ])
   },
 )
+
+test('a Slack review sends one generic alert and a successful automatic check stays quiet', async (t) => {
+  const sent: unknown[] = []
+  const { store, push } = setup(t, async (_, payload) => {
+    sent.push(JSON.parse(payload))
+  })
+  push.subscribe('phone', device())
+  const agent = new Agent(
+    store,
+    { providers: () => [], generate: () => assert.fail() },
+    { connections: [], lookup: () => assert.fail() },
+  )
+  const identity = { teamId: 'TONE', appId: 'AONE' }
+  agent.slackInbox.bind({ ...identity, ownerId: 'UOWNER', send: async () => 'sent' })
+  const message = {
+    ...identity,
+    channelId: 'CSECRET',
+    sender: 'human' as const,
+    senderId: 'UMAYA',
+    threadTs: '1.000001',
+    messageTs: '1.000001',
+    text: 'Private details',
+    eventId: 'Ev1',
+  }
+  await agent.slackInbox.receive(message)
+  await agent.dispatch(
+    'allow',
+    { type: 'slack.allow', id: agent.snapshot().slackRequests![0]!.id },
+    'web',
+    'phone',
+  )
+  await agent.slackInbox.receive({
+    ...message,
+    eventId: 'Ev2',
+    messageTs: Math.ceil(Date.now() / 1000 + 1) + '.000002',
+    text: 'ping',
+  })
+  await push.close()
+  assert.deepEqual(sent, [
+    {
+      title: 'Piteser',
+      body: 'A Slack request needs review.',
+      tag: 'piteser-mention',
+      url: '/#brief',
+    },
+  ])
+})

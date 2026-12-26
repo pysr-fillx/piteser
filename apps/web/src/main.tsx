@@ -426,6 +426,11 @@ function Desk({
         if (document.querySelector('[role="dialog"]')) notify('A request needs your review.')
         else open('approvals')
       }
+      if (target === 'brief') {
+        await refresh()
+        if (document.querySelector('[role="dialog"]')) notify('A Slack request needs review.')
+        else navigate('brief')
+      }
       if (target === 'board') {
         // A notification must not unmount an editor with unsaved input.
         if (document.querySelector('[role="dialog"]')) {
