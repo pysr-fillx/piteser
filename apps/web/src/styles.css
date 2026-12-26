@@ -527,13 +527,18 @@
       align-items: flex-end;
       padding: 5px;
       border-radius: 28px;
+      /* Reserve space for the attachment strip and its row gap. */
+      &:has(.chosen-files) {
+        --file-row: 73px;
+      }
     }
     & .composer textarea {
       flex: 1;
       min-width: 0;
       order: 1;
       min-height: 44px;
-      max-height: 74px;
+      /* Three full lines plus padding, within the space above the keyboard. */
+      max-height: min(calc(3lh + 20px), calc(var(--available) - 20px - var(--file-row, 0px)));
       padding: 10px 2px;
     }
     & .composer > div {

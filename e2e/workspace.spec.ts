@@ -243,6 +243,12 @@ test('the Duo cover keeps the input and send control on one row with the keyboar
   })
   await expect(button(page, 'Choose a model')).toBeHidden()
   await expect(button(page, 'Back to chats')).toBeHidden()
+  await input.fill('Check the dates\nReview the plan\nConfirm tomorrow')
+  await expect
+    .poll(() => input.evaluate((node) => node.scrollHeight - node.clientHeight))
+    .toBeLessThanOrEqual(1)
+  await expect(input).toBeInViewport({ ratio: 1 })
+  await expect(button(page, 'Send message')).toBeInViewport({ ratio: 1 })
   await input.fill('Show my tasks')
   const send = button(page, 'Send message')
   // Wait for WebKit to reflow the textarea after its content changes.
