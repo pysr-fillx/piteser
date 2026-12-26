@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { slackCommand } from './mentions.ts'
 import { discussionCommand } from './board.ts'
 import { agentCommand, id } from './contracts.ts'
 
@@ -18,6 +19,7 @@ export * from './contracts.ts'
 export * from './attachments.ts'
 export * from './file-info.ts'
 export * from './board.ts'
+export * from './mentions.ts'
 export { SetupError } from './errors.ts'
 export { EventBus } from './events.ts'
 export { writingStats } from './writing.ts'
@@ -25,6 +27,7 @@ export { writingStats } from './writing.ts'
 export const command = z.discriminatedUnion('type', [
   ...agentCommand.options,
   ...discussionCommand.options,
+  ...slackCommand.options,
 ])
 export const request = z.object({ requestId: id, command })
 export type Command = z.infer<typeof command>

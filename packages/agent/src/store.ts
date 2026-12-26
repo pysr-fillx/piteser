@@ -10,6 +10,9 @@ import {
   discussion,
   discussionSummary,
   memory,
+  slackRequest,
+  slackRule,
+  id,
   task,
   thread,
   threadSummary,
@@ -28,8 +31,21 @@ export function preview(text: string) {
 
 const memorySettings = z.object({ id: z.literal('automatic'), enabled: z.boolean() })
 const memoryReview = z.object({ id: z.literal('history'), through: z.int().positive() })
-const schemas = { approval, bot, task, memory, memorySettings, memoryReview, thread, discussion }
+const schemas = {
+  approval,
+  bot,
+  task,
+  memory,
+  memorySettings,
+  memoryReview,
+  thread,
+  discussion,
+  slackRequest: slackRequest.extend({ ownerId: id }),
+  slackRule: slackRule.extend({ ownerId: id }),
+}
 type Records = {
+  slackRequest: z.infer<typeof schemas.slackRequest>
+  slackRule: z.infer<typeof schemas.slackRule>
   approval: Approval
   bot: Bot
   task: Task
@@ -44,6 +60,19 @@ type Collection = keyof Records
 // Each fact carries the next projection. The journal keeps only metadata so
 // deleting a chat or forgetting a memory also removes its contents.
 export type DomainEvent =
+  | {
+      type:
+        | 'slack.mention_received'
+        | 'slack.review_requested'
+        | 'slack.reply_claimed'
+        | 'slack.reply_sent'
+        | 'slack.reply_failed'
+        | 'slack.delivery_unknown'
+        | 'slack.dismissed'
+      slackRequest: Records['slackRequest']
+    }
+  | { type: 'slack.rule_allowed'; slackRule: Records['slackRule'] }
+  | { type: 'slack.rule_revoked'; id: string }
   | { type: 'bot.created' | 'bot.updated'; bot: Bot }
   | { type: 'bot.deleted' | 'task.deleted'; id: string }
   | {
@@ -288,6 +317,9 @@ export class Store {
 }
 
 function projection(event: DomainEvent): [Collection, Records[Collection] | string] {
+  if ('slackRequest' in event) return ['slackRequest', event.slackRequest]
+  if ('slackRule' in event) return ['slackRule', event.slackRule]
+  if (event.type === 'slack.rule_revoked') return ['slackRule', event.id]
   if ('discussion' in event) return ['discussion', event.discussion]
   if ('task' in event) return ['task', event.task]
   if ('bot' in event) return ['bot', event.bot]
