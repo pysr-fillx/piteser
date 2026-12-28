@@ -16,6 +16,13 @@
   gap: 6px;
   padding-inline: 12px;
 }
+.board-details {
+  border-left: 2px solid var(--border);
+  padding-left: 12px;
+}
+.board-details > :first-child {
+  margin-top: 0;
+}
 .board-branch .board-branch {
   margin-left: 13px;
   border-left: 1px solid var(--border);

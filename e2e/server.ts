@@ -38,7 +38,18 @@ const models: Models = {
       defaultModel: 'claude-opus-5-6',
     },
   ],
-  async *generate({ prompt, tasks, discussion, assignment, bot, attachments, memories }, signal) {
+  async *generate(
+    { prompt, tasks, discussion, assignment, bot, attachments, memories, patchRequest },
+    signal,
+  ) {
+    if (patchRequest) {
+      yield JSON.stringify({
+        finding: 'The digest was scheduled for Tuesday.',
+        evidence: 'The day is set in send.mjs:1.',
+        edits: [{ file: 'send.mjs', before: "'Tue'", after: "'Mon'" }],
+      })
+      return
+    }
     if (attachments?.length) {
       yield (
         (discussion?.name ?? bot?.name ?? 'Piteser') +
@@ -61,6 +72,21 @@ const models: Models = {
       if (post.title === 'Retry meeting plan' && !failedOnce.has(post.id)) {
         failedOnce.add(post.id)
         throw new Error('Synthetic failure')
+      }
+      if (post.title === 'CashMine weekly digest handoff') {
+        if (discussion.name === 'CashMine Engineer') {
+          yield [
+            '## CashMine Engineer — Migration assessment',
+            '**Status: Weekly sender unverified. Migration pending.**',
+            '### Evidence',
+            'The [schedule](https://example.test/schedule) covers daily alerts only.',
+          ].join('\n\n')
+          return
+        }
+        if (discussion.name === 'Piteser') {
+          yield 'Keep the weekly post active.\n\nCheck the scheduler and verify one delivery before switching.'
+          return
+        }
       }
       yield previous
         ? discussion.name + ' builds on ' + previous.author + ' and recommends a check-in.'
@@ -156,11 +182,33 @@ const agent = new Agent(
       ? {
           specialists: {
             scopes: {
-              'cashmine-engineer': { repos: ['Cashmine-ai/cashmine'], aws: true },
+              'cashmine-engineer': {
+                repos: ['Cashmine-ai/cashmine'],
+                aws: true,
+                workspaces: [
+                  {
+                    repo: 'Cashmine-ai/cashmine',
+                    sha: 'a'.repeat(40),
+                    root: 'jobs/digest',
+                    files: ['send.mjs', 'send.test.mjs'],
+                  },
+                ],
+              },
               'cashmine-maintainer': { repos: ['Cashmine-ai/cashmine'], aws: false },
               'fillx-engineer': { repos: ['FillX-io/fillx_backend'], aws: false },
             },
             read: async (id: string) => 'Synthetic evidence for ' + id,
+            patch: {
+              load: async () =>
+                new Map([
+                  ['send.mjs', "export const day = 'Tue'\n"],
+                  ['send.test.mjs', '// synthetic fixture\n'],
+                ]),
+              check: async (files: ReadonlyMap<string, string>) =>
+                files.get('send.mjs')?.includes("'Mon'")
+                  ? { status: 'passed' as const, passed: 1, failed: 0 }
+                  : { status: 'failed' as const, passed: 0, failed: 1 },
+            },
           },
         }
       : {}),

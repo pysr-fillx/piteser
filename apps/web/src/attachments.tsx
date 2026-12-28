@@ -398,7 +398,7 @@ export function FileReview({ file, source }: { file: ReviewedFile; source: File 
 
 // Home Screen web apps can open a download in a native viewer with no way
 // back. Use a separate gesture after fetching, while user activation is fresh.
-function ExportFile({ file, close }: { file: File; close: () => void }) {
+export function ExportFile({ file, close }: { file: File; close: () => void }) {
   const [sharing, setSharing] = useState(false)
   const [failed, setFailed] = useState(false)
   const supported = typeof navigator.share === 'function' && navigator.canShare?.({ files: [file] })

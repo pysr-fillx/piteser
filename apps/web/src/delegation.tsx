@@ -1,11 +1,12 @@
 import { useState } from 'react'
-import { ArrowRight, GitBranch, Sparkles } from 'lucide-react'
+import { ArrowRight, ChevronDown, GitBranch, Sparkles } from 'lucide-react'
 import {
   botLabel,
   specialistProject,
   suggestSpecialists,
   type Bot,
   type Discussion,
+  type PatchWorkspace,
   type Workspace,
 } from '@piteser/core'
 import { Button, cn, Panel } from '@piteser/ui'
@@ -49,6 +50,7 @@ export function Delegation({ state, dispatch, close, post, draft, onStarted }: P
   // A roster change on another device must not silently redirect an open handoff.
   // Submit the reviewed snapshots for verification by the coordinator.
   const [bots] = useState(state.bots)
+  const [scopes] = useState(state.specialistScopes)
   const coordinator = bots.find((bot) => bot.coordinator)
   const roster = bots.filter((bot) => !bot.coordinator)
   const online = roster.filter((bot) => available(state, bot))
@@ -65,8 +67,21 @@ export function Delegation({ state, dispatch, close, post, draft, onStarted }: P
       ? fromIds(post.run.delegation.specialists.map((member) => member.id))
       : null,
   )
-  const specialists = choice ?? suggested
+  // Freeze the reviewed team, including its order, even if another model comes online.
+  const [review, setReview] = useState(false)
+  const [approval, approve] = useState<{ workspace: PatchWorkspace; team: Bot[] }>()
+  const workspace = approval?.workspace
+  const specialists = approval?.team ?? choice ?? suggested
   const mixed = new Set(specialists.map((bot) => specialistProject(bot.id))).size > 1
+  const first = specialists[0]
+  const engineer =
+    !mixed && first?.id.endsWith('-engineer') && specialistProject(first.id) ? first : undefined
+  const sources = engineer && scopes?.[engineer.id]?.workspaces
+  function changeTeam(team: Bot[] | null) {
+    approve(undefined)
+    setReview(false)
+    choose(team)
+  }
   const invalid =
     busy ||
     !title.trim() ||
@@ -78,6 +93,7 @@ export function Delegation({ state, dispatch, close, post, draft, onStarted }: P
     !available(state, coordinator) ||
     !specialists.length ||
     specialists.length > 3 ||
+    (workspace && !sources?.includes(workspace)) ||
     specialists.some((bot) => !available(state, bot))
 
   async function start() {
@@ -88,12 +104,17 @@ export function Delegation({ state, dispatch, close, post, draft, onStarted }: P
       id,
       specialists,
       coordinator,
+      ...(workspace ? { workspace } : {}),
+      ...(workspace && post ? { reviewedBrief: { title, body } } : {}),
       ...(post ? {} : { create: { title, body } }),
     })
     if (ok) {
       close()
       onStarted?.(id)
-    } else setBusy(false)
+    } else {
+      approve(undefined)
+      setBusy(false)
+    }
   }
 
   return (
@@ -104,7 +125,7 @@ export function Delegation({ state, dispatch, close, post, draft, onStarted }: P
           <p className="mt-1 line-clamp-2 text-sm text-muted-foreground">{body}</p>
         </div>
       ) : (
-        <div className="board-form grid gap-2">
+        <div className="board-form grid gap-2" onChange={() => approve(undefined)}>
           <label className="section-label">
             Title
             <input
@@ -133,15 +154,81 @@ export function Delegation({ state, dispatch, close, post, draft, onStarted }: P
       <p className="mt-3 text-xs leading-relaxed text-muted-foreground">
         Each agent sees the brief and reports from its project. Piteser
         {coordinator && ' (' + route(state, coordinator) + ')'} summarizes all reports on the Board.
-        Files and other comments stay private.
+        Board attachments and other comments stay private.
       </p>
+      {engineer && !!sources?.length && (
+        <div className="mt-2 border-y">
+          <button
+            type="button"
+            className="flex min-h-11 w-full items-center gap-2 text-left text-sm font-medium"
+            aria-label="Review private patch"
+            aria-expanded={review}
+            disabled={busy}
+            onClick={() => {
+              approve(undefined)
+              setReview(!review)
+            }}
+          >
+            <GitBranch className="size-4 shrink-0" />
+            Review private patch
+            <span className="ml-auto text-xs text-muted-foreground">
+              {workspace ? 'Allowed' : 'Optional'}
+            </span>
+            <ChevronDown className={cn('size-4 shrink-0', review && 'rotate-180')} />
+          </button>
+          {review && (
+            <fieldset disabled={busy} className="min-w-0 space-y-2 pb-3">
+              <legend className="sr-only">Private patch · optional</legend>
+              <p className="text-xs leading-relaxed text-muted-foreground">
+                Share the selected files’ contents with {botLabel(engineer)} (
+                {route(state, engineer)}) for a private draft. Test files with credential markers
+                stay on the host. Node tests run offline. Nothing is published.
+              </p>
+              {sources.map((source, index) => (
+                <div key={index} className="rounded-xl border px-3 pt-2 text-xs">
+                  <div id={'patch-source-' + index} className="space-y-1 wrap-anywhere">
+                    <p className="text-sm font-medium">{source.repo}</p>
+                    <p>
+                      Commit <code>{source.sha}</code>
+                    </p>
+                    <p>
+                      Root <code>{source.root || '/'}</code>
+                    </p>
+                    <ul className="font-mono text-muted-foreground">
+                      {source.files.map((file) => (
+                        <li key={file}>{file}</li>
+                      ))}
+                    </ul>
+                  </div>
+                  <label className="flex min-h-11 cursor-pointer items-center gap-2 text-sm font-medium">
+                    <input
+                      type="checkbox"
+                      className="size-5 shrink-0 accent-primary"
+                      aria-describedby={'patch-source-' + index}
+                      checked={workspace === source}
+                      onChange={(event) =>
+                        approve(
+                          event.target.checked
+                            ? { workspace: source, team: specialists }
+                            : undefined,
+                        )
+                      }
+                    />
+                    Allow these files for this run
+                  </label>
+                </div>
+              ))}
+            </fieldset>
+          )}
+        </div>
+      )}
       <div className="mt-1 flex min-h-11 items-center justify-between gap-2">
         <h3 className="text-sm font-medium">Team · {specialists.length} of 3</h3>
         {choice && !!suggested.length ? (
           <Button
             variant="ghost"
             className="h-11 px-1 text-xs has-[>svg]:px-1"
-            onClick={() => choose(null)}
+            onClick={() => changeTeam(null)}
             disabled={busy}
           >
             <Sparkles className="size-3.5" /> Use Piteser’s picks
@@ -174,7 +261,7 @@ export function Delegation({ state, dispatch, close, post, draft, onStarted }: P
               aria-pressed={selected}
               disabled={busy || (!selected && (!connected || specialists.length >= 3))}
               onClick={() =>
-                choose(
+                changeTeam(
                   selected
                     ? specialists.filter((member) => member.id !== bot.id)
                     : [...specialists, bot],
@@ -219,7 +306,7 @@ export function Delegation({ state, dispatch, close, post, draft, onStarted }: P
           onPointerDown={(e) => e.preventDefault()}
           onClick={() => void start()}
         >
-          Start delegation <ArrowRight />
+          {workspace ? 'Start patch and tests' : 'Start delegation'} <ArrowRight />
         </Button>
       </div>
     </Panel>

@@ -56,8 +56,9 @@ Assigning an open task changes its owner. Running it asks the assigned specialis
 In the paired app, open **Board → Delegate**. Write a brief or use **Delegate** on a post with text. You can also ask Piteser for a team review in private chat, then choose **Review team**. From a Slack mention, **Delegate on Board** opens an editable copy of the request. Only the title and brief you approve go to the team. An unsent Slack reply stays in its editor.
 
 1. Review Piteser’s picks and each model. Choose up to three specialists in working order. For a CashMine investigation, the engineer traces the behavior and the maintainer reviews the findings. FillX work goes to FillX Engineer.
-2. Choose **Start delegation**. Each specialist receives the brief and prior reports from the same project in this run. Piteser reads all reports and writes a recommendation. Earlier comments, files, personal memory and unrelated tasks stay out of this exchange.
-3. Choose **View summary** on the post. Stop preserves completed reports. A retry starts a fresh run. No report can send a message, change code, deploy a project or start another run.
+2. Choose **Start delegation** for research. Specialists see the brief and prior reports from the same project in this run. For a private code change, put the project engineer first and keep the team on one project. When a workspace is available, open **Review private patch**, review the model, commit and files, then select **Allow these files for this run** and **Start patch and tests**.
+3. Choose **View summary** for Piteser’s decision. Each agent leads with one short takeaway. Open **Show details** on the engineer’s comment for evidence, test counts and **Download patch** when available. The engineer’s source review stays private to you. The team receives a summary of the checks.
+4. **Stop** preserves completed replies. A retry needs fresh approval. The Board cannot apply the patch to your repository, publish, deploy or send a message. Those steps require a separate decision.
 
 The server adds the three project specialists once and keeps owner edits and deletions across restarts. A user-created bot with the same handle receives no project access. Use **Tools → Bots** to check configured repositories and models. See [project access and host checks](docs/project-delegation.md) for setup and limits.
 
@@ -70,6 +71,8 @@ In the paired web app, open **Board** and choose **New post**. Add a title and e
 3. You can comment or vote while a reply is in progress. **Stop** keeps completed replies and discards the unfinished one. Each branch supports 64 levels of replies. If a round would exceed that limit, choose an earlier comment or the post. Delete a post while idle to remove its comments and run details.
 
 Devices with notifications enabled receive one generic alert when the exchange completes. Tap it to open **Board**. Individual turns, stopped exchanges and failures stay silent. The alert omits titles, participants, replies and record IDs.
+
+Agent comments show one short sentence. Choose **Show details** to read a longer response, including older reports. Your own comments are shown in full.
 
 Each selected provider receives its participant's instructions, the post, the chosen comment, earlier replies in the exchange and recent discussion comments from that post. Delegated reports remain outside ordinary discussion rounds. Discussion participants have no access to personal task or memory context, other conversations or connected apps. Their output is saved as comment text and cannot trigger an action. Only paired devices can open the board. Starting a discussion sends its content to the providers you select.
 
