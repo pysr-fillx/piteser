@@ -75,6 +75,9 @@ export function clearWorkspace() {
   sessionStorage.removeItem('chat-bot')
   sessionStorage.removeItem('room-models')
   sessionStorage.removeItem('view')
+  sessionStorage.removeItem('private-view')
+  sessionStorage.removeItem('sidebar-open')
+  sessionStorage.removeItem('inbox-history')
   sessionStorage.removeItem('discussion')
   sessionStorage.removeItem('piteser:update-drafts')
 }

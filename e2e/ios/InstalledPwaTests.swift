@@ -19,7 +19,7 @@ final class InstalledPwaTests: XCTestCase {
             XCTFail("Open the test briefing or a populated Piteser chat and dismiss the keyboard.")
             return
         }
-        isBriefing = pwa.webViews.buttons["Switch work"].firstMatch.exists
+        isBriefing = pwa.webViews.buttons["Choose a bot"].firstMatch.exists
         draft = field.value as? String
         if let hinge = device.hinge {
             device.orientation = .portrait
@@ -44,7 +44,7 @@ final class InstalledPwaTests: XCTestCase {
             try await verify("Reopened", width: 951, height: 669, send: send)
         } else {
             device.orientation = .portrait
-            try await verify("iPhone 18 Pro", width: 402, height: 874, send: send)
+            try await verify("iPhone Pro", width: 402, height: 874, send: send)
         }
     }
 
@@ -83,7 +83,7 @@ final class InstalledPwaTests: XCTestCase {
             return
         }
         XCTAssertTrue(pwa.state == .runningForeground)
-        XCTAssertEqual(pwa.webViews.buttons["Switch work"].firstMatch.exists, isBriefing,
+        XCTAssertEqual(pwa.webViews.buttons["Choose a bot"].firstMatch.exists, isBriefing,
                        "The active view changed on \(label).")
         let field = pwa.webViews.textViews["Message Piteser"].firstMatch
         XCTAssertTrue(field.isHittable, "The private composer is clipped on \(label).")

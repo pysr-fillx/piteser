@@ -25,6 +25,7 @@ import {
 import {
   boardTakeaway,
   type BoardComment,
+  type Bot,
   type Discussion,
   type DiscussionRun,
   type DiscussionSummary,
@@ -39,7 +40,7 @@ import { Attachments, ExportFile, FileButton, SelectedFiles, useFiles } from './
 import { Delegation } from './delegation.tsx'
 import { ios, standalone } from './device.ts'
 import { discardUploads, saveFile } from './file-transfer.ts'
-import { Invite, Person } from './invite.tsx'
+import { Invite, Person, participantId } from './invite.tsx'
 import { displayBrief, mentionText } from './mention.ts'
 import { MentionBody } from './mention-body.tsx'
 import type { Dispatch } from './tools.tsx'
@@ -69,10 +70,12 @@ const orders = [
 ]
 
 function Byline({
+  agentId,
   at,
   author,
   fromSlack,
 }: {
+  agentId?: string | undefined
   at: number
   author?: BoardComment['author']
   fromSlack?: boolean | undefined
@@ -82,7 +85,7 @@ function Byline({
   return (
     <div className="flex min-w-0 items-center gap-2 text-xs text-muted-foreground">
       {author ? (
-        <Person name={author.name} />
+        <Person id={agentId} name={author.name} />
       ) : (
         <span className="grid size-7 shrink-0 place-items-center rounded-full bg-secondary">
           <Icon className="size-4" />
@@ -167,7 +170,7 @@ function Votes({
   )
 }
 
-function commentText(comment: BoardComment) {
+export function commentText(comment: BoardComment) {
   return comment.author ? (comment.takeaway ?? boardTakeaway(comment.body)) : comment.body
 }
 
@@ -254,7 +257,7 @@ function SlackEvidence({ check }: { check: SlackVerification }) {
   )
 }
 
-function CommentBody({ comment }: { comment: BoardComment }) {
+export function CommentBody({ comment }: { comment: BoardComment }) {
   const [expanded, setExpanded] = useState(false)
   if (!comment.body) return null
   const text = commentText(comment)
@@ -417,11 +420,13 @@ function progressLabel(run: DiscussionRun, stopping: boolean) {
 
 function Progress({
   run,
+  bots,
   id,
   dispatch,
   again,
 }: {
   run: DiscussionRun
+  bots: Bot[]
   id: string
   dispatch: Dispatch
   again: () => void
@@ -431,6 +436,7 @@ function Progress({
   const stopping = run.status === 'stopping' || busy
   const next = run.participants[run.completed % run.participants.length]!
   const delegated = !!run.delegation
+  const member = run.delegation?.specialists[run.completed] ?? run.delegation?.coordinator
   const summary = delegated && run.status === 'completed'
   async function stop() {
     setBusy(true)
@@ -439,7 +445,13 @@ function Progress({
   }
   return (
     <div className="flex items-center gap-3 rounded-2xl bg-secondary p-3">
-      {live && <Person name={next.name} size="size-8 animate-pulse" />}
+      {live && (
+        <Person
+          id={member?.id ?? participantId(next, bots)}
+          name={next.name}
+          size="size-8 animate-pulse"
+        />
+      )}
       <div className="min-w-0 flex-1 text-sm" role="status">
         <p className="font-medium">{progressLabel(run, stopping)}</p>
         <p className="text-xs text-muted-foreground">
@@ -480,14 +492,18 @@ function Progress({
 }
 
 function Comments({
+  bots,
   post,
   dispatch,
   act,
 }: {
+  bots: Bot[]
   post: Discussion
   dispatch: Dispatch
   act: (action: Action) => void
 }) {
+  const team = post.run?.delegation
+  const participants = team ? [...team.specialists, team.coordinator] : bots
   const replies = Map.groupBy(post.comments, (comment) => comment.parentId)
   function branch(parent?: BoardComment): React.ReactNode {
     const children = replies.get(parent?.id)
@@ -510,7 +526,17 @@ function Comments({
                   {comment.boardRole === 'coordinator' ? 'Summary' : 'Specialist report'}
                 </div>
               )}
-              <Byline at={comment.createdAt} author={comment.author} />
+              <Byline
+                agentId={
+                  comment.author &&
+                  participantId(
+                    comment.author,
+                    comment.runId === post.run?.id ? participants : bots,
+                  )
+                }
+                at={comment.createdAt}
+                author={comment.author}
+              />
               <CommentBody comment={comment} />
               <Attachments items={comment.attachments} />
               <div className="board-actions">
@@ -640,7 +666,13 @@ function Detail({ state, dispatch, id, back }: Props & { id: string; back: () =>
               </div>
             </article>
             {post.run && (
-              <Progress run={post.run} id={post.id} dispatch={dispatch} again={continueRun} />
+              <Progress
+                run={post.run}
+                bots={state.bots}
+                id={post.id}
+                dispatch={dispatch}
+                again={continueRun}
+              />
             )}
             <h2 className="mt-5 border-t pt-5 pb-1 text-base font-semibold">
               Comments{' '}
@@ -653,7 +685,7 @@ function Detail({ state, dispatch, id, back }: Props & { id: string; back: () =>
                 Write the first comment or invite agents to discuss your post.
               </p>
             )}
-            <Comments post={post} dispatch={dispatch} act={act} />
+            <Comments bots={state.bots} post={post} dispatch={dispatch} act={act} />
           </div>
           {action?.kind === 'invite' && (
             <Invite
@@ -755,8 +787,8 @@ export function Board({ state, dispatch }: Props) {
           {!state.discussions.length ? (
             <div className="flex min-h-0 flex-1 flex-col items-center justify-center overflow-y-auto px-6 pb-10 text-center">
               <div className="mb-4 flex items-center -space-x-2" aria-hidden="true">
-                <Person name="Planner" size="size-10" />
-                <Person name="Reviewer" size="size-14" />
+                <Person id="planner" name="Planner" size="size-10" />
+                <Person id="reviewer" name="Reviewer" size="size-14" />
                 <Person name="Builder" size="size-10" />
               </div>
               <h2 className="text-xl font-semibold tracking-tight">Start a discussion</h2>

@@ -22,14 +22,16 @@ For an installed iPhone app, first open your **HTTPS** site in Safari. Open the 
 
 ## Your private briefing
 
-Piteser opens with a live briefing on a new visit. Use the field at the bottom to start a private chat with Piteser. Tap **+** to attach files, pick a model or open more tools. Tap the **Piteser** menu to switch work. **Board** and **Tools** are also available in the header.
+Piteser opens with a private composer and the first item that needs your attention. Tap **+** to attach files, pick a model or open more tools. Use **Inbox** to review all requests. Its badge counts decisions, and on wide screens the list opens beside your chat.
 
-- **Decisions** shows Slack mentions, approvals, reports that need your judgment and failed assignments. Open a request to see its exact instructions, recipient and available actions. **Discuss** puts a question in your private composer for you to edit. If you already have a draft, Piteser asks before adding to it.
-- **Following up** shows open tasks, active assignments and running searches. A finished report waits for your review until you mark the task done. **Handled** shows completed tasks, successful searches and approved memory saves. The lists update while you work.
-- **Chats** contains your private conversations and specialist drafts. Use the chat menu to pin or rename a chat while idle. Names and pins sync across paired devices. Up to three shortcuts appear on the briefing.
-- **Activity** keeps Slack and Telegram bot exchanges out of private chat history. Filter by channel, open an exchange or review its files. **Discuss privately** stages an editable excerpt in a separate Piteser chat. Sending the draft goes to your selected model. It never posts a reply to the channel. Personal Telegram access and individual sends still go through **Tools → Telegram · Scribe**.
+- **Inbox** brings together Slack mentions, approvals, reports and failed assignments. Tap **Review mention** to see the original request, expand **Agent discussion** for private findings or draft a separate reply. The reports stay private. **Open on Board** opens the full discussion.
+- **Following up** and **Handled** in Inbox show work in progress and recent outcomes. A finished report waits for review until you mark the task done.
+- **Inbox → Channel activity** keeps Slack and Telegram bot exchanges separate from your chats. Filter or search history and use **Discuss privately** to stage an editable excerpt. Sending that draft goes to your selected model. Personal Telegram rooms and individual sends live in **Tools → Telegram · Scribe**.
 
-An update from the old Rooms view opens the briefing. Existing private chats and drafts stay available. An open channel exchange reopens in Activity, where **Resume privately** recovers its unsent draft. Go to **Tools → Settings** for updates and notification preferences.
+Open the sidebar to search, pin or rename chats, resume a specialist draft, visit **Board** or change notification and update preferences in **Settings**. Chat titles and pins sync across paired devices. Existing chats and local drafts survive the move from the old navigation.
+
+- **Agents** shows each agent’s avatar, role, model and knowledge. Search by agent, repository or tool, then expand a profile to see configured access and limits.
+- **Tools** collects tasks, memory, approvals, connected apps, files and other workspace actions. Search for a tool to see who can use it and when approval is required. Search for an agent to filter its tools. Browsing either directory grants no access.
 
 ## Models and replies
 
@@ -45,9 +47,9 @@ Use **Attach files** in a web chat, Board post or comment. You can attach up to 
 
 Open **Channel files** for Slack and Telegram bot DMs or **Telegram · Scribe** for approved personal rooms. These files and captions stay out of model requests. Review each outgoing file, caption and destination in the paired app. See [supported formats, optional Slack scopes and delivery checks](docs/attachments.md).
 
-## Bots and assignments
+## Agents and assignments
 
-Piteser coordinates your team. Planner and Reviewer are starter specialists. In **Bots**, choose each bot’s role, provider and model, or add a specialist with a unique one-word name. Piteser’s name and coordinator identity are permanent. Start a new chat to switch bots. A specialist receives its role and recent messages from that chat. It has no access to saved memories, the task list, other chats or approval requests.
+Piteser coordinates your team. Planner and Reviewer are starter specialists. In **Agents**, choose each bot’s role, provider and model, or add a specialist with a unique one-word name. Piteser’s name and coordinator identity are permanent. Start a new chat to switch bots. A specialist receives its role and recent messages from that chat. It has no access to saved memories, the task list, other chats or approval requests.
 
 Assigning an open task changes its owner. Running it asks the assigned specialist for one report based on its role, the task title and any configured project evidence in the paired app. Piteser saves the report in **Tasks**, where you can review it, reassign the task or mark it done. Stop active work before changing the task. A failed or interrupted run requires an explicit retry. Each task keeps its latest run and up to three previous reports or attempts with the original specialist and model.
 
@@ -60,7 +62,7 @@ In the paired app, open **Board → Delegate**. Write a brief or use **Delegate*
 3. Choose **View summary** for Piteser’s decision. Each agent leads with one short takeaway. Open **Show details** on the engineer’s comment for evidence, test counts and **Download patch** when available. The engineer’s source review stays private to you. The team receives a summary of the checks.
 4. **Stop** preserves completed replies. A retry needs fresh approval. The Board cannot apply the patch to your repository, publish, deploy or send a message. Those steps require a separate decision.
 
-The server adds the three project specialists once and keeps owner edits and deletions across restarts. A user-created bot with the same handle receives no project access. Use **Tools → Bots** to check configured repositories and models. See [project access and host checks](docs/project-delegation.md) for setup and limits.
+The server adds the three project specialists once and keeps owner edits and deletions across restarts. A user-created bot with the same handle receives no project access. Use **Agents** to check configured repositories and models. See [project access and host checks](docs/project-delegation.md) for setup and limits.
 
 To check an approved Slack report, include the report title, `#channel` and delivery date in a single-project delegation. For example, ask “Did Weekly analytics arrive in #team-reports on 2026-12-28?” Open **View summary** and follow **Verified in #team-reports** to the original post. **Show details** gives the sender and time. See [Slack verification setup](docs/project-delegation.md#verify-slack-delivery) for the optional scopes and approved reports.
 
@@ -95,9 +97,9 @@ Only your configured account can use private DMs and commands. Your own plain `@
 #### Review channel mentions
 
 1. Invite Piteser to the Slack channel. When a teammate or their agent tags the bot, Slack can deliver an [app_mention event](https://docs.slack.dev/reference/events/app_mention/). This works for new events in the configured workspace. The inbox never backfills old mentions from channel history.
-2. In the paired app, open **Decisions → Review mention**. Check the sender, channel and message. Slack IDs identify the sender and destination when names are unavailable. **Dismiss** closes the request without posting. It remains in **Activity → Slack**.
+2. In the paired app, open **Inbox → Review mention**. Check the sender, channel and message. Slack IDs identify the sender and destination when names are unavailable. **Dismiss** closes the request without posting. It remains in **Inbox → Channel activity → Slack**.
 3. To respond, type in **Reply to Slack**, select **Review reply**, verify the channel and exact text, then choose **Send to Slack**. Everyone in that channel can read the reply in the original thread. If delivery is uncertain, check Slack before dismissing. Piteser will not repeat a send it cannot confirm.
-4. Optional — open **Automatic replies** on a mention to authorize fixed replies to future plain `ping` and `help` checks from that sender in that channel. Review both templates before enabling. The limit is one automatic attempt per thread, even across agents and restarts. Turn a rule off in **Activity → Automatic replies**.
+4. Optional — open **Automatic replies** on a mention to authorize fixed replies to future plain `ping` and `help` checks from that sender in that channel. Review both templates before enabling. The limit is one automatic attempt per thread, even across agents and restarts. Turn a rule off in **Inbox → Channel activity → Automatic replies**.
 
 Automatic replies start off for teammates and agents. A channel tag never creates a chat, task or memory. Opted-in notifications open the briefing without including the message, sender or channel.
 
@@ -109,7 +111,7 @@ Set `PITESER_SLACK_AUTO_BOARD=1` in the combined Slack and web service and resta
 
 The classifier receives the visible request with Slack user tags and URLs removed. It gets no history, personal memory, files or tools. Piteser checks that formatted sections agree with Slack’s fallback text. External channels, shared messages, unverified formatting and detected sensitive requests stay with the owner. A missing or invalid model result also goes to review.
 
-**Activity → Slack → Automatic replies → Enable workspace replies** authorizes fixed public answers to new mentions across internal channels. This setting starts off. It is separate from individual sender rules for `ping` and `help`. The same panel lets you revoke it. A new grant never authorizes older messages or an answer still waiting under a revoked grant.
+**Inbox → Channel activity → Slack → Automatic replies → Enable workspace replies** authorizes fixed public answers to new mentions across internal channels. This setting starts off. It is separate from individual sender rules for `ping` and `help`. The same panel lets you revoke it. A new grant never authorizes older messages or an answer still waiting under a revoked grant.
 
 | Request                                     | Private action                                             | With workspace replies enabled                                                                 |
 | ------------------------------------------- | ---------------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
@@ -121,13 +123,13 @@ The classifier receives the visible request with Slack user tags and URLs remove
 
 The model chooses a category. Only server templates can go out automatically. Piteser allows one automatic attempt per thread across the workspace rule and individual sender rules, even after restarts or uncertain delivery. When a suggestion is available, **Use suggested reply** copies it to your editor. You can edit it before approving the exact text.
 
-Open **Activity → Slack → Open on Board** to see the team and private summary. The team models receive the brief with readable names. Project specialists can see read-only evidence from [configured Git snapshots](docs/project-delegation.md). Automatic work skips AWS, Slack history, patch workspaces, attachments and personal context. Patches, publishing, deployment and commitments still require separate approval. **Dismiss** skips a queued request and **Stop** ends a running discussion. Existing inbox items are never reclassified.
+Open **Inbox → Channel activity → Slack**, select the mention and expand **Agent discussion** for the private summary and specialist reports. The team models receive the brief with readable names. Project specialists can see read-only evidence from [configured Git snapshots](docs/project-delegation.md). Automatic work skips AWS, Slack history, patch workspaces, attachments and personal context. Patches, publishing, deployment and commitments still require separate approval. **Dismiss** skips a queued request and **Stop** ends a running discussion. Existing inbox items are never reclassified.
 
 #### Acknowledge and research a request
 
 **Draft acknowledgment** fills an empty reply with editable text. Review and approve it before posting. Acknowledging a request does not commit you to implementing it. There is one successful reply per mention. For more public follow-up, open the Slack thread.
 
-**Research projects** checks local Git snapshots for the paired owner. You can start before replying, or reopen a sent request in **Activity → Slack**. The report stays in **Decisions** after a reply until you select **Mark done**. Check the repository, commit, file, line and matching terms under **Evidence**. **Check again** searches the currently configured refs. It never resends an acknowledgment.
+**Research projects** (or **Search repositories** on delegated mentions) checks local Git snapshots for the paired owner. You can start before replying, or reopen a sent request in **Inbox → Channel activity → Slack**. The report stays in **Inbox** after a reply until you select **Mark done**. Check the repository, commit, file, line and matching terms under **Evidence**. **Check again** searches the currently configured refs. It never resends an acknowledgment.
 
 The decision is a recommendation. **Ready to implement** is reserved for a narrowly worded typo or spelling correction with one exact source match and a complete search. **Review first** means a likely source needs owner judgment. **Ask for details** means more evidence is needed. For a weekly notification migration, a similarly named daily job or a different destination is insufficient. Confirm the original sender and verify a replacement delivery before retiring the old one. These actions never modify a checkout, run a job, change a destination, or share the evidence with Slack or a model.
 

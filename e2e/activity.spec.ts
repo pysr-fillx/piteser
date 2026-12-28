@@ -1,6 +1,7 @@
 import { expect, test as base, type Page } from '@playwright/test'
 import { promptLimit, type Workspace } from '@piteser/core'
 import { serve, type Fixture } from './fixture.ts'
+import { channels, sidebar } from './navigation.ts'
 
 const test = base.extend<{ app: Fixture }>({ app: serve })
 const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true })
@@ -31,8 +32,14 @@ test('channel updates leave private work intact and discussing one requires a ne
   app,
 }) => {
   const draft = 'Prepare a private launch plan'
-  const chats = page.getByRole('region', { name: 'Recent private chats' })
-  const before = await chats.innerText()
+  await button(page, 'Open sidebar').click()
+  const chats = page.getByRole('complementary', { name: 'Private chats' })
+  const recent = chats.getByRole('button', { name: /^Open chat / })
+  const titles = () =>
+    recent.evaluateAll((items) => items.map((item) => item.getAttribute('aria-label')))
+  const before = await titles()
+  expect(before.length).toBeGreaterThan(0)
+  await button(page, 'Close sidebar').click()
   const writes: string[] = []
   page.on('request', (req) => {
     if (req.method() !== 'GET') writes.push(new URL(req.url()).pathname)
@@ -40,16 +47,17 @@ test('channel updates leave private work intact and discussing one requires a ne
   await editor(page).fill(draft)
   // Reconnect to the same database after the test bot ingests two messages.
   await app.restart({ channelFiles: '1' })
-  await expect(button(page, 'Channel activity')).toBeVisible({ timeout: 15000 })
+  await button(page, 'Inbox').click()
+  await expect(button(page, 'Channel activity')).toContainText('check-in', { timeout: 15000 })
+  await button(page, 'Close inbox').click()
   await expect(editor(page)).toHaveValue(draft)
-  expect(await chats.innerText()).toBe(before)
   const prior = (await state(page, app)).threads.filter((item) => item.source !== 'web')
   expect(prior.map((item) => item.source).sort()).toEqual(['slack', 'telegram'])
-  await button(page, 'Switch work').click()
-  const history = page.getByRole('complementary', { name: 'Private chats' })
-  await expect(history).not.toContainText('check-in')
+  await button(page, 'Open sidebar').click()
+  await expect(chats).not.toContainText('check-in')
+  expect(await titles()).toEqual(before)
   await expect(button(page, 'Open chat product')).toBeVisible()
-  await button(page, 'Activity').click()
+  await channels(page)
   const telegram = button(page, 'Open Telegram activity Telegram check-in')
   const slack = button(page, 'Open Slack activity Slack check-in')
   await expect(telegram).toBeVisible()
@@ -61,7 +69,8 @@ test('channel updates leave private work intact and discussing one requires a ne
   await expect(page.getByText('No matching exchanges.')).toBeVisible()
   await search.blur()
   await page.setViewportSize({ width: 568, height: 320 })
-  await expect(button(page, 'Briefing')).toBeInViewport({ ratio: 1 })
+  await expect(button(page, 'Back to inbox')).toBeInViewport({ ratio: 1 })
+  await expect(button(page, 'Close inbox')).toBeInViewport({ ratio: 1 })
   await expect(button(page, 'Slack')).toBeInViewport({ ratio: 1 })
   await expect(page.getByText('No matching exchanges.')).toBeInViewport()
   await search.clear()
@@ -74,9 +83,9 @@ test('channel updates leave private work intact and discussing one requires a ne
   await button(page, 'Discuss privately').click()
   await expect(page.getByRole('dialog')).toContainText('Slack check-in')
   await button(page, 'Cancel').click()
-  await button(page, 'Briefing').click()
+  await button(page, 'Close inbox').click()
   await expect(editor(page)).toHaveValue(draft)
-  await button(page, 'Channel activity').click()
+  await channels(page)
   await slack.click()
   await button(page, 'Discuss privately').click()
   await button(page, 'Add to draft').click()
@@ -100,6 +109,7 @@ test('a follow-up becomes the activity subject and its multiline draft fits the 
   app,
 }) => {
   await app.restart({ channelFiles: 'followup' })
+  await button(page, 'Inbox').click()
   const activity = button(page, 'Channel activity')
   await expect(activity).toContainText('New invoice due now', { timeout: 15000 })
   await activity.click()
@@ -124,7 +134,9 @@ test('an older channel draft reopens as history and can only resume in a private
   app,
 }) => {
   await app.restart({ channelFiles: '1' })
-  await expect(button(page, 'Channel activity')).toBeVisible({ timeout: 15000 })
+  await button(page, 'Inbox').click()
+  await expect(button(page, 'Channel activity')).toContainText('check-in', { timeout: 15000 })
+  await button(page, 'Close inbox').click()
   const item = (await state(page, app)).threads.find((thread) => thread.source === 'telegram')!
   await page.evaluate((id) => {
     sessionStorage.setItem('thread', id)
@@ -140,9 +152,9 @@ test('an older channel draft reopens as history and can only resume in a private
   await button(page, 'Resume privately').click()
   await expect(editor(page)).toHaveValue('Do not post this')
   expect(await page.evaluate(() => sessionStorage.getItem('thread'))).toBe('')
-  await button(page, 'Back to chats').click()
+  await button(page, 'Open sidebar').click()
   await expect(button(page, 'Resume draft with Piteser')).toContainText('Do not post this')
-  await button(page, 'Activity').click()
+  await channels(page)
   await button(page, 'Open Telegram activity Telegram check-in').click()
   await expect(button(page, 'Resume privately')).toHaveCount(0)
   await button(page, 'Back to activity').click()
@@ -150,7 +162,7 @@ test('an older channel draft reopens as history and can only resume in a private
   await expect(button(page, 'Open Telegram activity Telegram check-in')).toBeVisible()
 })
 
-test('the briefing is the home for legacy Rooms and preserves its draft across folding and updates', async ({
+test('legacy Rooms returns to private chat home with draft intact across folding and updates', async ({
   page,
 }) => {
   await page.evaluate(() => sessionStorage.setItem('view', 'rooms'))
@@ -169,7 +181,8 @@ test('the briefing is the home for legacy Rooms and preserves its draft across f
   ] as const) {
     await page.setViewportSize({ width, height })
     await expect(button(page, 'New chat')).toBeInViewport({ ratio: 1 })
-    const label = button(page, 'Switch work').getByText('Piteser', { exact: true })
+    await expect(button(page, 'Inbox')).toBeInViewport({ ratio: 1 })
+    const label = button(page, 'Choose a bot').getByText('Piteser', { exact: true })
     await expect
       .poll(() => label.evaluate((node) => node.scrollWidth <= node.clientWidth))
       .toBe(true)
@@ -184,9 +197,10 @@ test('the briefing is the home for legacy Rooms and preserves its draft across f
     document.documentElement.style.fontSize = '32px'
   })
   await expect(button(page, 'New chat')).toBeInViewport({ ratio: 1 })
-  await expect(button(page, 'Switch work')).toBeInViewport({ ratio: 1 })
+  await expect(button(page, 'Open sidebar')).toBeInViewport({ ratio: 1 })
+  await expect(button(page, 'Inbox')).toBeInViewport({ ratio: 1 })
   await expect(button(page, 'Send message')).toBeInViewport({ ratio: 1 })
-  for (const node of [page.locator('.brief-header'), page.locator('.brief-stage')]) {
+  for (const node of [page.locator('.chat-header'), page.locator('.brief-stage')]) {
     await expect
       .poll(() => node.evaluate((element) => element.scrollWidth <= element.clientWidth))
       .toBe(true)
@@ -195,15 +209,13 @@ test('the briefing is the home for legacy Rooms and preserves its draft across f
   await page.evaluate(() => window.dispatchEvent(new Event('piteser:reload')))
   await page.reload()
   await expect(editor(page)).toHaveValue(prompt)
-  await button(page, 'Switch work').click()
+  await button(page, 'Open sidebar').click()
   await button(page, 'Open chat product').click()
   await expect(editor(page)).toHaveValue('')
   await editor(page).fill('Only in this chat')
-  await button(page, 'Briefing').click()
+  await sidebar(page, 'Piteser home')
   await expect(editor(page)).toHaveValue(prompt)
-  await page
-    .getByRole('region', { name: 'Recent private chats' })
-    .getByRole('button', { name: /product/ })
-    .click()
+  await button(page, 'Open sidebar').click()
+  await button(page, 'Open chat product').click()
   await expect(editor(page)).toHaveValue('Only in this chat')
 })

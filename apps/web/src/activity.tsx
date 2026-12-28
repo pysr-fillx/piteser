@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import {
   AtSign,
@@ -12,17 +12,20 @@ import {
   Send,
   SlidersHorizontal,
   Trash2,
+  X,
 } from 'lucide-react'
 import type { ThreadSummary, Workspace } from '@piteser/core'
 import { Button, cn, Panel } from '@piteser/ui'
 import { api } from './api.ts'
 import { Conversation } from './chat.tsx'
+import { Briefing } from './briefing.tsx'
 import {
   boardStatus,
   channelName,
+  inboxMentions,
   intentLabel,
   mentionStatus,
-  mentionSubject,
+  mentionPreview,
   mentionText,
   researchTitle,
   senderKind,
@@ -41,6 +44,8 @@ type Props = {
   dispatch: Dispatch
   open: (value: Tool) => void
   draft: string | undefined
+  back: () => void
+  close: () => void
 }
 
 const filters = ['All', 'Slack', 'Telegram'] as const
@@ -72,7 +77,8 @@ function quote(text: string) {
 function ChannelHistory({
   selected,
   state,
-  select,
+  back,
+  close,
   dispatch,
   discuss,
   open,
@@ -101,12 +107,7 @@ function ChannelHistory({
   return (
     <>
       <header className="reading-column flex min-h-14 shrink-0 items-center gap-1">
-        <Button
-          aria-label="Back to activity"
-          size="icon"
-          variant="ghost"
-          onClick={() => select('')}
-        >
+        <Button aria-label="Back to activity" size="icon" variant="ghost" onClick={back}>
           <ChevronLeft className="size-6" />
         </Button>
         <h1 className="min-w-0 flex-1 truncate text-base font-semibold">{label} history</h1>
@@ -129,6 +130,7 @@ function ChannelHistory({
         >
           <Trash2 className="size-[18px]" />
         </Button>
+        <Exit close={close} />
       </header>
       <Conversation
         key={selected.id}
@@ -159,19 +161,79 @@ function ChannelHistory({
   )
 }
 
-export function Activity(props: Props) {
+function Exit({ close }: { close: () => void }) {
+  return (
+    <Button aria-label="Close inbox" size="icon" variant="ghost" onClick={close}>
+      <X className="size-5" />
+    </Button>
+  )
+}
+
+export function Inbox(props: Props) {
+  const { state, selected, close, dispatch, select, open, discuss } = props
+  const [activity, setActivity] = useState(() => sessionStorage.getItem('inbox-history') === '1')
+  function show(enabled: boolean) {
+    if (enabled) sessionStorage.setItem('inbox-history', '1')
+    else sessionStorage.removeItem('inbox-history')
+    setActivity(enabled)
+  }
+  const history = activity || !!selected
+  return (
+    <section aria-label="Inbox" className="flex min-h-0 flex-1 flex-col">
+      {!selected && (
+        <header className="reading-column flex min-h-14 shrink-0 items-center gap-1">
+          {history && (
+            <Button
+              aria-label="Back to inbox"
+              size="icon"
+              variant="ghost"
+              onClick={() => show(false)}
+            >
+              <ChevronLeft className="size-5" />
+            </Button>
+          )}
+          <h1 className="min-w-0 flex-1 truncate text-lg font-semibold tracking-tight">
+            {history ? 'Channel activity' : 'Inbox'}
+          </h1>
+          <Exit close={close} />
+        </header>
+      )}
+      {history ? (
+        <Activity
+          {...props}
+          back={() => {
+            show(true)
+            props.back()
+          }}
+        />
+      ) : (
+        <div className="reading-column min-h-0 flex-1 overflow-y-auto overscroll-contain pb-3">
+          <Briefing
+            mode="inbox"
+            state={state}
+            dispatch={dispatch}
+            select={select}
+            open={open}
+            discuss={discuss}
+            activity={() => show(true)}
+          />
+        </div>
+      )}
+    </section>
+  )
+}
+
+function Activity(props: Props) {
   const { state, selected, select } = props
   const [filter, setFilter] = useState<(typeof filters)[number]>('All')
   const [search, setSearch] = useState('')
   const [mentionId, inspect] = useState('')
   const [rules, manage] = useState(false)
+  const mentions = useMemo(() => inboxMentions(state), [state])
   if (selected) return <ChannelHistory {...props} selected={selected} />
-  const current = state.slackRequests?.find((request) => request.id === mentionId)
+  const current = mentions.find((request) => request.id === mentionId)
   const query = search.trim().toLowerCase()
-  const channels = [
-    ...state.threads.filter((item) => item.source !== 'web'),
-    ...(state.slackRequests ?? []),
-  ]
+  const channels = [...state.threads.filter((item) => item.source !== 'web'), ...mentions]
   const visible = channels
     .filter((item) => {
       const label = 'source' in item ? sourceLabel[item.source] : 'Slack'
@@ -202,20 +264,20 @@ export function Activity(props: Props) {
     })
     .sort((a, b) => b.updatedAt - a.updatedAt)
   return (
-    <section aria-label="Channel activity" className="reading-column flex min-h-0 flex-1 flex-col">
-      <h1 className="pt-3 text-[28px] font-semibold tracking-[-.04em]">Activity</h1>
-      <p className="mt-1 text-sm leading-relaxed text-muted-foreground">
-        {description(filter, state)}
-      </p>
+    <section
+      aria-label="Channel activity"
+      className="reading-column inbox-activity flex min-h-0 flex-1 flex-col"
+    >
+      <p className="text-sm leading-relaxed text-muted-foreground">{description(filter, state)}</p>
       <div
         role="group"
         aria-label="Filter activity"
-        className="my-3 flex shrink-0 items-center gap-1"
+        className="my-2 flex shrink-0 flex-wrap items-center gap-1"
       >
         {filters.map((value) => (
           <Button
             key={value}
-            className="h-11 rounded-full px-2.5 sm:px-3.5"
+            className="h-11 rounded-full px-2.5"
             variant={value === filter ? 'secondary' : 'ghost'}
             aria-pressed={filter === value}
             onClick={() => setFilter(value)}
@@ -232,8 +294,7 @@ export function Activity(props: Props) {
             onClick={() => manage(true)}
           >
             <SlidersHorizontal />
-            <span className="hidden min-[360px]:inline sm:hidden">Replies</span>
-            <span className="hidden sm:inline">Automatic replies</span>
+            <span className="activity-filter-label">Replies</span>
           </Button>
         )}
       </div>
@@ -267,7 +328,7 @@ export function Activity(props: Props) {
         {visible.map((item) => {
           const mention = !('source' in item)
           const label = mention ? 'Slack · ' + channelName(item) : sourceLabel[item.source]
-          const subject = mention ? mentionSubject(item) : item.latestPrompt || item.title
+          const subject = mention ? mentionPreview(item) : item.latestPrompt || item.title
           const slack = mention || item.source === 'slack'
           const Icon = mention ? AtSign : slack ? MessageSquare : Send
           return (

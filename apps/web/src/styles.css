@@ -140,7 +140,7 @@
     width: min(calc(100% - 2 * var(--gutter)), 668px);
     margin-inline: auto;
   }
-  header.reading-column {
+  header.reading-column:not(.chat-header) {
     & > button:first-child {
       margin-left: -12px;
     }
@@ -168,26 +168,54 @@
   .room-preview {
     font-size: 13px;
   }
-  .brief-header {
-    display: flex;
-    flex: none;
-    min-height: 56px;
-    align-items: center;
-    width: min(100%, 932px);
-    padding-inline: clamp(16px, 4.5vw, 24px);
+  .inbox-pane {
+    flex: 1;
     margin-inline: auto;
+    max-width: 620px;
   }
-  .brief-header time {
+  @media (min-width: 760px) {
+    .inbox-pane {
+      flex: none;
+      width: clamp(324px, 41%, 440px);
+      border-left: 1px solid var(--border);
+      background-color: var(--sidebar);
+    }
+  }
+}
+
+@layer utilities {
+  .sidebar .sidebar-action {
     display: flex;
+    justify-content: flex-start;
+    min-height: 44px;
+    width: 100%;
+    font-size: 15px;
+    gap: 12px;
+    & svg {
+      width: 18px;
+      height: 18px;
+      color: var(--muted);
+    }
+    &[aria-current] {
+      background-color: var(--accent);
+    }
   }
-  @container (width < 25rem) {
-    .brief-header time {
+  .chat-header > button[data-size='icon'],
+  .sidebar header > button[data-size='icon'] {
+    width: 44px;
+    height: 44px;
+  }
+  @container (width < 360px) {
+    .chat-header {
+      gap: 2px;
+    }
+    .chat-header .inbox-label {
       display: none;
     }
-    .brief-header button:first-child {
-      margin-right: auto;
-    }
   }
+}
+
+@layer components {
   .desk {
     container-type: inline-size;
   }
@@ -464,44 +492,9 @@
       display: none;
     }
   }
-  .primary-nav button {
-    padding-inline: 0;
-    min-width: 0;
-    flex-direction: column;
-    gap: 4px;
-    height: 56px;
-    font-size: 12px;
-    border-radius: 16px;
-  }
-  @media (min-width: 550px) and (max-width: 759px) {
-    main > .primary-nav {
-      margin: 8px auto 10px;
-      width: min(560px, 100% - 24px);
-      padding: 5px;
-      border: 1px solid var(--border);
-      border-radius: 28px;
-      background: var(--secondary);
-      & button {
-        flex-direction: row;
-        gap: 8px;
-        height: 46px;
-        font-size: 14px;
-        border-radius: 24px;
-      }
-      & button[aria-current='page'] {
-        background: var(--background);
-        box-shadow: 0 1px 5px #12122514;
-      }
-    }
-  }
-  /* A short landscape display still needs navigation when the keyboard closes. */
-  :root[data-low-height] main section[aria-label='Channel activity'] > :is(h1, p),
   :root[data-low-height][data-keyboard]
-    main
-    section[aria-label='Channel activity']
-    > [role='group'],
-  :root[data-low-height][data-keyboard] main:has(input[type='search']) > .primary-nav,
-  :root[data-low-height][data-keyboard] main .sidebar:has(input[type='search']) > header {
+    .sidebar:has(input[type='search'])
+    > :is(header, div:not(:has(input[type='search']), .room-list)) {
     display: none;
   }
   :root[data-low-height][data-keyboard] .desk {

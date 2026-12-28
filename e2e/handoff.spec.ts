@@ -1,6 +1,7 @@
 import { expect, test as base, type Page } from '@playwright/test'
 import type { Workspace } from '@piteser/core'
 import { serve, type Fixture } from './fixture.ts'
+import { channels } from './navigation.ts'
 import { emitMention } from './mention-fixture.ts'
 
 const test = base.extend<{ app: Fixture }>({ app: serve })
@@ -78,8 +79,17 @@ test('a Slack mention becomes an editable team brief without forwarding an unsen
   await button(page, 'Start delegation').click()
   await expect(reply).toHaveValue('Private draft for the owner')
   await expect(page.getByText(/Your Slack draft is still here/)).toBeVisible()
+  const panel = page.getByRole('dialog', { name: 'Slack mention' })
+  const findings = panel.getByRole('region', { name: 'Private findings' })
+  await findings.getByRole('button', { name: 'Agent discussion' }).click()
+  await expect(findings).toContainText('Summary ready')
+  await expect(findings).toContainText('CashMine Engineer')
+  await expect(findings).toContainText('CashMine Maintainer')
+  await expect(findings).toContainText('Piteser')
+  await expect(findings).not.toContainText('Private draft for the owner')
+  await expect(reply).toHaveValue('Private draft for the owner')
   await reply.fill('')
-  await button(page, 'Open on Board').click()
+  await panel.getByRole('button', { name: 'Open on Board' }).click()
   await expect(page.getByText('Find the scheduler in CashMine.', { exact: true })).toBeVisible()
   await expect(button(page, 'View summary')).toBeVisible()
   await expect(page.getByText('Private draft for the owner')).toHaveCount(0)
@@ -112,7 +122,7 @@ test('Slack groups show names and only actionable mentions start private Board w
   await expect(card).toContainText('Connection check')
   await expect(card).toContainText('@Mika Chen')
   await expect(card).not.toContainText('<@')
-  await button(page, 'Channel activity').click()
+  await channels(page)
   await button(page, 'Slack').click()
   await expect(page.getByText(/Piteser starts private Board research/)).toBeVisible()
   await page.getByRole('searchbox').fill('Jules')

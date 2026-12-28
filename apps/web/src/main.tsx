@@ -1,8 +1,16 @@
 import './validation.ts'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { useQuery, QueryClientProvider } from '@tanstack/react-query'
-import { ChevronDown, ChevronLeft, PanelLeftOpen, SquarePen, Sunrise, WifiOff } from 'lucide-react'
+import {
+  ChevronDown,
+  ChevronLeft,
+  Inbox as InboxIcon,
+  Menu,
+  PanelLeftOpen,
+  SquarePen,
+  WifiOff,
+} from 'lucide-react'
 import { RunRejected } from '@piteser/ag-ui'
 import {
   id as chatId,
@@ -20,18 +28,11 @@ import { useMedia, useTheme, useViewport } from './device.ts'
 import { Pair, Loading, Notifications, type Appearance } from './welcome.tsx'
 import { BotAvatar, botDraft, coordinator, projectAccess } from './bots.tsx'
 import { ToolPanel, type Tool } from './tools.tsx'
-import {
-  Sidebar,
-  PrimaryNav,
-  WorkspaceTools,
-  RoomMenu,
-  ReviewButton,
-  EditRoom,
-  type Edit,
-  type Section,
-} from './sidebar.tsx'
+import { Sidebar, RoomMenu, EditRoom, type Edit, type Section } from './sidebar.tsx'
 import { Home } from './home.tsx'
-import { Activity } from './activity.tsx'
+import { Inbox } from './activity.tsx'
+import { brief } from './brief.ts'
+import { WorkspaceTools } from './workspace-tools.tsx'
 import { Board } from './board.tsx'
 import { OpenBoard } from './handoff.tsx'
 import { useFiles } from './attachments.tsx'
@@ -236,26 +237,35 @@ function useRoomModel(
 }
 
 type View = Section | 'chat'
+type PrivateView = 'brief' | 'chat'
 
 function restore(state: Workspace) {
   const saved = sessionStorage.getItem('view')
   const threadId = sessionStorage.getItem('thread')
   const old = state.threads.find((item) => item.id === threadId)
   const channel = old && old.source !== 'web'
-  // A legacy Rooms screen becomes a briefing. An explicitly opened channel
-  // stays readable after OTA, but can no longer be a private send target.
+  // The inbox can replace or sit beside the private chat. Remember what
+  // to return to even if a device applies an update on the other surface.
+  const previous = sessionStorage.getItem('private-view')
+  const privateView: PrivateView =
+    saved === 'chat' && !channel
+      ? 'chat'
+      : saved === 'brief' || saved === 'rooms'
+        ? 'brief'
+        : previous === 'chat' || (!previous && old?.source === 'web')
+          ? 'chat'
+          : 'brief'
   const view: View =
     saved === 'chat' && channel
       ? 'activity'
-      : saved === 'chats' ||
-          saved === 'chat' ||
-          saved === 'activity' ||
-          saved === 'board' ||
-          saved === 'tools'
+      : saved === 'activity' || saved === 'board' || saved === 'tools'
         ? saved
-        : 'brief'
+        : privateView
   return {
     view,
+    privateView,
+    drawer:
+      saved === 'chats' || (view !== 'activity' && sessionStorage.getItem('sidebar-open') === '1'),
     chat: old?.source === 'web' ? old.id : '',
     activity: channel ? old.id : (sessionStorage.getItem('activity-thread') ?? ''),
   }
@@ -277,7 +287,16 @@ function Desk({
   const [collapsed, collapse] = useState(false)
   const [initial] = useState(() => restore(state))
   const [view, setView] = useState<View>(initial.view)
-  const briefing = view === 'brief'
+  const [privateView, setPrivateView] = useState(initial.privateView)
+  const [drawer, showDrawer] = useState(initial.drawer)
+  const [inboxKey, resetInbox] = useState(0)
+  const inbox = view === 'activity'
+  const split = inbox && !compact
+  const briefing = privateView === 'brief'
+  const sidebar = compact ? drawer : !collapsed && !inbox
+  const showMain = !compact || (!drawer && !inbox)
+  const chat = showMain && (view === privateView || split)
+  const actionable = useMemo(() => brief(state).decisions.length, [state])
   const [channelId, showChannel] = useState(initial.activity)
   const channel = state.threads.find((item) => item.id === channelId && item.source !== 'web')
   const [discussion, confirmDiscussion] = useState('')
@@ -291,8 +310,9 @@ function Desk({
     if (!initial.chat && initial.activity) {
       sessionStorage.removeItem('thread')
       sessionStorage.setItem('activity-thread', initial.activity)
-      sessionStorage.setItem('view', initial.view)
     }
+    sessionStorage.setItem('view', initial.view)
+    sessionStorage.setItem('private-view', initial.privateView)
   }, [initial])
   const active = briefing ? '' : selected
   const [newBot, setNewBot] = useState(
@@ -324,13 +344,11 @@ function Desk({
   const { bot, provider, selection, unavailable, choose, clearChoice, restoreChoice } =
     useRoomModel(state, active, botId, last, live, empty)
   const name = bot ? botLabel(bot) : (summary?.botName ?? live?.botName ?? 'Removed bot')
-  const sidebar = !briefing && !compact && !collapsed
-  const chat = view === 'chat' || (!compact && view === 'chats')
   const files = useFiles(
     draft,
     selection ? (provider?.attachmentTypes?.[selection.model] ?? []) : [],
     undefined,
-    [chat || briefing, paused, botId, selection?.provider, selection?.model].join(':'),
+    [chat, paused, botId, selection?.provider, selection?.model].join(':'),
     () => recoverable.current.delete(draft),
   )
   const previews = { ...drafts }
@@ -348,7 +366,12 @@ function Desk({
       previews[id] = items.map((item) => item.name).join(', ')
   }
   const navigate = useCallback((next: View) => {
-    if (next === 'chats') collapse(false)
+    if (next === 'brief' || next === 'chat') {
+      setPrivateView(next)
+      sessionStorage.setItem('private-view', next)
+    }
+    if (next !== 'activity') sessionStorage.removeItem('inbox-history')
+    showDrawer(false)
     setView(next)
     sessionStorage.setItem('view', next)
     open(null)
@@ -376,6 +399,13 @@ function Desk({
       if (item && item.source !== 'web') {
         activity(id)
         return
+      }
+      // If another device removes this chat, keep its recipient instead
+      // of opening an unrelated specialist's draft.
+      if (item) {
+        const recipient = item.botId ?? coordinator
+        setNewBot(recipient)
+        sessionStorage.setItem('chat-bot', recipient)
       }
       setActive(id)
       sessionStorage.setItem('thread', id)
@@ -408,19 +438,24 @@ function Desk({
   const combined = [drafts[botDraft(coordinator)], discussion].filter(Boolean).join('\n\n')
   function section(next: Section) {
     if (next === 'activity') activity('')
-    else if (next === 'chats' && !compact) {
-      // In split view the private chat is already on screen. Keep it open
-      // when folding the device, even if we returned through another tab.
-      collapse(false)
-      navigate('chat')
-    } else navigate(next)
+    else navigate(next)
   }
-  function openChatTool(key: Tool) {
-    // The split view can show both the sidebar and the chat. Remember which pane
-    // is being used if the device folds while a chat panel is open.
-    if (view === 'chats') navigate('chat')
-    open(key)
+  function openSidebar() {
+    if (inbox) navigate(privateView)
+    if (compact) showDrawer(true)
+    else collapse(false)
   }
+  function closeSidebar() {
+    showDrawer(false)
+    if (!compact) collapse(true)
+  }
+  // If the phone drawer grows into a permanent sidebar, returning to the
+  // cover should keep the selected conversation in front.
+  useEffect(() => {
+    if (!compact) showDrawer(false)
+    if (compact && drawer) sessionStorage.setItem('sidebar-open', '1')
+    else sessionStorage.removeItem('sidebar-open')
+  }, [compact, drawer])
   useEffect(() => {
     const controller = connection.current
     return () => controller.abort()
@@ -436,10 +471,14 @@ function Desk({
         if (document.querySelector('[role="dialog"]')) notify('A request needs your review.')
         else open('approvals')
       }
-      if (target === 'brief') {
+      if (target === 'brief' || target === 'inbox') {
         await refresh()
         if (document.querySelector('[role="dialog"]')) notify('A Slack request needs review.')
-        else navigate('brief')
+        else {
+          sessionStorage.removeItem('inbox-history')
+          resetInbox((value) => value + 1)
+          activity('')
+        }
       }
       if (target === 'board') {
         // A notification must not unmount an editor with unsaved input.
@@ -469,7 +508,7 @@ function Desk({
     const listener = (event: MessageEvent) => void activate(event.data?.open)
     navigator.serviceWorker?.addEventListener('message', listener)
     return () => navigator.serviceWorker?.removeEventListener('message', listener)
-  }, [navigate, select])
+  }, [navigate, select, activity])
   async function dispatch(command: Command) {
     if (paused) return false
     try {
@@ -567,28 +606,19 @@ function Desk({
       sessionStorage.removeItem('chat-bot')
       setActive('')
       sessionStorage.removeItem('thread')
-      if (compact && chat) navigate('chats')
+      if (compact && chat) showDrawer(true)
     }
   }
-  const primary = (
-    <PrimaryNav section={view === 'chat' ? 'chats' : view} pending={pending} navigate={section} />
-  )
-  const chats = (
-    <Sidebar
-      state={state}
-      active={chat ? active : ''}
-      select={select}
-      begin={begin}
-      edit={setEdit}
-      dispatch={dispatch}
-      open={open}
-      close={() => collapse(true)}
-      compact={compact}
-      drafts={previews}
-      pending={pending}
+  const sidebarToggle = !sidebar && (
+    <Button
+      variant="ghost"
+      size="icon"
+      className="size-[44px]"
+      aria-label="Open sidebar"
+      onClick={openSidebar}
     >
-      {!compact && primary}
-    </Sidebar>
+      {compact ? <Menu className="size-[21px]" /> : <PanelLeftOpen className="size-[19px]" />}
+    </Button>
   )
   const composer = bot ? (
     <Composer
@@ -599,7 +629,6 @@ function Desk({
       prompt={drafts[draft] ?? ''}
       setPrompt={(text) => {
         recoverable.current.delete(draft)
-        if (view === 'chats') navigate('chat')
         setDrafts((previous) => ({ ...previous, [draft]: text }))
       }}
       provider={provider}
@@ -607,7 +636,7 @@ function Desk({
       selection={paused ? undefined : selection}
       running={!!runId}
       compact={compact}
-      open={openChatTool}
+      open={open}
       send={(prompt) => void send(prompt)}
       stop={() => {
         if (runId) void dispatch({ type: 'run.cancel', id: runId })
@@ -627,168 +656,210 @@ function Desk({
       </Button>
     </div>
   )
-  const reopen = !briefing && !compact && !sidebar && (
-    <Button variant="ghost" size="icon" aria-label="Open sidebar" onClick={() => collapse(false)}>
-      <PanelLeftOpen className="size-[18px]" />
-    </Button>
+  const notices = (
+    <>
+      {!tool && !edit && <UpdateBanner />}
+      {offline && (
+        <div
+          role="status"
+          className="flex items-center justify-center gap-2 bg-secondary px-4 py-2 text-center text-sm"
+        >
+          <WifiOff className="size-4" />
+          Reconnecting…
+        </div>
+      )}
+    </>
   )
   return (
     <OpenBoard value={openBoard}>
-      {sidebar && chats}
-      <main
-        className={cn(
-          'flex h-full min-h-0 min-w-0 flex-1 flex-col',
-          (chat || briefing || view === 'activity') && 'desk',
-          briefing && 'home',
-        )}
-      >
-        {chat ? (
-          <header className="reading-column flex h-[60px] shrink-0 items-center gap-1">
-            {compact ? (
+      {sidebar && (
+        <Sidebar
+          state={state}
+          active={chat ? active : ''}
+          select={select}
+          begin={begin}
+          edit={setEdit}
+          dispatch={dispatch}
+          open={open}
+          close={closeSidebar}
+          compact={compact}
+          drafts={previews}
+          section={view}
+          navigate={section}
+          notices={compact && notices}
+        />
+      )}
+      {showMain && (
+        <main
+          className={cn(
+            'flex h-full min-h-0 min-w-0 flex-1 flex-col',
+            chat && 'desk',
+            briefing && chat && 'home',
+          )}
+        >
+          {chat ? (
+            <header className="reading-column chat-header flex min-h-[56px] shrink-0 items-center gap-1">
+              {sidebarToggle}
+              {empty ? (
+                <h1 className="min-w-0 flex-1">
+                  <Button
+                    className="h-[44px] max-w-full gap-[6px] px-[4px] text-[17px] font-semibold tracking-tight has-[>svg]:px-[4px]"
+                    variant="ghost"
+                    aria-label="Choose a bot"
+                    aria-description={name}
+                    onClick={() => open('recipients')}
+                  >
+                    <BotAvatar id={botId} name={name} className="size-[26px] shrink-0" />
+                    <span className="truncate">{name}</span>
+                    <ChevronDown className="size-[15px] text-muted-foreground" />
+                  </Button>
+                </h1>
+              ) : (
+                <h1 className="flex min-w-0 flex-1 items-center gap-2 tracking-tight">
+                  <BotAvatar id={botId} name={name} className="size-[28px] shrink-0" />
+                  <span className="min-w-0">
+                    <span className="block truncate text-[16px] font-semibold">
+                      {summary?.title ?? live?.prompt}
+                    </span>
+                    <span className="block truncate text-[12px] font-normal tracking-normal text-muted-foreground">
+                      {name}
+                    </span>
+                  </span>
+                </h1>
+              )}
               <Button
-                variant="ghost"
-                size="icon"
-                aria-label="Back to chats"
-                onClick={() => navigate('chats')}
+                aria-label="Inbox"
+                aria-description={
+                  actionable === 1 ? 'One decision needs you' : actionable + ' decisions need you'
+                }
+                aria-expanded={inbox}
+                className="inbox-trigger h-[44px] min-w-[44px] gap-[6px] rounded-full px-[8px] text-[14px] has-[>svg]:px-[8px]"
+                variant={inbox ? 'secondary' : 'ghost'}
+                onClick={() => (inbox ? navigate(privateView) : activity(''))}
               >
-                <ChevronLeft className="size-6" />
-              </Button>
-            ) : (
-              reopen
-            )}
-            {empty ? (
-              <h1 className="min-w-0 flex-1">
-                <Button
-                  className="h-11 max-w-full gap-2 px-1.5 text-base font-semibold"
-                  variant="ghost"
-                  aria-label="Choose a bot"
-                  onClick={() => openChatTool('recipients')}
-                >
-                  <span className="min-w-0 truncate">{name}</span>
-                  <ChevronDown className="size-4 text-muted-foreground" />
-                </Button>
-              </h1>
-            ) : (
-              <h1
-                className={cn(
-                  'min-w-0 flex-1 truncate tracking-tight',
-                  compact ? 'text-[17px] font-semibold' : 'text-base font-medium',
+                <InboxIcon className="size-[18px]" />
+                <span className="inbox-label">Inbox</span>
+                {actionable > 0 && (
+                  <span className="inline-flex h-[19px] min-w-[19px] items-center justify-center rounded-full bg-primary px-[4px] text-[11px] font-semibold text-primary-foreground tabular-nums">
+                    {actionable > 99 ? '99+' : actionable}
+                  </span>
                 )}
-              >
-                <span className="block truncate">{summary?.title ?? live?.prompt}</span>
-                <span className="block truncate text-xs font-normal tracking-normal text-muted-foreground">
-                  {name}
-                </span>
-              </h1>
-            )}
-            {!sidebar && (
-              <Button
-                size="icon"
-                variant="ghost"
-                title="Briefing"
-                aria-label="Briefing"
-                onClick={() => navigate('brief')}
-              >
-                <Sunrise className="size-[20px]" />
               </Button>
-            )}
-            <ReviewButton pending={pending} open={open} />
-            {!sidebar && summary && <RoomMenu room={summary} edit={setEdit} dispatch={dispatch} />}
-            {(!compact || !empty) && (
+              {!sidebar && summary && (
+                <RoomMenu room={summary} edit={setEdit} dispatch={dispatch} />
+              )}
+              {(briefing ? !sidebar : !empty || !compact) && (
+                <Button
+                  size="icon"
+                  variant="ghost"
+                  aria-label={briefing ? 'New chat' : 'Start a new chat'}
+                  onClick={() => begin(bot?.id ?? coordinator)}
+                >
+                  <SquarePen className="size-[20px]" />
+                </Button>
+              )}
+            </header>
+          ) : (
+            <header className="reading-column flex min-h-[54px] shrink-0 items-center gap-1">
+              {sidebarToggle}
               <Button
-                size="icon"
                 variant="ghost"
-                aria-label="Start a new chat"
-                onClick={() => begin(bot?.id ?? coordinator)}
+                className="h-[44px] gap-1 rounded-full text-[14px]"
+                onClick={() => navigate(privateView)}
               >
-                <SquarePen className="size-[21px]" />
+                <ChevronLeft className="size-[18px]" />
+                Back to chat
               </Button>
-            )}
-          </header>
-        ) : (
-          reopen
-        )}
-        {!tool && !edit && <UpdateBanner />}
-        {offline && (
-          <div
-            role="status"
-            className="flex items-center justify-center gap-2 bg-secondary px-4 py-2 text-center text-sm"
-          >
-            <WifiOff className="size-4" />
-            Reconnecting…
-          </div>
-        )}
-        {briefing ? (
-          <Home
-            state={state}
-            drafts={previews}
-            begin={begin}
-            open={open}
-            dispatch={dispatch}
-            select={select}
-            navigate={section}
-            discuss={discuss}
-            composer={composer}
-          />
-        ) : view === 'activity' ? (
-          <Activity
+            </header>
+          )}
+          {notices}
+          {view === 'board' ? (
+            <Board key={boardKey} state={state} dispatch={dispatch} />
+          ) : view === 'tools' ? (
+            <WorkspaceTools
+              state={state}
+              pending={pending}
+              open={open}
+              settings={!sidebar}
+              openBoard={() => navigate('board')}
+              openInbox={() => activity('')}
+            />
+          ) : briefing ? (
+            <Home
+              state={state}
+              dispatch={dispatch}
+              select={select}
+              discuss={discuss}
+              composer={composer}
+              split={split}
+            />
+          ) : empty ? (
+            <div className="start-content flex min-h-0 flex-1 flex-col">
+              <div className="start-inner reading-column mx-auto flex flex-col items-center">
+                <BotAvatar id={botId} name={name} className="hero-orb size-[86px] text-3xl" />
+                <h2 className="mt-5 text-center font-semibold tracking-[-.04em]">
+                  How can I help?
+                </h2>
+                {bot && !bot.coordinator && (
+                  <p className="mt-2 line-clamp-3 max-w-sm text-center text-sm leading-relaxed text-muted-foreground">
+                    {bot.role}
+                  </p>
+                )}
+                {state.specialistScopes?.[botId] && (
+                  <p className="mt-1 text-xs text-muted-foreground">
+                    {projectAccess(state, botId)}
+                  </p>
+                )}
+                {bot && !selection && !unavailable && (
+                  <p role="status" className="mt-2 text-center text-sm text-muted-foreground">
+                    Connect a model on your server to start chatting. Tasks and memory are ready.
+                  </p>
+                )}
+                {inlineComposer && <div className="mt-7 w-full">{composer}</div>}
+                <Suggestions open={open} />
+              </div>
+              {!inlineComposer && (
+                <div className="composer-wrap reading-column mx-auto">{composer}</div>
+              )}
+            </div>
+          ) : (
+            <>
+              <Conversation
+                key={active}
+                threadId={active}
+                botId={botId}
+                state={state}
+                turns={thread.data?.turns}
+                live={live}
+                dispatch={dispatch}
+                retry={thread.isError ? () => void thread.refetch() : undefined}
+              />
+              <div className="composer-wrap reading-column mx-auto">{composer}</div>
+            </>
+          )}
+        </main>
+      )}
+      {inbox && (
+        <div
+          role={split ? 'complementary' : 'main'}
+          className="desk inbox-pane flex min-h-0 min-w-0 flex-col"
+        >
+          {!split && notices}
+          <Inbox
+            key={inboxKey}
             state={state}
             selected={channel}
-            select={activity}
+            select={select}
+            back={() => activity('')}
+            close={() => navigate(privateView)}
             edit={setEdit}
             dispatch={dispatch}
             open={open}
             discuss={discuss}
             draft={drafts[channelId]}
           />
-        ) : view === 'board' ? (
-          <Board key={boardKey} state={state} dispatch={dispatch} />
-        ) : view === 'tools' ? (
-          <WorkspaceTools state={state} pending={pending} open={open} settings={!sidebar} />
-        ) : !chat ? (
-          chats
-        ) : empty ? (
-          <div className="start-content flex min-h-0 flex-1 flex-col">
-            <div className="start-inner reading-column mx-auto flex flex-col items-center">
-              <BotAvatar id={botId} name={name} className="hero-orb size-[86px] text-3xl" />
-              <h2 className="mt-5 text-center font-semibold tracking-[-.04em]">How can I help?</h2>
-              {bot && !bot.coordinator && (
-                <p className="mt-2 line-clamp-3 max-w-sm text-center text-sm leading-relaxed text-muted-foreground">
-                  {bot.role}
-                </p>
-              )}
-              {state.specialistScopes?.[botId] && (
-                <p className="mt-1 text-xs text-muted-foreground">{projectAccess(state, botId)}</p>
-              )}
-              {bot && !selection && !unavailable && (
-                <p role="status" className="mt-2 text-center text-sm text-muted-foreground">
-                  Connect a model on your server to start chatting. Tasks and memory are ready.
-                </p>
-              )}
-              {inlineComposer && <div className="mt-7 w-full">{composer}</div>}
-              <Suggestions open={openChatTool} />
-            </div>
-            {!inlineComposer && (
-              <div className="composer-wrap reading-column mx-auto">{composer}</div>
-            )}
-          </div>
-        ) : (
-          <>
-            <Conversation
-              key={active}
-              threadId={active}
-              botId={botId}
-              state={state}
-              turns={thread.data?.turns}
-              live={live}
-              dispatch={dispatch}
-              retry={thread.isError ? () => void thread.refetch() : undefined}
-            />
-            <div className="composer-wrap reading-column mx-auto">{composer}</div>
-          </>
-        )}
-        {compact && !chat && !briefing && primary}
-      </main>
+        </div>
+      )}
       {tool && (
         <ToolPanel
           key={tool}

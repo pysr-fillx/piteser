@@ -29,6 +29,7 @@ import {
   senderName,
 } from './mention.ts'
 import { MentionBody } from './mention-body.tsx'
+import { AgentDiscussion } from './agent-discussion.tsx'
 import { Handoff } from './handoff.tsx'
 import { MentionResearch } from './mention-research.tsx'
 import type { Dispatch } from './tools.tsx'
@@ -371,6 +372,7 @@ export function MentionReview({ request, state, dispatch }: Props & { request: S
         </div>
       ) : (
         <>
+          {request.delegated && <AgentDiscussion id={'brief-' + request.id} />}
           {!request.boardQueued && (request.delegated || canDelegate) && (
             <Handoff
               state={state}

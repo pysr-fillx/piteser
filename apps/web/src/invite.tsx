@@ -1,9 +1,15 @@
 import { useState } from 'react'
 import { ArrowLeft, ChevronDown, ChevronRight, MessagesSquare, Plus, Trash2 } from 'lucide-react'
-import type { Discussion, Participant, Workspace } from '@piteser/core'
+import {
+  botLabel,
+  type Bot,
+  type Discussion,
+  type Participant,
+  type Workspace,
+} from '@piteser/core'
 import { Button, cn, Panel } from '@piteser/ui'
 import type { Dispatch } from './tools.tsx'
-import { Orb } from './welcome.tsx'
+import { AgentAvatar } from './agent-avatar.tsx'
 import { ModelPicker } from './model-picker.tsx'
 import { Attachments } from './attachments.tsx'
 
@@ -17,14 +23,24 @@ function matches(a: Participant, b: Participant) {
   return a.name === b.name && a.role === b.role && a.provider === b.provider && a.model === b.model
 }
 
-export function Person({ name, size = 'size-7' }: { name: string; size?: string }) {
-  let hue = 0
-  for (const ch of name) hue = (hue * 31 + ch.charCodeAt(0)) % 360
-  return (
-    <span className="shrink-0" style={{ filter: 'hue-rotate(' + hue + 'deg)' }}>
-      <Orb className={size} />
-    </span>
-  )
+// Guest participants carry a snapshot, never permissions. Only match a
+// roster portrait when the full participant identity is the same.
+export function participantId(person: Participant, bots: Bot[]) {
+  return bots.find(
+    (bot) => matches(person, bot) || matches(person, { ...bot, name: botLabel(bot) }),
+  )?.id
+}
+
+export function Person({
+  id,
+  name,
+  size = 'size-7',
+}: {
+  id?: string | undefined
+  name: string
+  size?: string
+}) {
+  return <AgentAvatar id={id} name={name} className={size} />
 }
 
 export function Invite({
@@ -150,7 +166,7 @@ export function Invite({
                 aria-expanded={edit === i}
                 onClick={() => setEdit(edit === i ? -1 : i)}
               >
-                <Person name={person.name} size="size-9" />
+                <Person id={participantId(person, team)} name={person.name} size="size-9" />
                 <span className="min-w-0 flex-1">
                   <span className="block truncate text-[15px] font-semibold">
                     {person.name || 'Name this agent'}

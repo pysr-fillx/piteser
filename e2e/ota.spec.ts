@@ -160,7 +160,7 @@ test('a missing update asset leaves the current shell and draft usable', async (
   const current = await open(page, app)
   const draft = 'Keep this draft'
   await composer(page).fill(draft)
-  await button(page, 'Back to chats').click()
+  await button(page, 'Open sidebar').click()
   await button(page, 'Settings').click()
   await rm(join(app.build, 'icon-192.png'))
   await publish(app.build, current)

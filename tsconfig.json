@@ -21,6 +21,7 @@
     "packages/ui",
     "**/dist",
     "playwright.config.ts",
-    "e2e/*.spec.ts"
+    "e2e/*.spec.ts",
+    "e2e/navigation.ts"
   ]
 }

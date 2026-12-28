@@ -25,9 +25,10 @@ import {
   type Workspace,
 } from '@piteser/core'
 import { Button, Panel, cn } from '@piteser/ui'
+import { apps } from './agent-access.ts'
 import { Alert, AppearanceSwitch, Notifications, type Appearance } from './welcome.tsx'
 import { Report, TaskItem, Tasks } from './tasks.tsx'
-import { available, Bots, projectAccess } from './bots.tsx'
+import { available, BotAvatar, Bots, projectAccess } from './bots.tsx'
 import { Memories } from './memory.tsx'
 import { ModelPicker } from './model-picker.tsx'
 import { Telegram } from './telegram.tsx'
@@ -49,12 +50,11 @@ export type Tool =
 export type Dispatch = (command: Command) => Promise<boolean>
 export const tools = [
   { key: 'tasks', label: 'Tasks', icon: ListChecks },
-  { key: 'bots', label: 'Bots', icon: UsersRound },
+  { key: 'bots', label: 'Agent directory', icon: UsersRound },
   { key: 'memory', label: 'Memory', icon: Notebook },
   { key: 'approvals', label: 'Approvals', icon: ClipboardCheck },
   { key: 'search', label: 'Search apps', icon: FileSearch },
 ] as const
-const apps = { github: 'GitHub', notion: 'Notion', gmail: 'Gmail' }
 export const sourceLabel = { web: 'Piteser', slack: 'Slack', telegram: 'Telegram' }
 
 export function Empty({ icon, children }: { icon: ReactNode; children: ReactNode }) {
@@ -120,7 +120,10 @@ export function ApprovalCard({ item, state, dispatch }: Props & { item: Approval
       </p>
       {delegate && (
         <div className="rounded-xl bg-secondary px-3 py-2 text-sm">
-          <p className="font-semibold">{delegate.name}’s role</p>
+          <p className="flex items-center gap-2 font-semibold">
+            <BotAvatar id={delegate.id} name={delegate.name} className="size-6" />
+            {delegate.name}’s role
+          </p>
           <p className="mt-1 whitespace-pre-wrap text-muted-foreground">{delegate.role}</p>
           {item.status === 'pending' && state.specialistScopes?.[delegate.id] && (
             <p className="mt-2 text-xs">
@@ -320,7 +323,7 @@ function Settings({ state, appearance }: { state: Workspace; appearance: Appeara
           <p className="mt-2 text-sm leading-relaxed text-muted-foreground">
             Message the Slack bot directly to talk to Piteser. It can’t search your Slack workspace.
             {state.slackReplies &&
-              ' Invite Piteser to a channel to see new @mentions. Review requests and manage automatic replies in Activity.'}
+              ' Invite Piteser to a channel to see new @mentions. Review requests and manage automatic replies in Inbox.'}
           </p>
         )}
       </section>
@@ -336,7 +339,8 @@ function Settings({ state, appearance }: { state: Workspace; appearance: Appeara
         </p>
         <p className="mt-2 text-sm leading-relaxed text-muted-foreground">
           <strong>Specialists.</strong> Each bot receives its role and its own chat history.
-          Assigned work includes only the task title and the specialist’s role.
+          Assigned work includes the task title. Project agents can also receive matching evidence
+          from their configured repositories.
         </p>
         <p className="mt-2 text-sm leading-relaxed text-muted-foreground">
           Agents invited to the Board receive the post and relevant comments. Your chats, tasks and

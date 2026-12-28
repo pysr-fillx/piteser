@@ -1,4 +1,4 @@
-import { lazy, Suspense, useContext, useMemo, useState, type ReactNode } from 'react'
+import { lazy, Suspense, useContext, useMemo, useState } from 'react'
 import {
   Activity,
   ArrowRight,
@@ -16,12 +16,14 @@ import { describeAction, type Workspace } from '@piteser/core'
 import { Button, Panel } from '@piteser/ui'
 import { brief, itemTime, type BriefItem } from './brief.ts'
 import { BotAvatar } from './bots.tsx'
+import { AgentDiscussion } from './agent-discussion.tsx'
 import { OpenBoard } from './handoff.tsx'
 import {
   boardStatus,
   channelName,
+  inboxMentions,
   mentionStatus,
-  mentionSubject,
+  mentionPreview,
   researchTitle,
   senderKind,
   senderName,
@@ -33,17 +35,18 @@ import './briefing.css'
 
 const Markdown = lazy(() => import('./markdown.tsx'))
 
-type Props = {
+export type ReviewProps = {
   state: Workspace
-  now: Date
-  open: (key: Tool) => void
   dispatch: Dispatch
   select: (id: string) => void
   discuss: (text: string) => void
-  activity: () => void
-  composer: ReactNode
-  recent: ReactNode
 }
+
+type Props = ReviewProps &
+  (
+    | { mode: 'home'; split: boolean }
+    | { mode: 'inbox'; open: (key: Tool) => void; activity: () => void }
+  )
 
 const groups = { following: 'Following up', handled: 'Handled' }
 type Group = keyof typeof groups
@@ -69,7 +72,7 @@ function decision(item: BriefItem) {
             ? boardStatus(request)
             : mentionStatus(request),
       title: senderName(request) + ' · ' + senderKind[request.sender],
-      detail: mentionSubject(request),
+      detail: mentionPreview(request),
       prompt: undefined,
     }
   }
@@ -112,52 +115,59 @@ function reviewTitle(item: BriefItem) {
 
 function Decision({
   item,
-  now,
+  featured,
   review,
   discuss,
-}: Pick<Props, 'now' | 'discuss'> & { item: BriefItem; review: () => void }) {
+}: Pick<Props, 'discuss'> & { item: BriefItem; review: () => void; featured: boolean }) {
   const { source, reason, title, detail, prompt } = decision(item)
   const openBoard = useContext(OpenBoard)
   const bot = item.kind === 'task' && item.value.work?.bot
   const snippet = detail?.slice(0, 480).toWellFormed()
   return (
     <article className="brief-decision" aria-label={title}>
-      <button className="brief-source" onClick={review}>
-        {item.kind === 'mention' ? (
-          <AtSign className="size-4 text-fuchsia-700 dark:text-fuchsia-300" />
-        ) : bot ? (
-          <BotAvatar id={bot.id} name={bot.name} className="size-5 text-[11px]" />
-        ) : (
-          <ClipboardCheck className="size-4 text-muted-foreground" />
-        )}
-        <span className="truncate font-medium text-foreground">{source}</span>
-        <span className="shrink-0">{reason}</span>
-        <span className="brief-time ml-auto shrink-0 text-xs">
-          {timestamp(itemTime(item), now)}
-        </span>
-        <ChevronRight className="size-3.5" />
-      </button>
-      {item.kind === 'mention' ? (
-        <h2 className="flex items-center gap-2 text-lg leading-tight font-semibold tracking-[-.032em]">
-          <bdi className="truncate">{senderName(item.value)}</bdi>
-          <span className="shrink-0 rounded-full bg-secondary px-2 py-0.5 text-xs font-medium tracking-normal text-muted-foreground">
-            {senderKind[item.value.sender]}
+      <button className="block w-full text-left" onClick={review}>
+        <span className="brief-source">
+          {item.kind === 'mention' ? (
+            <AtSign className="size-4 text-fuchsia-700 dark:text-fuchsia-300" />
+          ) : bot ? (
+            <BotAvatar id={bot.id} name={bot.name} className="size-5 text-[11px]" />
+          ) : (
+            <ClipboardCheck className="size-4 text-muted-foreground" />
+          )}
+          <span className="truncate font-medium text-foreground">{source}</span>
+          <span className="shrink-0">{reason}</span>
+          <span className="brief-time ml-auto shrink-0 text-xs">
+            {timestamp(itemTime(item), new Date())}
           </span>
-        </h2>
-      ) : (
-        <h2 className="line-clamp-2 text-lg leading-tight font-semibold tracking-[-.032em]">
-          {title}
-        </h2>
-      )}
-      <p className="mt-1 line-clamp-2 text-[.9375rem] leading-snug">
-        {snippet && item.kind === 'task' && item.value.work?.report ? (
-          <Suspense fallback={snippet}>
-            <Markdown text={snippet} preview />
-          </Suspense>
+          <ChevronRight className="size-3.5" />
+        </span>
+        {item.kind === 'mention' ? (
+          <span className="flex items-center gap-2 text-lg leading-tight font-semibold tracking-[-.032em]">
+            <bdi className="truncate">{senderName(item.value)}</bdi>
+            <span className="shrink-0 rounded-full bg-secondary px-2 py-0.5 text-xs font-medium tracking-normal text-muted-foreground">
+              {senderKind[item.value.sender]}
+            </span>
+          </span>
         ) : (
-          snippet
+          <span className="line-clamp-2 text-lg leading-tight font-semibold tracking-[-.032em]">
+            {title}
+          </span>
         )}
-      </p>
+        <span className="mt-1 line-clamp-2 text-[.9375rem] leading-snug">
+          {snippet && item.kind === 'task' && item.value.work?.report ? (
+            <Suspense fallback={snippet}>
+              <Markdown text={snippet} preview />
+            </Suspense>
+          ) : (
+            snippet
+          )}
+        </span>
+      </button>
+      {featured && item.kind === 'mention' && item.value.delegated && (
+        <div className="mt-3">
+          <AgentDiscussion id={'brief-' + item.value.id} />
+        </div>
+      )}
       <div className="mt-2 flex flex-wrap items-center gap-x-2">
         <button className="brief-review" onClick={review}>
           <span>
@@ -210,7 +220,7 @@ function workSummary(item: BriefItem) {
     return {
       finished: item.value.status === 'sent' || item.value.status === 'dismissed',
       owner: 'Slack · ' + channelName(item.value),
-      title: mentionSubject(item.value),
+      title: mentionPreview(item.value),
     }
   if (item.kind === 'task')
     return {
@@ -260,103 +270,87 @@ function findItem(state: Workspace, selected: Selection): BriefItem | undefined 
   }
 }
 
-export function Briefing({
-  state,
-  dispatch,
-  now,
-  open,
-  select,
-  discuss,
-  composer,
-  recent,
-  activity,
-}: Props) {
-  const summary = useMemo(() => brief(state), [state])
-  const { decisions, latest, following } = summary
-  const label = latest && 'source' in latest ? sourceLabel[latest.source] : 'Slack'
+export function Briefing(props: Props) {
+  const { state, dispatch, select, discuss } = props
+  const inbox = useMemo(() => ({ ...state, slackRequests: inboxMentions(state) }), [state])
+  const summary = useMemo(() => brief(inbox), [inbox])
+  const { decisions, latest } = summary
   const subject =
     latest &&
     ('source' in latest
       ? latest.latestPrompt || latest.title
       : channelName(latest) + ' · ' + mentionStatus(latest))
-  const tracked = decisions.length + following.length
-  const [all, expand] = useState(false)
   const [group, show] = useState<Group | null>(null)
   const [current, inspect] = useState<Selection | null>(null)
-  const hour = now.getHours()
-  const greeting = hour < 12 ? 'Good morning.' : hour < 18 ? 'Good afternoon.' : 'Good evening.'
   const choose = (item: BriefItem) => inspect({ kind: item.kind, id: item.value.id })
   const close = () => {
     inspect(null)
     show(null)
   }
-  const selected = current && findItem(state, current)
+  const selected = current && findItem(inbox, current)
   const sourceId = selected?.kind === 'approval' && selected.value.threadId
   const source = sourceId && state.threads.find((thread) => thread.id === sourceId)
+  const featured = props.mode === 'home'
+  const cards = featured ? (props.split ? [] : decisions.slice(0, 1)) : decisions
   return (
-    <section aria-label="Private briefing" className="briefing">
-      <div className="brief-stage">
-        <div className="brief-feed">
-          <div className="brief-greeting">
-            <h1>{greeting}</h1>
-            <p className="mt-1.5 text-sm text-muted-foreground" role="status">
-              {!tracked && 'What would you like me to take on?'}
-              {following.length > 0 &&
-                'I’m tracking ' + tracked + (tracked === 1 ? ' item. ' : ' items. ')}
-              {decisions.length > 0 && (
-                <strong className="font-medium text-foreground">
-                  {decisions.length === 1
-                    ? 'One decision needs you.'
-                    : decisions.length + ' decisions need you.'}
-                </strong>
-              )}
-            </p>
-          </div>
-          {latest && (
-            <button
-              className="brief-activity"
-              aria-label="Channel activity"
-              aria-description={label + ' · ' + subject}
-              onClick={activity}
-            >
-              <span className="grid size-8 shrink-0 place-items-center rounded-full">
-                <MessagesSquare className="size-4" />
-              </span>
-              <span className="min-w-0 flex-1">
-                <span className="block truncate text-sm font-medium">{label} activity</span>
-                <span className="block truncate text-xs">{subject}</span>
-              </span>
-              <span className="brief-time text-xs tabular-nums">
-                {timestamp(latest.updatedAt, now)}
-              </span>
-              <ChevronRight className="size-4" />
-            </button>
+    <>
+      {props.mode === 'inbox' && (
+        <button
+          className="brief-group-title border-b"
+          aria-label="Channel activity"
+          aria-description={subject}
+          onClick={props.activity}
+        >
+          <MessagesSquare className="size-4 text-muted-foreground" />
+          <span className="min-w-0 flex-1">
+            <span className="block">Channel activity</span>
+            <span className="block truncate text-xs font-normal text-muted-foreground">
+              {subject || 'Slack and Telegram history'}
+            </span>
+          </span>
+          <ChevronRight className="size-4 text-muted-foreground" />
+        </button>
+      )}
+      {featured && !cards.length ? (
+        <div className="flex min-h-full flex-col items-center justify-center gap-4 py-4 text-center">
+          <BotAvatar id="piteser" name="Piteser" className="hero-orb size-14" />
+          <h2 className="text-2xl font-semibold tracking-tight">What can I take on?</h2>
+        </div>
+      ) : (
+        <div className={featured ? 'py-3' : 'divide-y'}>
+          {featured && (
+            <div className="flex items-center gap-2 pt-1 text-sm">
+              <BotAvatar id="piteser" name="Piteser" className="size-7" />
+              <strong>Piteser</strong>
+              <span className="text-xs text-muted-foreground">Private</span>
+            </div>
           )}
-          {(all ? decisions : decisions.slice(0, 2)).map((item) => (
+          {cards.map((item) => (
             <Decision
               key={item.kind + item.value.id}
               item={item}
-              now={now}
+              featured={featured}
               review={() => choose(item)}
               discuss={discuss}
             />
           ))}
-          {decisions.length > 2 && (
-            <Button
-              className="h-11 w-full"
-              variant="ghost"
-              aria-expanded={all}
-              onClick={() => expand(!all)}
-            >
-              {all ? 'Show fewer decisions' : 'Show all ' + decisions.length + ' decisions'}
-            </Button>
-          )}
-          {recent}
         </div>
-        <aside className="brief-rail" aria-label="Work status">
-          {(['following', 'handled'] as const).map((name) => (
-            <div className="brief-group" key={name}>
+      )}
+      {props.mode === 'inbox' && (
+        <>
+          {!decisions.length && (
+            <p
+              role="status"
+              className="flex min-h-20 items-center gap-2 text-sm text-muted-foreground"
+            >
+              <CheckCheck className="size-4 text-emerald-700 dark:text-emerald-300" />
+              Nothing needs your review.
+            </p>
+          )}
+          <div className="divide-y border-t">
+            {(['following', 'handled'] as const).map((name) => (
               <button
+                key={name}
                 aria-label={groups[name]}
                 aria-description={String(summary[name].length)}
                 className="brief-group-title"
@@ -368,26 +362,15 @@ export function Briefing({
                   <CheckCheck className="size-4 text-emerald-700 dark:text-emerald-300" />
                 )}
                 {groups[name]}
-                <span className="text-muted-foreground tabular-nums">{summary[name].length}</span>
-                <ChevronRight className="brief-chevron size-3.5 text-muted-foreground" />
+                <span className="ml-auto text-sm text-muted-foreground tabular-nums">
+                  {summary[name].length}
+                </span>
+                <ChevronRight className="size-4 text-muted-foreground" />
               </button>
-              <div className="brief-samples">
-                {summary[name].slice(0, 3).map((item) => (
-                  <WorkRow key={item.kind + item.value.id} item={item} show={() => choose(item)} />
-                ))}
-                {!summary[name].length && (
-                  <p className="pb-3 text-[.8125rem] text-muted-foreground">
-                    {name === 'following'
-                      ? 'No work in progress.'
-                      : 'Completed work will appear here.'}
-                  </p>
-                )}
-              </div>
-            </div>
-          ))}
-        </aside>
-        <div className="brief-dock composer-wrap">{composer}</div>
-      </div>
+            ))}
+          </div>
+        </>
+      )}
       {current ? (
         <Panel title={selected ? reviewTitle(selected) : 'Work details'} close={close}>
           {group && (
@@ -425,6 +408,7 @@ export function Briefing({
           )}
         </Panel>
       ) : (
+        props.mode === 'inbox' &&
         group && (
           <Panel title={groups[group]} close={close}>
             {summary[group].length ? (
@@ -446,7 +430,7 @@ export function Briefing({
                 className="h-11 grow"
                 onClick={() => {
                   close()
-                  open('tasks')
+                  props.open('tasks')
                 }}
               >
                 Tasks
@@ -456,7 +440,7 @@ export function Briefing({
                 className="h-11 grow"
                 onClick={() => {
                   close()
-                  open('approvals')
+                  props.open('approvals')
                 }}
               >
                 Approvals
@@ -465,6 +449,6 @@ export function Briefing({
           </Panel>
         )
       )}
-    </section>
+    </>
   )
 }
