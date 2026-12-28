@@ -1,6 +1,6 @@
 import { z } from 'zod'
 import { attachmentIds, attachments } from './attachments.ts'
-import { id, model } from './contracts.ts'
+import { bot, id, model } from './contracts.ts'
 
 const text = (limit: number) => z.string().trim().min(1).max(limit)
 const title = text(200)
@@ -18,6 +18,14 @@ const participants = z
     'Choose a different name for each participant.',
   )
 const progress = z.int().min(0).max(6)
+const delegation = z.object({
+  specialists: z
+    .array(bot)
+    .min(1)
+    .max(3)
+    .refine((team) => new Set(team.map((member) => member.id)).size === team.length),
+  coordinator: bot,
+})
 
 // A missing author means the owner. Persist a snapshot of the participant
 // so that a later change in providers or personas cannot reattribute a reply.
@@ -31,12 +39,14 @@ export const boardComment = z
     vote,
     author: participant.optional(),
     runId: id.optional(),
+    boardRole: z.enum(['specialist', 'coordinator']).optional(),
   })
   .refine((value) => value.body || value.attachments, 'Write a reply or attach a file.')
 export const discussionRun = z.object({
   id,
   status: z.enum(['running', 'stopping', 'completed', 'cancelled', 'failed']),
   participants,
+  delegation: delegation.optional(),
   rounds,
   total: progress.min(1),
   completed: progress,
@@ -88,6 +98,12 @@ export const discussionCommand = z.discriminatedUnion('type', [
     parentId: id.optional(),
     participants,
     rounds: rounds.optional(),
+  }),
+  z.strictObject({
+    type: z.literal('discussion.delegate'),
+    id,
+    ...delegation.shape,
+    create: z.strictObject({ title, body: text(12000) }).optional(),
   }),
   z.object({ type: z.literal('discussion.stop'), id }),
   z.object({ type: z.literal('discussion.delete'), id }),

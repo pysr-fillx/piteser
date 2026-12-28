@@ -16,6 +16,7 @@ import { CopyButton } from './copy-button.tsx'
 import { ios } from './device.ts'
 import { Loading, Orb } from './welcome.tsx'
 import { BotAvatar, coordinator } from './bots.tsx'
+import { Handoff } from './handoff.tsx'
 import { MemoryReceipt } from './memory.tsx'
 import { Attachments, FileButton, SelectedFiles, type FileDraft } from './attachments.tsx'
 import './conversation.css'
@@ -427,6 +428,9 @@ export function Conversation({
                           <Markdown text={turn.reply} streaming={streaming} />
                         </Suspense>
                       </div>
+                      {turn.boardDraft && botId === coordinator && (
+                        <Handoff state={state} dispatch={dispatch} draft={turn.boardDraft} />
+                      )}
                       {botId === coordinator && state.automaticMemory !== undefined && receipt && (
                         <div className="-ml-3 flex flex-wrap items-center">
                           <MemoryReceipt turnId={turn.id} items={receipt} dispatch={dispatch} />

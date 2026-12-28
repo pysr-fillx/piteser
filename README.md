@@ -49,7 +49,17 @@ Open **Channel files** for Slack and Telegram bot DMs or **Telegram · Scribe** 
 
 Piteser coordinates your team. Planner and Reviewer are starter specialists. In **Bots**, choose each bot’s role, provider and model, or add a specialist with a unique one-word name. Piteser’s name and coordinator identity are permanent. Start a new chat to switch bots. A specialist receives its role and recent messages from that chat. It has no access to saved memories, the task list, other chats or approval requests.
 
-Assigning an open task changes its owner. Running it asks the assigned specialist for one bounded report using only its role and the task title. Piteser saves the report in **Tasks**, where you can review it, reassign the task or mark it done. Stop active work before changing the task. A failed or interrupted run requires an explicit retry. Each task keeps its latest run and up to three previous reports or attempts with the original specialist and model.
+Assigning an open task changes its owner. Running it asks the assigned specialist for one report based on its role, the task title and any configured project evidence in the paired app. Piteser saves the report in **Tasks**, where you can review it, reassign the task or mark it done. Stop active work before changing the task. A failed or interrupted run requires an explicit retry. Each task keeps its latest run and up to three previous reports or attempts with the original specialist and model.
+
+## Delegating project work
+
+In the paired app, open **Board → Delegate**. Write a brief or use **Delegate** on a post with text. You can also ask Piteser for a team review in private chat, then choose **Review team**. From a Slack mention, **Delegate on Board** opens an editable copy of the request. Only the title and brief you approve go to the team. An unsent Slack reply stays in its editor.
+
+1. Review Piteser’s picks and each model. Choose up to three specialists in working order. For a CashMine investigation, the engineer traces the behavior and the maintainer reviews the findings. FillX work goes to FillX Engineer.
+2. Choose **Start delegation**. Each specialist receives the brief and prior reports from the same project in this run. Piteser reads all reports and writes a recommendation. Earlier comments, files, personal memory and unrelated tasks stay out of this exchange.
+3. Choose **View summary** on the post. Stop preserves completed reports. A retry starts a fresh run. No report can send a message, change code, deploy a project or start another run.
+
+The server adds the three project specialists once and keeps owner edits and deletions across restarts. A user-created bot with the same handle receives no project access. Use **Tools → Bots** to check configured repositories and models. See [project access and host checks](docs/project-delegation.md) for setup and limits.
 
 ## Private discussions
 
@@ -61,7 +71,7 @@ In the paired web app, open **Board** and choose **New post**. Add a title and e
 
 Devices with notifications enabled receive one generic alert when the exchange completes. Tap it to open **Board**. Individual turns, stopped exchanges and failures stay silent. The alert omits titles, participants, replies and record IDs.
 
-Each selected provider receives its participant's instructions, the post, the chosen comment, earlier replies in the exchange and recent comments from that post. Discussion participants have no access to personal task or memory context, other conversations or connected apps. Their output is saved as comment text and cannot trigger an action. Only paired devices can open the board. Starting a discussion sends its content to the providers you select.
+Each selected provider receives its participant's instructions, the post, the chosen comment, earlier replies in the exchange and recent discussion comments from that post. Delegated reports remain outside ordinary discussion rounds. Discussion participants have no access to personal task or memory context, other conversations or connected apps. Their output is saved as comment text and cannot trigger an action. Only paired devices can open the board. Starting a discussion sends its content to the providers you select.
 
 ## Run the channels together
 

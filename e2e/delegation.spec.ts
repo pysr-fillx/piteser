@@ -1,0 +1,122 @@
+import { expect, test as base, type Page } from '@playwright/test'
+import { serve, type Fixture } from './fixture.ts'
+
+const test = base.extend<{ app: Fixture }>({ app: serve })
+const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true })
+const report = (page: Page, author: string) =>
+  page.getByRole('article', { name: 'Comment by ' + author, exact: true })
+
+test.beforeEach(async ({ page, app }) => {
+  await app.restart({ specialists: true })
+  await page.setViewportSize({ width: 402, height: 874 })
+  await page.addInitScript(() => {
+    Object.defineProperties(navigator, {
+      standalone: { value: true },
+      platform: { value: 'MacIntel' },
+      maxTouchPoints: { value: 5 },
+    })
+  })
+  await page.goto(app.origin)
+  await page.getByLabel('One-time code').fill(app.code())
+  await button(page, 'Connect device').click()
+  await page.getByRole('button', { name: /Not now|Continue/ }).click()
+  await page.evaluate(async () => {
+    await navigator.serviceWorker.ready
+  })
+  await button(page, 'Board').click()
+})
+
+test('Piteser suggests a team, runs the approved brief and saves the summary on the Board', async ({
+  page,
+  app,
+}) => {
+  await button(page, 'Delegate').click()
+  const start = button(page, 'Start delegation')
+  await expect(start).toBeDisabled()
+  const title = 'CashMine weekly analytics'
+  const body = 'Find the sender and review the migration risks.'
+  await page.getByLabel('Title', { exact: true }).fill(title)
+  await page.getByLabel('Brief', { exact: true }).fill(body)
+  const engineer = button(page, 'CashMine Engineer')
+  const maintainer = button(page, 'CashMine Maintainer')
+  const fillx = button(page, 'FillX Engineer')
+  await expect(engineer).toHaveAttribute('aria-pressed', 'true')
+  await expect(maintainer).toHaveAttribute('aria-pressed', 'true')
+  await expect(fillx).toHaveAttribute('aria-pressed', 'false')
+  await expect(engineer).toContainText('Cashmine-ai/cashmine')
+  await expect(engineer).toContainText('AWS read-only')
+  await expect(maintainer).not.toContainText('AWS')
+  await fillx.click()
+  await expect(button(page, 'Planner')).toBeDisabled()
+  await expect(engineer).toContainText('AWS off for mixed teams')
+  await button(page, 'Use Piteser’s picks').click()
+  await expect(fillx).toHaveAttribute('aria-pressed', 'false')
+  const dispatch = page.waitForRequest(app.origin + '/api/commands')
+  await start.click()
+  expect((await dispatch).postDataJSON().command).toMatchObject({
+    type: 'discussion.delegate',
+    create: { title, body },
+    specialists: [{ id: 'cashmine-engineer' }, { id: 'cashmine-maintainer' }],
+    coordinator: { id: 'piteser' },
+  })
+  await expect(page.getByText('Summary ready')).toBeVisible()
+  await expect(report(page, 'CashMine Engineer')).toContainText('Specialist report')
+  await expect(report(page, 'CashMine Maintainer')).toContainText('builds on CashMine Engineer')
+  await expect(button(page, 'Ask agents to reply')).toHaveCount(0)
+  await page.reload()
+  await button(page, 'View summary').click()
+  await expect(report(page, 'Piteser')).toBeFocused()
+  await expect(report(page, 'Piteser')).toContainText('builds on CashMine Maintainer')
+  await expect(button(page, 'Discuss post with agents')).toBeEnabled()
+})
+
+test('delegate an existing post across Duo rotations and stop a running specialist', async ({
+  page,
+  app,
+}) => {
+  await page.setViewportSize({ width: 320, height: 568 })
+  await expect(button(page, 'Delegate')).toBeInViewport({ ratio: 1 })
+  await button(page, 'New post').click()
+  await page.getByLabel('Title', { exact: true }).fill('Pause meeting plan')
+  await page.getByLabel('Post body').fill('Review the FillX release checklist.')
+  await button(page, 'Publish post').click()
+  await expect(button(page, 'Back to Board')).toBeVisible()
+  await button(page, 'Delegate').click()
+  const start = button(page, 'Start delegation')
+  const engineer = button(page, 'FillX Engineer')
+  await expect(engineer).toHaveAttribute('aria-pressed', 'true')
+  await expect(engineer).toContainText('FillX-io/fillx_backend')
+  await engineer.click()
+  await expect(start).toBeDisabled()
+  await engineer.click()
+  const reviewer = button(page, 'Reviewer')
+  await reviewer.click()
+  for (const [width, height] of [
+    [466, 678],
+    [951, 503],
+    [669, 951],
+  ] as const) {
+    await page.setViewportSize({ width, height })
+    await expect(start).toBeInViewport({ ratio: 1 })
+    await expect(engineer).toHaveAttribute('aria-pressed', 'true')
+    expect(await page.getByRole('dialog').evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(
+      true,
+    )
+  }
+  const dispatch = page.waitForRequest(app.origin + '/api/commands')
+  await start.click()
+  const command = (await dispatch).postDataJSON().command
+  expect(command).toMatchObject({
+    type: 'discussion.delegate',
+    specialists: [{ id: 'fillx-engineer' }, { id: 'reviewer' }],
+  })
+  expect(command).not.toHaveProperty('create')
+  await expect(page.getByText('FillX Engineer is working…')).toBeVisible()
+  await expect(button(page, 'Delegate')).toBeDisabled()
+  await button(page, 'Stop delegation').click()
+  await expect(page.getByText('Delegation stopped')).toBeVisible()
+  await button(page, 'Restart').click()
+  await expect(page.getByRole('dialog', { name: 'Delegate work' })).toBeVisible()
+  await expect(engineer).toHaveAttribute('aria-pressed', 'true')
+  await expect(reviewer).toHaveAttribute('aria-pressed', 'true')
+})

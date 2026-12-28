@@ -53,8 +53,10 @@ export function Invite({
     )
   const suggestions = team.filter(available)
   const route = state.providers.find((r) => r.available)
-  const [people, set] = useState<Participant[]>(
-    () => post.run?.participants ?? suggestions.slice(0, 2).map(snapshot),
+  const [people, set] = useState<Participant[]>(() =>
+    post.run && !post.run.delegation
+      ? post.run.participants
+      : suggestions.slice(0, 2).map(snapshot),
   )
   const [rounds, setRounds] = useState<1 | 2>(post.run?.rounds ?? 1)
   const [edit, setEdit] = useState(-1)
@@ -122,8 +124,8 @@ export function Invite({
         </blockquote>
       )}
       <p className="mb-3 text-sm leading-relaxed text-muted-foreground">
-        Agents take turns reading this post and earlier comments. Your tasks, memories and chats
-        stay private.
+        Agents take turns reading this post and earlier discussion comments. Delegated reports,
+        tasks, memories and chats stay private. Use Delegate for project access.
       </p>
       {files && (
         <div className="mb-3 space-y-2">

@@ -1,7 +1,10 @@
+import { randomUUID } from 'node:crypto'
 import {
   ask,
   command,
   describeAction,
+  botLabel,
+  specialistProject,
   id,
   type Approval,
   type Ask,
@@ -27,10 +30,29 @@ export { AgentError, Store, type DomainEvent, type Notice } from './store.ts'
 export { connectors, type Connectors } from './connectors.ts'
 export { projectResearch, type ResearchSource } from './research.ts'
 export { taskReport } from './work.ts'
+export { specialistContext, type SpecialistContext } from './specialist-context.ts'
 
 export type Models = {
   providers: () => ProviderInfo[]
   generate: (context: ChatContext, signal: AbortSignal) => AsyncIterable<string>
+}
+
+// Query only on trusted project turns. Keep raw connector inputs out of the
+// model adapter, especially when a preceding board reply mentions AWS.
+function withProjects(models: Models, projects: Connectors['specialists']): Models {
+  if (!projects) return models
+  return {
+    providers: () => models.providers(),
+    async *generate({ projectQuery, allowAws, ...context }, signal) {
+      const bot = context.bot
+      if (projectQuery && bot && !bot.coordinator && specialistProject(bot.id)) {
+        signal.throwIfAborted()
+        context.projectContext = await projects.read(bot.id, projectQuery, signal, allowAws ?? true)
+        signal.throwIfAborted()
+      }
+      yield* models.generate(context, signal)
+    },
+  }
 }
 
 const runKey = (source: Source, runId: string) => source + ':' + runId
@@ -58,13 +80,13 @@ export class Agent {
     store.acquireRuntime()
     this.store = store
     this.files = store.files
-    this.models = models
+    this.models = withProjects(models, services.specialists)
     this.services = services
     this.channels = { slack: channels.slack, telegram: channels.telegram }
     this.slackInbox = new SlackInbox(store, this.shutdown.signal, services.research)
     this.memories = new PersonalMemory(store)
-    this.board = new DiscussionBoard(store, models, this.shutdown.signal)
-    this.team = new Team(store, models, this.shutdown.signal)
+    this.board = new DiscussionBoard(store, this.models, this.shutdown.signal)
+    this.team = new Team(store, this.models, this.shutdown.signal, Boolean(services.specialists))
     // A terminated process cannot confirm a partially completed action.
     for (const approval of store.list('approval')) {
       if (approval.status === 'running')
@@ -95,6 +117,7 @@ export class Agent {
     return {
       revision: this.store.revision,
       bots: this.team.list(),
+      ...(this.services.specialists ? { specialistScopes: this.services.specialists.scopes } : {}),
       tasks: this.store.list('task'),
       memories: this.store.list('memory'),
       automaticMemory: this.memories.automatic,
@@ -133,6 +156,15 @@ export class Agent {
         if (source !== 'web' || !session)
           throw new AgentError('Review Slack mentions in the paired app.', 403)
         return this.slackInbox.dispatch(key, cmd)
+      case 'discussion.delegate':
+        if (source !== 'web' || !session)
+          throw new AgentError('Review the team in the paired app.', 403)
+        return this.board.dispatch(
+          key,
+          cmd,
+          this.running.size + this.team.assignments.running,
+          session,
+        )
       case 'discussion.create':
       case 'discussion.comment':
       case 'discussion.vote':
@@ -336,6 +368,7 @@ export class Agent {
           : undefined
       const context: ChatContext = {
         bot,
+        ...(!bot.coordinator && source === 'web' && session ? { projectQuery: prompt } : {}),
         ...(files
           ? { attachments: this.files.forModel(files.attachments, 'thread', threadId) }
           : {}),
@@ -349,6 +382,7 @@ export class Agent {
         tasks: tasks.map((t) => t.title),
       }
       if (bot.coordinator) {
+        if (source === 'web' && session && thread.source === 'web') context.canSuggestBoard = true
         context.capabilities = { ...this.channels, search }
         context.specialists = specialists.map(({ id, name, role }) => ({ id, name, role }))
         context.taskOwners = tasks.map((task) => ({
@@ -377,7 +411,20 @@ export class Agent {
       if (!output.trim()) throw new Error('Empty response')
       const suggestion = bot.coordinator ? parseProposal(output) : undefined
       let approval: Approval | undefined
-      if (suggestion?.kind === 'delegate') {
+      let boardDraft: Turn['boardDraft']
+      if (suggestion?.kind === 'board') {
+        const { specialistIds, title, body } = suggestion
+        const selected = specialistIds.map((id) => specialists.find((b) => b.id === id))
+        if (!context.canSuggestBoard)
+          output = 'Use Board in the paired app to review a team assignment.'
+        else if (selected.every((b) => b !== undefined)) {
+          boardDraft = { id: randomUUID(), specialistIds, title, body }
+          output =
+            'I suggest ' +
+            selected.map(botLabel).join(' and ') +
+            ' for this. Review the brief and team before I start.'
+        } else output = 'A suggested specialist is unavailable. Choose the team in Board.'
+      } else if (suggestion?.kind === 'delegate') {
         const target = specialists.find((b) => b.id === suggestion.botId)
         if (target)
           approval = propose(
@@ -399,6 +446,7 @@ export class Agent {
         reply,
         memoryReviewable: source === 'web' && !suggestion && learn?.review?.() === true,
         ...(approval ? { approvalId: approval.id } : {}),
+        ...(boardDraft ? { boardDraft } : {}),
         ...(learned ? { learnedMemoryIds: [learned.memory.id] } : {}),
       }
       const facts: DomainEvent[] = [{ type: 'run.completed', thread: finish(thread, completed) }]

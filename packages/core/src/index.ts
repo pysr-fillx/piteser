@@ -31,3 +31,4 @@ export const command = z.discriminatedUnion('type', [
 ])
 export const request = z.object({ requestId: id, command })
 export type Command = z.infer<typeof command>
+export * from './specialists.ts'

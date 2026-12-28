@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto'
+import { projectSpecialists } from '@piteser/core'
 import type { Approval, Bot, ProviderInfo, Source, Task, TeamCommand } from '@piteser/core'
 import type { Models } from './index.ts'
 import { AgentError, type DomainEvent, type Store } from './store.ts'
@@ -55,10 +56,25 @@ export class Team {
   private readonly models: Models
   readonly assignments: Assignments
 
-  constructor(store: Store, models: Models, shutdown: AbortSignal) {
+  constructor(store: Store, models: Models, shutdown: AbortSignal, enableProjects = false) {
     this.store = store
     this.models = models
-    store.seedBots(defaults(models.providers()))
+    const initial = defaults(models.providers())
+    store.seedBots(initial)
+    if (enableProjects) {
+      // Upgrade existing teams without taking over a matching user-created
+      // handle. The journal receipt survives edits, deletion and restarts.
+      const saved = this.list()
+      const { provider, model } = initial[0]!
+      for (const { id, name, role } of projectSpecialists) {
+        const key = 'specialist.install:' + id
+        if (saved.length >= 24 || store.has(key)) continue
+        if (saved.some((b) => b.id === id || normalize(b.name) === normalize(name))) continue
+        const bot = { id, name, role, provider, model, coordinator: false }
+        store.commit(key, { type: 'bot.created', bot })
+        saved.push(bot)
+      }
+    }
     this.assignments = new Assignments(store, models, shutdown)
   }
 

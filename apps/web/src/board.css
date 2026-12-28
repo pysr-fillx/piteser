@@ -45,6 +45,14 @@
     gap: 4px;
   }
 }
+@container (max-width: 365px) {
+  .board-header > button {
+    padding-inline: 12px;
+  }
+  .board-header > button > svg {
+    display: none;
+  }
+}
 :root[data-low-height] .board-form textarea {
   height: 64px;
 }

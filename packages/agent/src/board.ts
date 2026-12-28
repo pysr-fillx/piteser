@@ -1,20 +1,51 @@
 import { randomUUID } from 'node:crypto'
-import type {
-  BoardComment,
-  ChatContext,
-  Discussion,
-  DiscussionCommand,
-  DiscussionRun,
+import { isDeepStrictEqual } from 'node:util'
+import {
+  botLabel,
+  specialistProject,
+  type BoardComment,
+  type Bot,
+  type ChatContext,
+  type Discussion,
+  type DiscussionCommand,
+  type DiscussionRun,
 } from '@piteser/core'
 import type { Models } from './index.ts'
 import { checkSupport } from './files.ts'
-import { AgentError, type Store } from './store.ts'
+import { AgentError, type DomainEvent, type Store } from './store.ts'
 
 type Active = { id: string; controller: AbortController }
+type Plan = Pick<DiscussionRun, 'participants' | 'rounds' | 'parentId' | 'delegation'>
+type Start = Extract<DiscussionCommand, { type: 'discussion.delegate' | 'discussion.start' }>
+
+function newPost(
+  id: string,
+  { title, body }: Pick<Discussion, 'title' | 'body'>,
+  now: number,
+  attachments?: Discussion['attachments'],
+): Discussion {
+  return {
+    id,
+    title,
+    body,
+    ...(attachments ? { attachments } : {}),
+    preview: (body || attachments?.[0]?.name || '')
+      .replace(/\s+/g, ' ')
+      .slice(0, 180)
+      .toWellFormed(),
+    createdAt: now,
+    updatedAt: now,
+    vote: 0,
+    commentCount: 0,
+    comments: [],
+    running: false,
+  }
+}
 
 // A reply invitation shares only the chosen comment's files. The rest of
-// the thread remains text-only, including any earlier attached documents.
-function selectedFiles(post: Discussion, parentId?: string) {
+// the thread remains text-only. A delegation shares the written brief only.
+function selectedFiles(post: Discussion, { parentId, delegation }: Plan) {
+  if (delegation) return
   return parentId
     ? post.comments.find((item) => item.id === parentId)?.attachments
     : post.attachments
@@ -44,28 +75,28 @@ function append(post: Discussion, comment: BoardComment): Discussion {
   }
 }
 
-// A participant gets only this post, its chosen parent, the exchange so far
-// and recent comments. Keep the selected parent even on a busy discussion.
-function context(
-  post: Discussion,
-  run: DiscussionRun,
-  index: number,
-  parentId?: string,
-): ChatContext {
+// Keep each project's reports inside its own delegation, including when
+// someone invites a freeform participant to the same post later on.
+function context(post: Discussion, run: DiscussionRun, index: number) {
   const { name, role, provider, model } = run.participants[index % run.participants.length]!
-  const comments = post.comments.flatMap((item, i) => {
-    const related = item.runId === run.id || item.id === run.parentId
-    if (!related && i < post.comments.length - 16) return []
-    return [
-      {
-        id: item.id,
-        parentId: item.parentId,
-        author: item.author?.name ?? 'Owner',
-        body: related ? item.body : item.body.slice(0, 1200),
-      },
-    ]
-  })
-  return {
+  const { delegation } = run
+  const specialist = delegation?.specialists[index]
+  const project = specialist && specialistProject(specialist.id)
+  // Delegated replies are append-only and always committed in team order.
+  // The coordinator alone can read reports across project boundaries.
+  const replies = post.comments.filter((item) => item.runId === run.id)
+  const visible =
+    delegation && specialist
+      ? replies.filter((_, i) => specialistProject(delegation.specialists[i]!.id) === project)
+      : replies
+  const parentId = visible.at(-1)?.id ?? run.parentId
+  const related = (item: BoardComment) => item.runId === run.id || item.id === run.parentId
+  const shared = delegation
+    ? visible
+    : post.comments.filter(
+        (item, i) => !item.boardRole && (related(item) || i >= post.comments.length - 16),
+      )
+  const input: ChatContext = {
     threadId: 'discussion:' + run.id,
     runId: run.id + ':' + index,
     discussion: { name, role },
@@ -75,10 +106,25 @@ function context(
     memories: [],
     prompt: JSON.stringify({
       post: { id: post.id, author: 'Owner', title: post.title, body: post.body },
-      comments,
+      comments: shared.map((item) => ({
+        id: item.id,
+        parentId: item.parentId,
+        author: item.author?.name ?? 'Owner',
+        body: related(item) ? item.body : item.body.slice(0, 1200),
+      })),
       replyTo: parentId ?? 'post',
     }),
   }
+  if (delegation) {
+    input.bot = specialist ?? delegation.coordinator
+    input.boardRole = specialist ? 'specialist' : 'coordinator'
+    if (specialist) {
+      input.projectQuery = post.title + '\n' + post.body
+      input.allowAws =
+        !!project && delegation.specialists.every((bot) => specialistProject(bot.id) === project)
+    }
+  }
+  return { input, parentId }
 }
 
 export class DiscussionBoard {
@@ -126,34 +172,52 @@ export class DiscussionBoard {
     return this.active.size
   }
 
+  private recipient(expected: Bot, coordinator: boolean) {
+    const bot = this.store.read('bot', expected.id)
+    if (!bot || bot.coordinator !== coordinator || !isDeepStrictEqual(bot, expected))
+      throw new AgentError('The team changed. Review the delegation again.', 409)
+    return bot
+  }
+
+  private plan(post: Discussion, cmd: Start): Plan {
+    if (cmd.type === 'discussion.start') {
+      if (cmd.parentId && post.comments.find((item) => item.id === cmd.parentId)?.boardRole)
+        throw new AgentError('Start a new delegation to involve other agents.', 409)
+      return { participants: cmd.participants, parentId: cmd.parentId, rounds: cmd.rounds ?? 1 }
+    }
+    if (!post.body) throw new AgentError('Add a written brief before delegating.', 422)
+    const specialists = cmd.specialists.map((bot) => this.recipient(bot, false))
+    const coordinator = this.recipient(cmd.coordinator, true)
+    const participants = [...specialists, coordinator].map((bot) => ({
+      name: botLabel(bot),
+      role: bot.role,
+      provider: bot.provider,
+      model: bot.model,
+    }))
+    const names = participants.map(({ name }) => name.normalize('NFKC').toLowerCase())
+    if (new Set(names).size !== names.length)
+      throw new AgentError('Choose a distinct name for each agent.', 409)
+    return { participants, rounds: 1, delegation: { specialists, coordinator } }
+  }
+
   dispatch(key: string, cmd: DiscussionCommand, runningChats: number, session?: string) {
-    const post = this.store.read('discussion', cmd.id)
+    if (cmd.type === 'discussion.delegate' && !session)
+      throw new AgentError('Use your paired app to delegate work.', 403)
+    const existing = this.store.read('discussion', cmd.id)
     const now = Date.now()
     if (cmd.type === 'discussion.create') {
-      if (post) throw new AgentError('That discussion already exists.', 409)
+      if (existing) throw new AgentError('That discussion already exists.', 409)
       const files = this.store.files.prepare(cmd.attachmentIds, session)
       this.store.commit(key, {
         type: 'discussion.created',
         files,
-        discussion: {
-          id: cmd.id,
-          title: cmd.title,
-          body: cmd.body,
-          ...(files ? { attachments: files.attachments } : {}),
-          preview: (cmd.body || files?.attachments[0]?.name || '')
-            .replace(/\s+/g, ' ')
-            .slice(0, 180)
-            .toWellFormed(),
-          createdAt: now,
-          updatedAt: now,
-          vote: 0,
-          commentCount: 0,
-          comments: [],
-          running: false,
-        },
+        discussion: newPost(cmd.id, cmd, now, files?.attachments),
       })
       return 'Discussion posted.'
     }
+    const create = cmd.type === 'discussion.delegate' ? cmd.create : undefined
+    if (create && existing) throw new AgentError('That discussion already exists.', 409)
+    const post = create ? newPost(cmd.id, create, now) : existing
     if (!post) throw new AgentError('Discussion not found.', 404)
 
     switch (cmd.type) {
@@ -192,18 +256,19 @@ export class DiscussionBoard {
         if (post.running) throw new AgentError('Stop the discussion before deleting it.', 409)
         this.store.commit(key, { type: 'discussion.deleted', id: post.id })
         return 'Discussion deleted.'
+      case 'discussion.delegate':
       case 'discussion.start': {
         if (post.running || this.active.has(post.id))
           throw new AgentError('This discussion is already running.', 409)
-        const rounds = cmd.rounds ?? 1
-        const total = Math.min(6, rounds * cmd.participants.length)
-        checkBranch(post, cmd.parentId, total)
+        const plan = this.plan(post, cmd)
+        const total = Math.min(6, plan.rounds * plan.participants.length)
+        checkBranch(post, plan.parentId, total)
         if (this.running + runningChats >= 4)
           throw new AgentError('Too many simultaneous runs.', 429)
         const providers = this.models.providers()
-        const files = selectedFiles(post, cmd.parentId)
+        const files = selectedFiles(post, plan)
         if (files && !session) throw new AgentError('Use your paired app to share files.', 403)
-        for (const person of cmd.participants) {
+        for (const person of plan.participants) {
           const selected = providers.find((p) => p.id === person.provider)
           if (!selected?.available || !selected.models.includes(person.model))
             throw new AgentError('Choose an available model for each participant.', 422)
@@ -212,19 +277,20 @@ export class DiscussionBoard {
         const run: DiscussionRun = {
           id: randomUUID(),
           status: 'running',
-          participants: cmd.participants,
-          parentId: cmd.parentId,
-          rounds,
+          ...plan,
           completed: 0,
           nextTurn: 0,
           total,
         }
+        const facts: DomainEvent[] = []
+        if (create) facts.push({ type: 'discussion.created', discussion: post })
+        facts.push({
+          type: 'discussion.started',
+          discussion: { ...post, run, running: true, updatedAt: now },
+        })
         this.active.set(post.id, { id: run.id, controller: new AbortController() })
         try {
-          this.store.commit(key, {
-            type: 'discussion.started',
-            discussion: { ...post, run, running: true, updatedAt: now },
-          })
+          this.store.commit(key, ...facts)
         } catch (error) {
           this.active.delete(post.id)
           throw error
@@ -276,10 +342,11 @@ export class DiscussionBoard {
         discussion: { ...post, run: { ...run, nextTurn: index + 1 } },
       })
       signal.throwIfAborted()
-      const parentId = post.comments.findLast((c) => c.runId === runId)?.id ?? run.parentId
+      const { input, parentId } = context(post, run, index)
+      // A bot may have been removed or changed while an earlier specialist worked.
+      if (input.bot) this.recipient(input.bot, input.boardRole === 'coordinator')
       let body = ''
-      const input = context(post, run, index, parentId)
-      const files = selectedFiles(post, run.parentId)
+      const files = selectedFiles(post, run)
       if (files) input.attachments = this.store.files.forModel(files, 'discussion', id)
       for await (const delta of this.models.generate(input, signal)) {
         signal.throwIfAborted()
@@ -303,6 +370,7 @@ export class DiscussionBoard {
         parentId,
         body: body.trim(),
         author: run.participants[index % run.participants.length]!,
+        boardRole: input.boardRole,
         createdAt: Date.now(),
         vote: 0,
         runId,

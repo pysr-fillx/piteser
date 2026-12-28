@@ -10,9 +10,16 @@ import {
   Square,
   Trash2,
 } from 'lucide-react'
-import type { Bot, Command, Task, TaskWork, Workspace } from '@piteser/core'
+import {
+  botLabel,
+  type Bot,
+  type Command,
+  type Task,
+  type TaskWork,
+  type Workspace,
+} from '@piteser/core'
 import { Button, cn } from '@piteser/ui'
-import { available, BotAvatar, coordinator, route } from './bots.tsx'
+import { available, BotAvatar, coordinator, projectAccess, route } from './bots.tsx'
 import type { Dispatch } from './tools.tsx'
 
 const Markdown = lazy(() => import('./markdown.tsx'))
@@ -37,7 +44,7 @@ function Assignee({
     <label className="relative flex h-11 min-w-0 flex-1 items-center gap-2 rounded-xl bg-secondary px-3 text-sm font-medium focus-within:ring-2 focus-within:ring-ring">
       <BotAvatar id={id} name={owner?.name ?? '?'} className="size-6 text-xs" />
       <span className="min-w-0 flex-1 truncate">
-        {owner?.name ?? (removed ?? 'Bot') + ' (removed)'}
+        {owner ? botLabel(owner) : (removed ?? 'Bot') + ' (removed)'}
       </span>
       {!disabled && <ChevronDown className="size-4 shrink-0 text-muted-foreground" />}
       <select
@@ -54,7 +61,7 @@ function Assignee({
         )}
         {bots.map((bot) => (
           <option key={bot.id} value={bot.id}>
-            {bot.name}
+            {botLabel(bot)}
           </option>
         ))}
       </select>
@@ -219,7 +226,7 @@ export function TaskItem({
       </div>
       {!done && specialist && !locked && (
         <p className={cn('text-xs', ready ? 'text-muted-foreground' : 'text-destructive')}>
-          {route(state, owner)}
+          {[route(state, owner), projectAccess(state, owner.id)].filter(Boolean).join(' · ')}
           {!ready && ' · Unavailable'}
         </p>
       )}
@@ -322,7 +329,7 @@ export function Tasks({ state, dispatch }: Props) {
                 available(state, owner) ? 'text-muted-foreground' : 'text-destructive',
               )}
             >
-              {route(state, owner)}
+              {[route(state, owner), projectAccess(state, owner.id)].filter(Boolean).join(' · ')}
               {!available(state, owner) && ' · Unavailable'}
             </p>
             <Button
@@ -338,8 +345,8 @@ export function Tasks({ state, dispatch }: Props) {
         )}
       </form>
       <p className="my-3 text-xs leading-relaxed text-muted-foreground">
-        Assign a specialist to run a task. The specialist receives the title and its role. Review
-        the report before marking the task done.
+        The selected model receives the title, role and any matching project evidence. Review the
+        report before marking the task done.
       </p>
       {items.length ? (
         items.map((task) => (
