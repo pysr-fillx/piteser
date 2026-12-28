@@ -1,15 +1,15 @@
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { test, type TestContext } from 'node:test'
-import { Agent, Store, type Notice } from '@piteser/agent'
-import { command, type ChatContext, type Command } from '@piteser/core'
+import { Agent, Store, type Connectors, type Notice } from '@piteser/agent'
+import { command, slackVerification, type ChatContext, type Command } from '@piteser/core'
 
 const id = 'brief'
 const session = 'paired'
 const create = { title: 'CashMine analytics', body: 'Identify the weekly sender. Check AWS.' }
 const limits = { timeout: 5000 }
 
-function fixture(t: TestContext) {
+function fixture(t: TestContext, slack?: Connectors['slackVerification']) {
   const store = new Store(':memory:')
   const reads: { id: string; query: string; aws: boolean | undefined }[] = []
   const calls: ChatContext[] = []
@@ -27,6 +27,7 @@ function fixture(t: TestContext) {
     },
     {
       connections: [],
+      ...(slack ? { slackVerification: slack } : {}),
       lookup: async () => assert.fail('Unexpected connector'),
       specialists: {
         scopes: {},
@@ -76,6 +77,166 @@ function fixture(t: TestContext) {
     events,
   }
 }
+
+const target = {
+  botId: 'BAPP',
+  channelId: 'CTARGET',
+  channel: 'analytics',
+  title: 'Weekly analytics',
+  date: '2026-12-28',
+  offsetMinutes: 420,
+}
+const proof = {
+  ...target,
+  status: 'verified' as const,
+  messageTs: '1798430100.654321',
+  permalink: 'https://example.slack.com/archives/CTARGET/p1798430100654321',
+}
+const check = { title: 'Delivery', body: 'Weekly analytics in #analytics on 2026-12-28' }
+
+test(
+  'one fresh Slack check per delegation, and only Piteser retains the receipt',
+  limits,
+  async (t) => {
+    const selected: string[][] = []
+    let checks = 0
+    const { store, send, delegate, post, finished, calls } = fixture(t, {
+      select(project, text) {
+        selected.push([project, text])
+        return target
+      },
+      async verify() {
+        checks++
+        return checks === 1 ? proof : { ...target, status: 'no_access' }
+      },
+    })
+    const first = finished()
+    await send({ ...delegate, create: check }, 'unique')
+    await first
+    await assert.rejects(send(delegate, 'unique'), { status: 409 })
+    assert.equal(checks, 1)
+    assert.deepEqual(selected, [['cashmine', check.title + '\n' + check.body]])
+    assert.equal(calls.length, 3)
+    for (const call of calls) {
+      assert.deepEqual(call.slackDelivery, {
+        status: 'verified',
+        title: target.title,
+        channel: target.channel,
+        date: target.date,
+        postedAt: '2026-12-28T03:55:00.654Z',
+      })
+      assert.doesNotMatch(JSON.stringify(call), /CTARGET|BAPP|slack\.com|1798430100/)
+    }
+    assert.deepEqual(
+      post().comments.map((c) => c.slackVerification),
+      [undefined, undefined, proof],
+    )
+    assert.doesNotMatch(
+      JSON.stringify(store.db.prepare('SELECT * FROM events').all()),
+      /CTARGET|slack\.com/,
+    )
+    const second = finished()
+    await send(delegate)
+    await second
+    assert.equal(checks, 2)
+    assert.equal(post().comments.length, 6)
+    assert.deepEqual(post().comments[2]?.slackVerification, proof)
+    assert.deepEqual(post().comments[5]?.slackVerification, { ...target, status: 'no_access' })
+    assert.ok(calls.slice(3).every((c) => c.slackDelivery?.status === 'no_access'))
+  },
+)
+
+test(
+  'freeform, mixed, generalist, unpaired and channel requests cannot start a Slack check',
+  limits,
+  async (t) => {
+    let selected = 0
+    const { agent, send, delegate, engineer, fillx, store, finished, calls } = fixture(t, {
+      select() {
+        selected++
+        return target
+      },
+      verify: async () => proof,
+    })
+    for (const source of ['slack', 'telegram', 'web'] as const) {
+      await assert.rejects(agent.dispatch(source, { ...delegate, create: check }, source), {
+        status: 403,
+      })
+    }
+    assert.equal(command.safeParse({ ...delegate, slackVerification: proof }).success, false)
+    await send({ type: 'discussion.create', id, ...check })
+    const guest = finished()
+    await send({ type: 'discussion.start', id, participants: [engineer] })
+    await guest
+    for (const specialists of [[engineer, fillx], [store.read('bot', 'planner')!]]) {
+      const done = finished()
+      await send({ ...delegate, specialists })
+      await done
+    }
+    assert.equal(selected, 0)
+    assert.ok(calls.every((c) => !c.slackDelivery))
+  },
+)
+
+test(
+  'untrusted or unavailable receipts cannot masquerade as successful delivery',
+  limits,
+  async (t) => {
+    for (const change of [
+      { date: '2026-12-29' },
+      { channelId: 'COTHER' },
+      { messageTs: '1798430100.654322' },
+      { permalink: proof.permalink.replace('slack.com', 'slack.com.example.org') },
+      { permalink: proof.permalink + '?redirect=outside' },
+      { text: 'private' },
+    ])
+      assert.equal(slackVerification.safeParse({ ...proof, ...change }).success, false)
+    let attempt = 0
+    const { send, delegate, finished, post } = fixture(t, {
+      select: () => target,
+      async verify() {
+        if (attempt++ === 0) return { ...proof, botId: 'BOTHER' }
+        throw new Error('private connector details')
+      },
+    })
+    await send({ type: 'discussion.create', id, ...check })
+    for (let i = 0; i < 2; i++) {
+      const done = finished()
+      await send(delegate)
+      await done
+      assert.deepEqual(post().comments.at(-1)?.slackVerification, {
+        ...target,
+        status: 'unavailable',
+      })
+      assert.doesNotMatch(JSON.stringify(post()), /BOTHER|private connector details|slack\.com/)
+    }
+  },
+)
+
+test(
+  'stopping during a Slack check cancels the read before model generation',
+  limits,
+  async (t) => {
+    const started = Promise.withResolvers<AbortSignal>()
+    const { send, delegate, finished, post, calls } = fixture(t, {
+      select: () => target,
+      verify: async (_, signal) => {
+        started.resolve(signal)
+        return new Promise((_, reject) =>
+          signal.addEventListener('abort', () => reject(signal.reason), { once: true }),
+        )
+      },
+    })
+    const stopped = finished('discussion.cancelled')
+    await send({ ...delegate, create: check })
+    const signal = await started.promise
+    await send({ type: 'discussion.stop', id })
+    await stopped
+    assert.ok(signal.aborted)
+    assert.equal(calls.length, 0)
+    assert.equal(post().comments.length, 0)
+  },
+)
 
 test(
   'a reviewed brief commits once and Piteser synthesizes the specialist reports',

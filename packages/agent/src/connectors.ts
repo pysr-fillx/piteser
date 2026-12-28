@@ -1,5 +1,6 @@
 import { z } from 'zod'
-import { type Service, type Connection, type ResultItem } from '@piteser/core'
+import type { Service, Connection, ResultItem, SlackVerifier } from '@piteser/core'
+import type { SlackTargetSelector } from './slack-targets.ts'
 import { AgentError } from './store.ts'
 import type { ResearchSource } from './research.ts'
 import type { SpecialistContext } from './specialist-context.ts'
@@ -10,6 +11,7 @@ export type Connectors = {
   lookup: Lookup
   research?: ResearchSource
   specialists?: SpecialistContext
+  slackVerification?: { select: SlackTargetSelector; verify: SlackVerifier<AbortSignal> }
 }
 
 const githubResponse = z.object({

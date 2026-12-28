@@ -3,6 +3,8 @@ import { isDeepStrictEqual } from 'node:util'
 import {
   boardTakeaway,
   botLabel,
+  slackReportPeriod,
+  slackVerification,
   specialistProject,
   type BoardComment,
   type Bot,
@@ -10,14 +12,20 @@ import {
   type Discussion,
   type DiscussionCommand,
   type DiscussionRun,
+  type SlackVerification,
 } from '@piteser/core'
+import type { Connectors } from './connectors.ts'
 import type { Models } from './index.ts'
 import type { SpecialistContext } from './specialist-context.ts'
 import { preparePatch, type Report } from './prepare-patch.ts'
 import { checkSupport } from './files.ts'
 import { AgentError, type DomainEvent, type Store } from './store.ts'
 
-type Active = { id: string; controller: AbortController }
+type Active = {
+  id: string
+  controller: AbortController
+  verification?: SlackVerification | undefined
+}
 type Plan = Pick<DiscussionRun, 'participants' | 'rounds' | 'parentId' | 'delegation'>
 type Start = Extract<DiscussionCommand, { type: 'discussion.delegate' | 'discussion.start' }>
 
@@ -139,6 +147,7 @@ function context(post: Discussion, run: DiscussionRun, index: number) {
 
 export class DiscussionBoard {
   private readonly projects: SpecialistContext | undefined
+  private readonly slack: Connectors['slackVerification']
   private readonly store: Store
   private readonly models: Models
   private readonly shutdown: AbortSignal
@@ -146,9 +155,10 @@ export class DiscussionBoard {
   private readonly pending = new Set<Promise<void>>()
   private readonly detach: () => void
 
-  constructor(store: Store, models: Models, shutdown: AbortSignal, projects?: SpecialistContext) {
+  constructor(store: Store, models: Models, shutdown: AbortSignal, services: Connectors) {
     this.store = store
-    this.projects = projects
+    this.projects = services.specialists
+    this.slack = services.slackVerification
     this.models = models
     this.shutdown = shutdown
     for (const summary of store.discussions()) {
@@ -359,6 +369,30 @@ export class DiscussionBoard {
     return { body: body.trim(), takeaway: boardTakeaway(body) }
   }
 
+  // Only paired delegations can reach this point. Match the original brief
+  // against the host policy before seeing a single word of model output.
+  private async verifySlack(post: Discussion, run: DiscussionRun, signal: AbortSignal) {
+    const specialists = run.delegation?.specialists
+    if (!this.slack || !specialists?.length) return
+    const project = specialistProject(specialists[0]!.id)
+    if (!project || !specialists.every((bot) => specialistProject(bot.id) === project)) return
+    const target = this.slack.select(project, post.title + '\n' + post.body, post.createdAt)
+    if (!target) return
+    try {
+      const result = slackVerification.safeParse(await this.slack.verify(target, signal))
+      if (
+        result.success &&
+        Object.entries(target).every(
+          ([key, value]) => result.data[key as keyof typeof target] === value,
+        )
+      )
+        return result.data
+    } catch {
+      signal.throwIfAborted()
+    }
+    return { ...target, status: 'unavailable' as const }
+  }
+
   private async claim(id: string, runId: string, index: number) {
     const active = this.active.get(id)
     if (active?.id !== runId) return
@@ -393,6 +427,27 @@ export class DiscussionBoard {
       const { input, parentId } = context(post, run, index)
       // A bot may have been removed or changed while an earlier specialist worked.
       if (input.bot) this.recipient(input.bot, input.boardRole === 'coordinator')
+      if (index === 0 && run.delegation && this.slack) {
+        active.verification = await this.verifySlack(post, run, signal)
+        signal.throwIfAborted()
+        this.recipient(input.bot!, false)
+      }
+      const verification = active.verification
+      if (verification) {
+        const { status, channel, title, date } = verification
+        input.slackDelivery = {
+          status,
+          channel,
+          title,
+          date,
+          ...(status === 'verified'
+            ? {
+                postedAt: new Date(Number(verification.messageTs) * 1000).toISOString(),
+                ...(verification.period ? { reportPeriod: slackReportPeriod(verification) } : {}),
+              }
+            : {}),
+        }
+      }
       const files = selectedFiles(post, run)
       if (files) input.attachments = this.store.files.forModel(files, 'discussion', id)
       const report = workspace
@@ -413,6 +468,9 @@ export class DiscussionBoard {
         id: randomUUID(),
         parentId,
         ...report,
+        ...(verification && input.boardRole === 'coordinator'
+          ? { slackVerification: verification }
+          : {}),
         author: run.participants[index % run.participants.length]!,
         boardRole: input.boardRole,
         createdAt: Date.now(),

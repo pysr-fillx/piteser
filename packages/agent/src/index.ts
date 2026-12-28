@@ -31,6 +31,7 @@ export { connectors, type Connectors } from './connectors.ts'
 export { projectResearch, type ResearchSource } from './research.ts'
 export { taskReport } from './work.ts'
 export { specialistContext, type SpecialistContext } from './specialist-context.ts'
+export { readSlackTargets } from './slack-targets.ts'
 
 export type Models = {
   providers: () => ProviderInfo[]
@@ -85,7 +86,7 @@ export class Agent {
     this.channels = { slack: channels.slack, telegram: channels.telegram }
     this.slackInbox = new SlackInbox(store, this.shutdown.signal, services.research)
     this.memories = new PersonalMemory(store)
-    this.board = new DiscussionBoard(store, this.models, this.shutdown.signal, services.specialists)
+    this.board = new DiscussionBoard(store, this.models, this.shutdown.signal, services)
     this.team = new Team(store, this.models, this.shutdown.signal, Boolean(services.specialists))
     // A terminated process cannot confirm a partially completed action.
     for (const approval of store.list('approval')) {
@@ -118,6 +119,7 @@ export class Agent {
       revision: this.store.revision,
       bots: this.team.list(),
       ...(this.services.specialists ? { specialistScopes: this.services.specialists.scopes } : {}),
+      ...(this.services.slackVerification ? { slackVerificationEnabled: true } : {}),
       tasks: this.store.list('task'),
       memories: this.store.list('memory'),
       automaticMemory: this.memories.automatic,
@@ -382,7 +384,11 @@ export class Agent {
         tasks: tasks.map((t) => t.title),
       }
       if (bot.coordinator) {
-        if (source === 'web' && session && thread.source === 'web') context.canSuggestBoard = true
+        if (source === 'web' && session && thread.source === 'web') {
+          context.canSuggestBoard = true
+          if (this.services.slackVerification && specialists.some((s) => specialistProject(s.id)))
+            context.canSuggestSlackCheck = true
+        }
         context.capabilities = { ...this.channels, search }
         context.specialists = specialists.map(({ id, name, role }) => ({ id, name, role }))
         context.taskOwners = tasks.map((task) => ({

@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import { attachmentIds, attachments } from './attachments.ts'
 import { bot, id, model } from './contracts.ts'
+import { slackVerification } from './slack-verification.ts'
 
 const text = (limit: number) => z.string().trim().min(1).max(limit)
 const title = text(200)
@@ -103,6 +104,7 @@ export const boardComment = z
     author: participant.optional(),
     runId: id.optional(),
     boardRole: z.enum(['specialist', 'coordinator']).optional(),
+    slackVerification: slackVerification.optional(),
   })
   .refine((value) => value.body || value.attachments, 'Write a reply or attach a file.')
 export const discussionRun = z.object({

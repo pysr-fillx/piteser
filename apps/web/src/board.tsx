@@ -5,6 +5,7 @@ import {
   ArrowDown,
   ArrowLeft,
   ArrowUp,
+  ArrowUpRight,
   ChartNoAxesColumn,
   ChevronDown,
   Clock3,
@@ -26,6 +27,8 @@ import {
   type Discussion,
   type DiscussionRun,
   type DiscussionSummary,
+  type SlackVerification,
+  slackReportPeriod,
   type Vote,
   type Workspace,
 } from '@piteser/core'
@@ -182,11 +185,67 @@ function PrivatePatch({ patch }: { patch: string }) {
   )
 }
 
+function SlackResult({ check }: { check: SlackVerification }) {
+  if (check.status !== 'verified') {
+    const status = {
+      not_found: 'No match',
+      ambiguous: 'Multiple matches',
+      no_access: 'No channel access',
+      incomplete: 'Incomplete check',
+      unavailable: 'Check unavailable',
+    }
+    return <span className="text-muted-foreground">Slack · {status[check.status]}</span>
+  }
+  return (
+    <a
+      href={check.permalink}
+      target="_blank"
+      rel="noopener noreferrer"
+      className="inline-flex min-h-11 min-w-0 items-center gap-1 text-emerald-700 hover:underline dark:text-emerald-300"
+    >
+      <span className="wrap-anywhere">
+        Verified <span className="sr-only">Slack post </span>in #{check.channel}
+      </span>
+      <ArrowUpRight className="size-3.5 shrink-0" />
+    </a>
+  )
+}
+
+function SlackEvidence({ check }: { check: SlackVerification }) {
+  const sent = check.status === 'verified' ? new Date(Number(check.messageTs) * 1000) : null
+  return (
+    <section aria-label="Slack evidence" className="text-sm wrap-anywhere">
+      <div className="font-medium">
+        <bdi>{check.title}</bdi> · #{check.channel}
+      </div>
+      {check.period && <div>{slackReportPeriod(check)}</div>}
+      <div className="text-muted-foreground">
+        {sent ? (
+          <time dateTime={sent.toISOString()}>
+            {sent.toLocaleString(undefined, {
+              year: 'numeric',
+              month: 'short',
+              day: 'numeric',
+              hour: 'numeric',
+              minute: '2-digit',
+              timeZoneName: 'short',
+            })}
+          </time>
+        ) : (
+          <>Expected {check.date}</>
+        )}{' '}
+        · Bot {check.botId}
+      </div>
+    </section>
+  )
+}
+
 function CommentBody({ comment }: { comment: BoardComment }) {
   const [expanded, setExpanded] = useState(false)
   if (!comment.body) return null
   const text = commentText(comment)
-  if (text === comment.body && !comment.patch)
+  const check = comment.slackVerification
+  if (text === comment.body && !comment.patch && !check)
     return <p className="text-[15px] leading-relaxed whitespace-pre-wrap">{text}</p>
   const details = comment.body.startsWith(text + '\n\n')
     ? comment.body.slice(text.length + 2)
@@ -194,16 +253,20 @@ function CommentBody({ comment }: { comment: BoardComment }) {
   return (
     <div>
       <p className="text-[15px] leading-normal">{text}</p>
-      <button
-        className="inline-flex min-h-11 items-center gap-1 text-[13px] font-medium text-muted-foreground hover:text-foreground"
-        aria-expanded={expanded}
-        onClick={() => setExpanded(!expanded)}
-      >
-        {expanded ? 'Hide details' : 'Show details'}
-        <ChevronDown className={cn('size-3.5', expanded && 'rotate-180')} />
-      </button>
+      <div className="flex flex-wrap items-center gap-x-4 text-[13px] font-medium">
+        {check && <SlackResult check={check} />}
+        <button
+          className="inline-flex min-h-11 items-center gap-1 text-muted-foreground hover:text-foreground"
+          aria-expanded={expanded}
+          onClick={() => setExpanded(!expanded)}
+        >
+          {expanded ? 'Hide details' : 'Show details'}
+          <ChevronDown className={cn('size-3.5', expanded && 'rotate-180')} />
+        </button>
+      </div>
       {expanded && (
         <div className="prose board-details">
+          {check && <SlackEvidence check={check} />}
           {text !== details && (
             <Suspense fallback={details}>
               <Markdown text={details} />

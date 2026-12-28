@@ -28,6 +28,35 @@ The research model receives repository names, revisions, conventional directorie
 
 If a service is missing from the default branch, an operator can add up to four reviewed snapshots across the twelve checkouts. For example, place an approved commit at `refs/piteser/reviewed/weekly` in the private local checkout and add `"reviewed": ["weekly"]` to its specialist project entry. Piteser labels the extra revision and keeps the primary one. Neither the Slack research reader nor an incoming request can select these refs.
 
+## Verify Slack delivery
+
+In the combined Slack and web app, a paired owner can start a single-project Board delegation to check delivery of an approved report. An incoming mention, a chat, **Research projects**, a task or an ordinary discussion cannot trigger the lookup. Mixed teams skip it.
+
+1. In **OAuth & Permissions → Bot Token Scopes**, add `channels:read` and `channels:history` for public channels, or `groups:read` and `groups:history` for private channels. Reinstall the app and invite Piteser to the channel. Use the existing bot settings. No user token or new event subscription is required. See [Slack channel history](https://docs.slack.dev/reference/methods/conversations.history/).
+2. Create `slack-verification.json` in `PITESER_DATA_DIR`, owned by the service account with mode `0600`. Use the channel ID and the posting app's Slack bot ID from a known report. The example IDs below are placeholders. The fixed UTC offset is in minutes, so Bangkok uses 420. Restart the service after changing the file.
+
+```json
+[
+  {
+    "project": "cashmine",
+    "channelId": "C123",
+    "channel": "team-reports",
+    "botId": "B456",
+    "title": "Weekly analytics",
+    "period": "previous_week",
+    "offsetMinutes": 420
+  }
+]
+```
+
+3. In **Board → Delegate**, choose specialists from the approved project (`cashmine` or `fillx`). Include the exact report title, one channel such as `#team-reports`, and one delivery day such as `2026-12-28` or `Mon Dec 28`. A date without a year uses the nearest occurrence to the original Board post. Missing or conflicting dates, channels or matching rules skip the check. Start a fresh delegation to check again.
+
+With `previous_week`, the report's Slack fallback text must start with the title and the preceding Monday–Sunday dates, for example `Weekly analytics Mon 2026-12-21 to Sun 2026-12-27`. Omit `period` for a report identified by an exact first line or header. Use up to 32 rules in a 16 KiB file. Remove a rule and restart to revoke future checks.
+
+Piteser checks channel membership and reads up to three pages of 100 messages for that local day. Only a unique matching original bot post with a validated Slack permalink gets a verified link. Replies, edited posts, forwards and file shares are excluded. A missing match, multiple matches, incomplete history, lost access and an unavailable API have separate outcomes. A post proves delivery on that day. It cannot establish that a scheduler ran.
+
+The team receives the result, report identity and timing. The Board summary stores the receipt and link. Raw history, tokens and unrelated messages stay out of model input and Board storage. The check performs no sends and schedules no retries.
+
 ## Private patches
 
 To enable a private Node project, put `specialist-workspaces.json` beside the project settings, owned by the service user with mode `0600`. Review every file for permission to share its contents with the selected model. Pin the exact commit of a configured primary or reviewed revision. This example uses a placeholder revision.

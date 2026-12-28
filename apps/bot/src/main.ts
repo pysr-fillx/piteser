@@ -1,12 +1,13 @@
 import { homedir } from 'node:os'
 import { join } from 'node:path'
-import { readSettings, SetupError, checkInstallation } from '@piteser/slack'
+import { readSettings, SetupError, checkInstallation, slackVerifier } from '@piteser/slack'
 import {
   Agent,
   AgentError,
   Store,
   connectors,
   projectResearch,
+  readSlackTargets,
   specialistContext,
 } from '@piteser/agent'
 import { createModels, settings } from '@piteser/models'
@@ -54,6 +55,8 @@ async function start(webOnly: boolean) {
   const services = connectors(env)
   services.specialists = specialistContext(directory)
   if (slack) {
+    const select = readSlackTargets(join(directory, 'slack-verification.json'))
+    if (select) services.slackVerification = { select, verify: slackVerifier(slack) }
     const research = projectResearch(join(directory, 'projects.json'))
     if (research) services.research = research
   }

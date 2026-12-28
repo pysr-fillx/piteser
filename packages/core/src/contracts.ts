@@ -7,6 +7,7 @@ import {
 } from './attachments.ts'
 import type { DiscussionSummary, PatchWorkspace } from './board.ts'
 import type { SlackRequest, SlackRule } from './mentions.ts'
+import type { SlackVerification } from './slack-verification.ts'
 
 export const id = z.string().regex(/^[A-Za-z0-9_:.~-]{1,160}$/)
 const text = (limit: number) => z.string().trim().min(1).max(limit)
@@ -243,6 +244,7 @@ export type Workspace = MessagingChannels & {
   slackRules?: SlackRule[]
   slackReplies?: boolean
   slackResearchEnabled?: boolean
+  slackVerificationEnabled?: boolean
   discussions: DiscussionSummary[]
   providers: ProviderInfo[]
   connections: Connection[]
@@ -251,7 +253,12 @@ export type ChatContext = {
   attachments?: AttachmentContent[]
   discussion?: { name: string; role: string }
   canSuggestBoard?: boolean
+  canSuggestSlackCheck?: boolean
   boardRole?: 'specialist' | 'coordinator'
+  slackDelivery?: Pick<SlackVerification, 'status' | 'channel' | 'title' | 'date'> & {
+    postedAt?: string
+    reportPeriod?: string | undefined
+  }
   projectQuery?: string
   allowAws?: boolean
   projectContext?: string
