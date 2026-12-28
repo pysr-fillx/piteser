@@ -2,6 +2,7 @@ import { App, LogLevel, webApi } from '@slack/bolt'
 import { slackMention, slackReplyLimit, type SlackMentionTransport } from '@piteser/core'
 import { z } from 'zod'
 import { readSettings, SetupError, type SlackSettings } from './config.ts'
+import { slackDirectory, type DirectoryAccess } from './directory.ts'
 import { makeRouter, type MessageHandler, type MentionHandler } from './router.ts'
 import manifest from '../../../manifest.json' with { type: 'json' }
 
@@ -38,14 +39,17 @@ const uncertain = new Set([
 // A durable decision authorizes exactly one attempt. Use the Web API directly
 // so neither an SDK retry nor a redirect can replay an ambiguous public send.
 function mentionTransport(
-  { teamId, appId, ownerId, botToken }: SlackSettings,
+  settings: SlackSettings,
   fetchImpl: SlackFetch,
   signal: AbortSignal,
+  access: DirectoryAccess,
 ): SlackMentionTransport {
+  const { teamId, appId, ownerId, botToken } = settings
   return {
     teamId,
     appId,
     ownerId,
+    lookupLabel: slackDirectory(settings, access, fetchImpl, signal),
     async send(channel, thread_ts, text) {
       if (
         signal.aborted ||
@@ -136,6 +140,11 @@ export async function checkInstallation(
     botUserId: auth.user_id,
     appVerified: auth.app_id === appId,
     scopesVerified: Array.isArray(scopes),
+    directory: {
+      people: scopes?.includes('users:read') === true,
+      channels:
+        scopes?.includes('channels:read') === true || scopes?.includes('groups:read') === true,
+    },
     files: {
       read: scopes?.includes('files:read') === true,
       send: scopes?.includes('files:write') === true,
@@ -155,7 +164,9 @@ export async function createSlackConnector(
   const identity = await checkInstallation(settings, fetchImpl)
   options.onFilePermissions?.(identity.files)
   const controller = new AbortController()
-  options.onMentionTransport?.(mentionTransport(settings, fetchImpl, controller.signal))
+  options.onMentionTransport?.(
+    mentionTransport(settings, fetchImpl, controller.signal, identity.directory),
+  )
   const app = new App({
     token: settings.botToken,
     appToken: settings.appToken,

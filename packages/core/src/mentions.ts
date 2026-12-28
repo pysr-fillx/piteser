@@ -27,6 +27,7 @@ export const slackMention = z.strictObject({
   ...message,
   eventId: id,
   reviewOnly: z.literal(true).optional(),
+  researchOnly: z.literal(true).optional(),
 })
 export type SlackMention = z.infer<typeof slackMention>
 
@@ -34,6 +35,7 @@ export type SlackMentionTransport = {
   ownerId: string
   teamId: string
   appId: string
+  lookupLabel?: (id: string) => Promise<string | undefined>
   send: (
     channelId: string,
     threadTs: string,
@@ -92,6 +94,16 @@ export const slackRequest = z.strictObject({
 export type SlackRequest = z.infer<typeof slackRequest> & {
   research?: SlackResearch
   resolved?: boolean
+  userLabels?: Record<string, string>
+  delegated?: boolean
+  boardQueued?: boolean
+}
+
+// Ignore labels embedded in Slack text. Only the installation's directory
+// supplies names, and only for display. Keep the message and IDs intact.
+export const slackUserTag = /<@([UW][A-Z0-9]{1,63})(?:\|[^<>\r\n]+)?>/g
+export function slackDisplayText(text: string, userLabels?: Record<string, string>) {
+  return text.replace(slackUserTag, (_, id: string) => '@' + (userLabels?.[id] || 'teammate'))
 }
 export const slackRule = z.strictObject({ ...scope, id, createdAt: z.number() })
 export type SlackRule = z.infer<typeof slackRule>
