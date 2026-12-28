@@ -155,6 +155,12 @@ export function Delegation({ state, dispatch, close, post, draft, onStarted }: P
         Each agent sees the brief and reports from its project. Piteser
         {coordinator && ' (' + route(state, coordinator) + ')'} summarizes all reports on the Board.
         Board attachments and other comments stay private.
+        {state.slackVerificationEnabled &&
+          !mixed &&
+          first &&
+          specialistProject(first.id) &&
+          /#|\bslack\b/i.test(title + '\n' + body) &&
+          ' For approved Slack reports, include the title, #channel and date. Agents see the delivery result only.'}
       </p>
       {engineer && !!sources?.length && (
         <div className="mt-2 border-y">

@@ -62,6 +62,8 @@ In the paired app, open **Board → Delegate**. Write a brief or use **Delegate*
 
 The server adds the three project specialists once and keeps owner edits and deletions across restarts. A user-created bot with the same handle receives no project access. Use **Tools → Bots** to check configured repositories and models. See [project access and host checks](docs/project-delegation.md) for setup and limits.
 
+To check an approved Slack report, include the report title, `#channel` and delivery date in a single-project delegation. For example, ask “Did Weekly analytics arrive in #team-reports on 2026-12-28?” Open **View summary** and follow **Verified in #team-reports** to the original post. **Show details** gives the sender and time. See [Slack verification setup](docs/project-delegation.md#verify-slack-delivery) for the optional scopes and approved reports.
+
 ## Private discussions
 
 In the paired web app, open **Board** and choose **New post**. Add a title and either a body or a file, then choose **Publish post**. You can comment, reply, vote and clear a vote without configuring a model.
@@ -92,7 +94,7 @@ Only your configured account can use private DMs and commands. Your own plain `@
 
 #### Review channel mentions
 
-1. Invite Piteser to the Slack channel. When a teammate or their agent tags the bot, Slack can deliver an [app_mention event](https://docs.slack.dev/reference/events/app_mention/). This works for new events in the configured workspace. There is no channel history scan or backfill.
+1. Invite Piteser to the Slack channel. When a teammate or their agent tags the bot, Slack can deliver an [app_mention event](https://docs.slack.dev/reference/events/app_mention/). This works for new events in the configured workspace. The inbox never backfills old mentions from channel history.
 2. In the paired app, open **Decisions → Review mention**. Check the sender, channel and message. Slack IDs identify the sender and destination when names are unavailable. **Dismiss** closes the request without posting. It remains in **Activity → Slack**.
 3. To respond, type in **Reply to Slack**, select **Review reply**, verify the channel and exact text, then choose **Send to Slack**. Everyone in that channel can read the reply in the original thread. If delivery is uncertain, check Slack before dismissing. Piteser will not repeat a send it cannot confirm.
 4. Optional — open **Automatic replies** on a mention to authorize fixed replies to future plain `ping` and `help` checks from that sender in that channel. Review both templates before enabling. The limit is one automatic attempt per thread, even across agents and restarts. Turn a rule off in **Activity → Automatic replies**.

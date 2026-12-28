@@ -2,7 +2,7 @@
 // production HTTP, AG-UI, SQLite and PWA paths through controlled boundaries.
 import { EventEmitter, once } from 'node:events'
 import { setTimeout as delay } from 'node:timers/promises'
-import { Agent, Store, type Models } from '@piteser/agent'
+import { Agent, Store, type Connectors, type Models } from '@piteser/agent'
 import { attachmentTypes, type Thread, type Turn } from '@piteser/core'
 import { listen } from '../apps/bot/src/http/web.ts'
 import { syntheticMentions } from './mention-fixture.ts'
@@ -174,12 +174,38 @@ const channelFiles =
   mode === '1' || mode === 'limited' || mode === 'followup'
     ? syntheticChannels(mode === 'limited' ? mode : '1')
     : undefined
+const slackVerification: NonNullable<Connectors['slackVerification']> = {
+  select(project, text) {
+    const channel = text.match(/#(digest-[a-z_]+)/)?.[1]
+    if (project !== 'cashmine' || !channel) return
+    return {
+      channelId: 'C123',
+      channel,
+      botId: 'B123',
+      title: 'Weekly digest',
+      date: '2027-01-15',
+      offsetMinutes: 420,
+    }
+  },
+  async verify(target) {
+    const failures = ['not_found', 'ambiguous', 'no_access', 'incomplete', 'unavailable'] as const
+    const status = failures.find((result) => target.channel === 'digest-' + result)
+    if (status) return { ...target, status }
+    return {
+      ...target,
+      status: 'verified',
+      messageTs: '1800000000.123456',
+      permalink: 'https://example.slack.com/archives/C123/p1800000000123456',
+    }
+  },
+}
 const agent = new Agent(
   new Store(directory),
   models,
   {
     ...(process.env.PITESER_TEST_SPECIALISTS === '1'
       ? {
+          slackVerification,
           specialists: {
             scopes: {
               'cashmine-engineer': {

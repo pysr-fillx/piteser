@@ -510,6 +510,12 @@ test('discussion prompts isolate the persona and post from personal chat across 
         coordinator: false,
       },
       capabilities: { slack: true, telegram: true, search: ['gmail', 'notion'] },
+      slackDelivery: {
+        status: 'verified',
+        title: 'Private report',
+        date: '2026-12-28',
+        channel: 'private-channel',
+      },
       prompt: 'Review the garden plan.',
     }
     assert.deepEqual(await collect(models.generate(value, signal)), ['A reply'])
@@ -523,7 +529,7 @@ test('discussion prompts isolate the persona and post from personal chat across 
     assert.match(prompt, /garden plan/)
     assert.doesNotMatch(
       prompt,
-      /Earlier question|Earlier reply|Memory #1|Open task|personal assistant|fixture-pool-key|slack|telegram|gmail|notion|Planner|Other role/i,
+      /Earlier question|Earlier reply|Memory #1|Open task|personal assistant|fixture-pool-key|slack|telegram|gmail|notion|Planner|Other role|private-channel/i,
     )
   }
 })
@@ -560,10 +566,20 @@ test('project evidence reaches only the intended specialist, while Piteser summa
         discussion: { name, role: 'Role' },
         prompt: 'The brief',
         projectContext: 'Verified project snapshot',
+        slackDelivery: {
+          status: 'verified',
+          title: 'Weekly report',
+          date: '2026-12-28',
+          channel: 'approved-channel',
+          postedAt: '2026-12-28T03:55:00.000Z',
+        },
       }
       await collect(models.generate(value, signal))
       const output = prompts.at(-1)!
       assert.match(output, /The brief/)
+      assert.match(output, /approved-channel/)
+      assert.match(output, /2026-12-28T03:55:00.000Z/)
+      assert.match(output, /does not prove a scheduled run/)
       assert.match(output, /at most 12 words/)
       assert.doesNotMatch(output, /Earlier question|Earlier reply|Memory #1|Open task/)
       if (coordinator) {

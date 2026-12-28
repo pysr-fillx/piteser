@@ -6,6 +6,7 @@ import { makeRouter, type MessageHandler, type MentionHandler } from './router.t
 import manifest from '../../../manifest.json' with { type: 'json' }
 
 export { readSettings, SetupError, type SlackSettings }
+export { slackVerifier } from './verification.ts'
 export type { MessageHandler, SlackMessage } from './router.ts'
 
 export type SlackFetch = webApi.FetchFunction
