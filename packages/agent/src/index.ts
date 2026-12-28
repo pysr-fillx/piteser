@@ -84,10 +84,15 @@ export class Agent {
     this.models = withProjects(models, services.specialists)
     this.services = services
     this.channels = { slack: channels.slack, telegram: channels.telegram }
-    this.slackInbox = new SlackInbox(store, this.shutdown.signal, services.research)
     this.memories = new PersonalMemory(store)
     this.board = new DiscussionBoard(store, this.models, this.shutdown.signal, services)
     this.team = new Team(store, this.models, this.shutdown.signal, Boolean(services.specialists))
+    this.slackInbox = new SlackInbox(
+      store,
+      this.shutdown.signal,
+      (request) => this.board.fromSlack(request, this.running.size + this.team.assignments.running),
+      services.research,
+    )
     // A terminated process cannot confirm a partially completed action.
     for (const approval of store.list('approval')) {
       if (approval.status === 'running')
@@ -115,6 +120,7 @@ export class Agent {
   }
 
   snapshot(): Workspace {
+    const discussions = this.store.discussions()
     return {
       revision: this.store.revision,
       bots: this.team.list(),
@@ -126,11 +132,11 @@ export class Agent {
       memoryHistory: true,
       approvals: this.store.list('approval'),
       threads: this.store.summaries(),
-      discussions: this.store.discussions(),
+      discussions,
       providers: this.models.providers(),
       connections: this.services.connections,
       ...this.channels,
-      ...this.slackInbox.snapshot(),
+      ...this.slackInbox.snapshot(discussions),
     }
   }
 

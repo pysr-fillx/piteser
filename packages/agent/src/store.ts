@@ -42,12 +42,21 @@ const schemas = {
   thread,
   discussion,
   slackRequest: slackRequest.extend({ ownerId: id }),
+  slackLabels: z.object({
+    id,
+    senderLabel: slackRequest.shape.senderLabel,
+    channelLabel: slackRequest.shape.channelLabel,
+    userLabels: z.record(z.string().regex(/^[UW][A-Z0-9]{1,63}$/), z.string().min(1).max(100)),
+  }),
+  slackWork: z.object({ id }),
   slackResearch: slackResearch.extend({ resolved: z.boolean().optional() }),
   slackRule: slackRule.extend({ ownerId: id }),
 }
 type Records = {
   slackResearch: z.infer<typeof schemas.slackResearch>
   slackRequest: z.infer<typeof schemas.slackRequest>
+  slackLabels: z.infer<typeof schemas.slackLabels>
+  slackWork: z.infer<typeof schemas.slackWork>
   slackRule: z.infer<typeof schemas.slackRule>
   approval: Approval
   bot: Bot
@@ -82,6 +91,9 @@ export type DomainEvent =
         | 'slack.dismissed'
       slackRequest: Records['slackRequest']
     }
+  | { type: 'slack.labels_resolved'; slackLabels: Records['slackLabels'] }
+  | { type: 'slack.delegation_requested'; slackWork: Records['slackWork'] }
+  | { type: 'slack.delegated' | 'slack.delegation_skipped'; id: string }
   | { type: 'slack.rule_allowed'; slackRule: Records['slackRule'] }
   | { type: 'slack.rule_revoked'; id: string }
   | { type: 'bot.created' | 'bot.updated'; bot: Bot }
@@ -330,6 +342,10 @@ export class Store {
 function projection(event: DomainEvent): [Collection, Records[Collection] | string] {
   if ('slackResearch' in event) return ['slackResearch', event.slackResearch]
   if ('slackRequest' in event) return ['slackRequest', event.slackRequest]
+  if ('slackLabels' in event) return ['slackLabels', event.slackLabels]
+  if ('slackWork' in event) return ['slackWork', event.slackWork]
+  if (event.type === 'slack.delegated' || event.type === 'slack.delegation_skipped')
+    return ['slackWork', event.id]
   if ('slackRule' in event) return ['slackRule', event.slackRule]
   if (event.type === 'slack.rule_revoked') return ['slackRule', event.id]
   if ('discussion' in event) return ['discussion', event.discussion]

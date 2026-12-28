@@ -121,6 +121,7 @@ export const discussionRun = z.object({
 })
 export const discussionSummary = z.object({
   id,
+  fromSlack: z.literal(true).optional(),
   title,
   preview: z.string().max(180),
   vote,
