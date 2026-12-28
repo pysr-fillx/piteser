@@ -5,7 +5,7 @@ import {
   type AttachmentContent,
   type AttachmentType,
 } from './attachments.ts'
-import type { DiscussionSummary } from './board.ts'
+import type { DiscussionSummary, PatchWorkspace } from './board.ts'
 import type { SlackRequest, SlackRule } from './mentions.ts'
 
 export const id = z.string().regex(/^[A-Za-z0-9_:.~-]{1,160}$/)
@@ -229,7 +229,10 @@ export type MessagingChannels = { slack: boolean; telegram: boolean }
 export type Workspace = MessagingChannels & {
   revision: number
   bots: Bot[]
-  specialistScopes?: Record<string, { repos: string[]; aws: boolean }>
+  specialistScopes?: Record<
+    string,
+    { repos: string[]; aws: boolean; workspaces?: PatchWorkspace[] }
+  >
   tasks: Task[]
   memories: Memory[]
   automaticMemory?: boolean
@@ -252,6 +255,7 @@ export type ChatContext = {
   projectQuery?: string
   allowAws?: boolean
   projectContext?: string
+  patchRequest?: boolean
   bot?: Bot
   assignment?: { taskId: string }
   specialists?: Pick<Bot, 'id' | 'name' | 'role'>[]

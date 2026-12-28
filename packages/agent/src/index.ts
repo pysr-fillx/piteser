@@ -85,7 +85,7 @@ export class Agent {
     this.channels = { slack: channels.slack, telegram: channels.telegram }
     this.slackInbox = new SlackInbox(store, this.shutdown.signal, services.research)
     this.memories = new PersonalMemory(store)
-    this.board = new DiscussionBoard(store, this.models, this.shutdown.signal)
+    this.board = new DiscussionBoard(store, this.models, this.shutdown.signal, services.specialists)
     this.team = new Team(store, this.models, this.shutdown.signal, Boolean(services.specialists))
     // A terminated process cannot confirm a partially completed action.
     for (const approval of store.list('approval')) {

@@ -131,6 +131,7 @@ test(
     })
     assert.equal(run?.status, 'completed')
     for (const [index, comment] of comments.entries()) {
+      assert.equal(comment.takeaway, comment.body)
       assert.equal(comment.boardRole, calls[index]!.boardRole)
       assert.equal(comment.parentId, comments[index - 1]?.id)
       assert.equal(JSON.parse(calls[index]!.prompt).comments.length, index)

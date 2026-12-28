@@ -4,11 +4,16 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { z } from 'zod'
+import type { Workspace } from '@piteser/core'
+import { loadWorkspaces } from './patch-workspaces.ts'
+import { isolatedCheck } from './isolated-check.ts'
+import type { PatchTools } from './prepare-patch.ts'
 import { safeSpecialistPath, searchProjects, type Project } from './project-search.ts'
 import { readProjects } from './research.ts'
 
 export type SpecialistContext = {
-  scopes: Record<string, { repos: string[]; aws: boolean }>
+  scopes: NonNullable<Workspace['specialistScopes']>
+  patch?: PatchTools
   read: (botId: string, text: string, signal: AbortSignal, allowAws?: boolean) => Promise<string>
 }
 
@@ -115,13 +120,14 @@ async function alarms(target: Account, aws: AwsCommand, signal: AbortSignal) {
 type Scope = { projects: Project[]; aws?: Account | undefined }
 
 // Use only server-defined bot IDs. Neither names nor role descriptions grant
-// access, and the public scope summary has no paths, refs or AWS identifiers.
+// access. The review screen gets relative file names, never host paths or AWS identifiers.
 export function specialistContext(directory: string, aws: AwsCommand = cli): SpecialistContext {
   const projects =
     readProjects(join(directory, 'specialist-projects.json'), true)?.filter((p) =>
       safeSpecialistPath(p.repo),
     ) ?? []
   const profiles = readProfiles(join(directory, 'specialist-aws.json'))
+  const workspaces = loadWorkspaces(join(directory, 'specialist-workspaces.json'), projects)
   const cashmine = projects.filter((item) => /^Cashmine-ai\//i.test(item.repo))
   const fillx = projects.filter((item) => /^FillX-io\//i.test(item.repo))
   const access = new Map<string, Scope>([
@@ -130,10 +136,15 @@ export function specialistContext(directory: string, aws: AwsCommand = cli): Spe
     ['fillx-engineer', { projects: fillx, aws: profiles['fillx-engineer'] }],
   ])
   return {
+    patch: { load: workspaces.load, check: isolatedCheck },
     scopes: Object.fromEntries(
       Array.from(access, ([id, scope]) => [
         id,
-        { repos: [...new Set(scope.projects.map((project) => project.repo))], aws: !!scope.aws },
+        {
+          repos: [...new Set(scope.projects.map((project) => project.repo))],
+          aws: !!scope.aws,
+          ...(workspaces.scopes.has(id) ? { workspaces: workspaces.scopes.get(id)! } : {}),
+        },
       ]),
     ),
     async read(botId, text, signal, allowAws = true) {
@@ -149,7 +160,8 @@ export function specialistContext(directory: string, aws: AwsCommand = cli): Spe
           : 'AWS unavailable for this assignment.'
         : undefined
       signal.throwIfAborted()
-      return JSON.stringify({ git, aws: cloud })
+      const observations = typeof git === 'string' ? undefined : workspaces.observations(git)
+      return JSON.stringify({ git, observations, aws: cloud })
     },
   }
 }

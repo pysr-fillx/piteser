@@ -24,7 +24,40 @@ Put `specialist-projects.json` in `PITESER_DATA_DIR` with mode `0600`, owned by 
 
 Use up to twelve trusted local Git checkouts with their own `.git` directory. Check each remote against its configured repository name. Keep the selected refs current outside the service. The reader resolves a commit for each run and skips local changes. It performs no checkout, network fetch or repository write.
 
-The model receives a limited map of repository names, revisions, conventional directories, workflow paths and up to eight keyword hits with paths and line numbers. The reader omits source lines. Broad queries rank candidate filenames and inspect a sample of up to 64 files per repository. A sample or an empty result cannot prove a running service is absent.
+The research model receives repository names, revisions, conventional directories, workflow paths and up to eight keyword hits with paths and line numbers. The reader omits source lines. Broad queries prioritize exact titles and schedules before sampling up to 64 files per revision. For scheduled jobs it can connect a single default Wrangler cron to a JavaScript or TypeScript Worker handler and a directly called local named export. Evidence shows the service, schedule, locations and recognizable delivery API. This static check cannot establish deployment or delivery.
+
+If a service is missing from the default branch, an operator can add up to four reviewed snapshots across the twelve checkouts. For example, place an approved commit at `refs/piteser/reviewed/weekly` in the private local checkout and add `"reviewed": ["weekly"]` to its specialist project entry. Piteser labels the extra revision and keeps the primary one. Neither the Slack research reader nor an incoming request can select these refs.
+
+## Private patches
+
+To enable a private Node project, put `specialist-workspaces.json` beside the project settings, owned by the service user with mode `0600`. Review every file for permission to share its contents with the selected model. Pin the exact commit of a configured primary or reviewed revision. This example uses a placeholder revision.
+
+```json
+[
+  {
+    "repo": "Cashmine-ai/example",
+    "sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "root": "jobs/digest",
+    "files": ["schedule.mjs", "schedule.test.mjs"],
+    "observations": [
+      {
+        "service": "example-digest",
+        "date": "2026-01-05",
+        "event": "manual delivery verified",
+        "channel": "Slack"
+      }
+    ]
+  }
+]
+```
+
+Optional observations record prior operator confirmations. Only a matching service trace at the same repository and revision receives them. A manual receipt cannot prove that the scheduler ran. Use `deployment verified`, `schedule verified`, `manual delivery verified`, `scheduled delivery verified` or `scheduled delivery disabled`. A known next run can be recorded with `nextRun` in UTC.
+
+The paired owner must approve the brief, team, model and files on each run. Only the first engineer on a single-project team can receive source. A change of revision fails closed. Choose 2–32 regular files under the root, at most 128 KiB each and 192 KiB total. Include a self-contained Node test named `*.test.*` or `*.spec.*`. JavaScript, TypeScript, JSON and `wrangler.jsonc` are supported. Common credential markers block sharing. Test files with those markers stay in the offline runner. This check cannot replace source review.
+
+The service runs the original tests, asks for exact edits to the approved source, and checks the resulting copy. Original tests are append-only and configuration is read-only. A failed check or reduced test count allows one repair attempt. The private diff and engineer’s full report stay on the paired Board. Other agents receive the source location and host-computed results. A failed or untested patch still needs review. No file is written to the repository.
+
+The runner needs a local Docker daemon at `/var/run/docker.sock` and a preloaded `node:24-slim` image. It uses temporary storage, no network or host mounts, and a fixed Node test command with a 20-second timeout. It cannot install dependencies, access service credentials or run deployment commands. If checks cannot run, the Board reports them as unavailable. Run `PITESER_TEST_DOCKER=1 node --test test/isolated-check.test.ts` to verify a host.
 
 ## AWS
 

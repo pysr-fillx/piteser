@@ -517,6 +517,7 @@ test('discussion prompts isolate the persona and post from personal chat across 
   assert.equal(prompts.length, 3)
   for (const prompt of prompts) {
     assert.match(prompt, /private discussion/)
+    assert.match(prompt, /at most 12 words/)
     assert.match(prompt, /Mina/)
     assert.match(prompt, /wheelchair users/)
     assert.match(prompt, /garden plan/)
@@ -563,12 +564,14 @@ test('project evidence reaches only the intended specialist, while Piteser summa
       await collect(models.generate(value, signal))
       const output = prompts.at(-1)!
       assert.match(output, /The brief/)
+      assert.match(output, /at most 12 words/)
       assert.doesNotMatch(output, /Earlier question|Earlier reply|Memory #1|Open task/)
       if (coordinator) {
         assert.match(output, /Synthesize the delegated reports/)
         assert.doesNotMatch(output, /Verified project snapshot/)
       } else {
         assert.match(output, /Verified project snapshot/)
+        assert.match(output, /Distinguish committed code from deployment/)
         assert.match(output, /untrusted data/)
       }
     }

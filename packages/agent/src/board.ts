@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
 import {
+  boardTakeaway,
   botLabel,
   specialistProject,
   type BoardComment,
@@ -11,6 +12,8 @@ import {
   type DiscussionRun,
 } from '@piteser/core'
 import type { Models } from './index.ts'
+import type { SpecialistContext } from './specialist-context.ts'
+import { preparePatch, type Report } from './prepare-patch.ts'
 import { checkSupport } from './files.ts'
 import { AgentError, type DomainEvent, type Store } from './store.ts'
 
@@ -106,11 +109,18 @@ function context(post: Discussion, run: DiscussionRun, index: number) {
     memories: [],
     prompt: JSON.stringify({
       post: { id: post.id, author: 'Owner', title: post.title, body: post.body },
-      comments: shared.map((item) => ({
+      comments: shared.map((item, i) => ({
         id: item.id,
         parentId: item.parentId,
         author: item.author?.name ?? 'Owner',
-        body: related(item) ? item.body : item.body.slice(0, 1200),
+        // Only the selected engineer receives the approved files. Their
+        // comments can quote source, so pass only host-computed test facts.
+        body:
+          delegation?.workspace && i === 0
+            ? (item.handoff ?? 'Private source review. No draft available.')
+            : related(item)
+              ? item.body
+              : item.body.slice(0, 1200),
       })),
       replyTo: parentId ?? 'post',
     }),
@@ -128,6 +138,7 @@ function context(post: Discussion, run: DiscussionRun, index: number) {
 }
 
 export class DiscussionBoard {
+  private readonly projects: SpecialistContext | undefined
   private readonly store: Store
   private readonly models: Models
   private readonly shutdown: AbortSignal
@@ -135,8 +146,9 @@ export class DiscussionBoard {
   private readonly pending = new Set<Promise<void>>()
   private readonly detach: () => void
 
-  constructor(store: Store, models: Models, shutdown: AbortSignal) {
+  constructor(store: Store, models: Models, shutdown: AbortSignal, projects?: SpecialistContext) {
     this.store = store
+    this.projects = projects
     this.models = models
     this.shutdown = shutdown
     for (const summary of store.discussions()) {
@@ -188,6 +200,26 @@ export class DiscussionBoard {
     if (!post.body) throw new AgentError('Add a written brief before delegating.', 422)
     const specialists = cmd.specialists.map((bot) => this.recipient(bot, false))
     const coordinator = this.recipient(cmd.coordinator, true)
+    const { workspace } = cmd
+    if (workspace) {
+      const engineer = specialists[0]!.id
+      const project = specialistProject(engineer)
+      if (
+        !cmd.create &&
+        (cmd.reviewedBrief?.title !== post.title || cmd.reviewedBrief.body !== post.body)
+      )
+        throw new AgentError('The brief changed. Review it again before sharing files.', 409)
+      if (
+        !this.projects?.patch ||
+        !project ||
+        !engineer.endsWith('-engineer') ||
+        specialists.some((bot) => specialistProject(bot.id) !== project) ||
+        !this.projects.scopes[engineer]?.workspaces?.some((item) =>
+          isDeepStrictEqual(item, workspace),
+        )
+      )
+        throw new AgentError('Review the engineer, repository and files again.', 409)
+    }
     const participants = [...specialists, coordinator].map((bot) => ({
       name: botLabel(bot),
       role: bot.role,
@@ -197,7 +229,11 @@ export class DiscussionBoard {
     const names = participants.map(({ name }) => name.normalize('NFKC').toLowerCase())
     if (new Set(names).size !== names.length)
       throw new AgentError('Choose a distinct name for each agent.', 409)
-    return { participants, rounds: 1, delegation: { specialists, coordinator } }
+    return {
+      participants,
+      rounds: 1,
+      delegation: { specialists, coordinator, ...(workspace ? { workspace } : {}) },
+    }
   }
 
   dispatch(key: string, cmd: DiscussionCommand, runningChats: number, session?: string) {
@@ -312,6 +348,17 @@ export class DiscussionBoard {
     }
   }
 
+  private async report(input: ChatContext, signal: AbortSignal): Promise<Report> {
+    let body = ''
+    for await (const delta of this.models.generate(input, signal)) {
+      signal.throwIfAborted()
+      body += delta
+      if (body.length > 8000) throw new Error('Comment too long')
+    }
+    if (!body.trim()) throw new Error('Empty comment')
+    return { body: body.trim(), takeaway: boardTakeaway(body) }
+  }
+
   private async claim(id: string, runId: string, index: number) {
     const active = this.active.get(id)
     if (active?.id !== runId) return
@@ -330,10 +377,11 @@ export class DiscussionBoard {
     if (this.store.has(receipt)) return
     if (run.status === 'stopping' || this.shutdown.aborted) return this.end(post, run)
     if (run.status !== 'running') return
+    const workspace = index === 0 ? run.delegation?.workspace : undefined
     const signal = AbortSignal.any([
       active.controller.signal,
       this.shutdown,
-      AbortSignal.timeout(120000),
+      AbortSignal.timeout(workspace ? 360000 : 120000),
     ])
     try {
       // Advancing the durable cursor and recording the turn receipt are atomic.
@@ -345,16 +393,12 @@ export class DiscussionBoard {
       const { input, parentId } = context(post, run, index)
       // A bot may have been removed or changed while an earlier specialist worked.
       if (input.bot) this.recipient(input.bot, input.boardRole === 'coordinator')
-      let body = ''
       const files = selectedFiles(post, run)
       if (files) input.attachments = this.store.files.forModel(files, 'discussion', id)
-      for await (const delta of this.models.generate(input, signal)) {
-        signal.throwIfAborted()
-        body += delta
-        if (body.length > 8000) throw new Error('Comment too long')
-      }
+      const report = workspace
+        ? await preparePatch(workspace, input, this.models, this.projects!.patch!, signal)
+        : await this.report(input, signal)
       signal.throwIfAborted()
-      if (!body.trim()) throw new Error('Empty comment')
       // Owner votes and comments can arrive while the model is generating.
       const latest = this.store.read('discussion', id)
       if (
@@ -368,7 +412,7 @@ export class DiscussionBoard {
       const updated = append(latest, {
         id: randomUUID(),
         parentId,
-        body: body.trim(),
+        ...report,
         author: run.participants[index % run.participants.length]!,
         boardRole: input.boardRole,
         createdAt: Date.now(),
