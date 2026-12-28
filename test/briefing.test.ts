@@ -4,6 +4,7 @@ import type { Approval, Bot, SlackRequest, Task, TaskWork, ThreadSummary } from 
 import { brief } from '../apps/web/src/brief.ts'
 import {
   channelName,
+  displayBrief,
   mentionStatus,
   mentionSubject,
   mentionText,
@@ -202,4 +203,31 @@ test('Slack mentions stay separate from chats and move through the briefing by l
   assert.equal(mentionSubject(tagged), 'Ask @teammate to review.')
   assert.equal(mentionSubject({ ...tagged, text: '<@U1> <@W2>' }), '@Jules @Lee')
   assert.equal(mentionSubject({ ...tagged, text: '<@U1> owns this.' }), '@Jules owns this.')
+
+  const legacy = {
+    id: 'brief-' + tagged.id,
+    title: tagged.text.replace('\n', ' '),
+    preview: tagged.text.replace('\n', ' '),
+    body: tagged.text,
+  }
+  const display = displayBrief(legacy, [tagged])
+  assert.equal(display.title, 'Ask @teammate to review.')
+  assert.equal(display.preview, '@Jules @Lee Ask @teammate to review.')
+  assert.equal(display.body, '@Jules @Lee\nAsk @teammate to review.')
+  assert.equal(legacy.body, tagged.text)
+  const edited = { ...legacy, title: 'My title', preview: 'My notes', body: 'My notes' }
+  assert.deepEqual(displayBrief(edited, [tagged]), edited)
+  const automatic = { ...legacy, fromSlack: true as const }
+  assert.equal(displayBrief(automatic, [tagged]), automatic)
+  assert.equal(displayBrief(legacy, []), legacy)
+  const long = { ...tagged, text: '<@U1> '.repeat(31) + 'Check-in' }
+  const clipped = {
+    ...legacy,
+    title: long.text.slice(0, 80),
+    preview: long.text.slice(0, 180),
+    body: long.text,
+  }
+  const rendered = displayBrief(clipped, [long])
+  assert.equal(rendered.title, 'Check-in')
+  assert.doesNotMatch(rendered.preview, /<@/)
 })

@@ -177,3 +177,38 @@ test('Slack groups show names and only actionable mentions start private Board w
   ).toBeVisible()
   expect(commands).toEqual([])
 })
+
+test('older Slack handoffs render readable names without editing the saved brief', async ({
+  page,
+  app,
+}) => {
+  const subject = 'Connection check from Atlas, no task attached. Please reply in the thread.'
+  const body = '<@UJULES> <@WLEE> <@UMINA> <@UDOM> ' + subject
+  await emitMention(app, { sender: 'bot', channelId: 'CTEAM', text: body })
+  const state: Workspace = await (await page.request.get(app.origin + '/api/state')).json()
+  const id = 'brief-' + state.slackRequests!.find((item) => item.text === body)!.id
+  const title = body.slice(0, 80)
+  const response = await page.request.post(app.origin + '/api/commands', {
+    headers: { Origin: app.origin },
+    data: {
+      requestId: crypto.randomUUID(),
+      command: { type: 'discussion.create', id, title, body },
+    },
+  })
+  expect(response.ok()).toBe(true)
+  await page.goto('about:blank')
+  await page.goto(app.origin + '/#board')
+  const post = page.getByRole('article', { name: subject })
+  await expect(post).toContainText('@Jules @Lee @Mina @Dom')
+  await expect(post).not.toContainText('<@')
+  await button(page, subject).click()
+  await expect(page.getByRole('heading', { name: subject })).toBeVisible()
+  await expect(page.getByRole('article').first().locator('bdi')).toHaveText([
+    '@Jules',
+    '@Lee',
+    '@Mina',
+    '@Dom',
+  ])
+  const raw = await page.request.get(app.origin + '/api/discussions/' + id)
+  expect(await raw.json()).toMatchObject({ id, title, body, commentCount: 0 })
+})
