@@ -25,6 +25,7 @@ import { coordinator, Team } from './team.ts'
 
 export { AgentError, Store, type DomainEvent, type Notice } from './store.ts'
 export { connectors, type Connectors } from './connectors.ts'
+export { projectResearch, type ResearchSource } from './research.ts'
 export { taskReport } from './work.ts'
 
 export type Models = {
@@ -60,7 +61,7 @@ export class Agent {
     this.models = models
     this.services = services
     this.channels = { slack: channels.slack, telegram: channels.telegram }
-    this.slackInbox = new SlackInbox(store, this.shutdown.signal)
+    this.slackInbox = new SlackInbox(store, this.shutdown.signal, services.research)
     this.memories = new PersonalMemory(store)
     this.board = new DiscussionBoard(store, models, this.shutdown.signal)
     this.team = new Team(store, models, this.shutdown.signal)
@@ -124,6 +125,8 @@ export class Agent {
     if (this.store.has(key)) throw new AgentError('Already processed.', 409)
     switch (cmd.type) {
       case 'slack.reply':
+      case 'slack.research':
+      case 'slack.resolve':
       case 'slack.dismiss':
       case 'slack.allow':
       case 'slack.revoke':

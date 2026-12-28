@@ -141,6 +141,24 @@ const agent = new Agent(
   new Store(directory),
   models,
   {
+    ...(process.env.PITESER_TEST_MENTIONS === '1'
+      ? {
+          research: async () => ({
+            checked: 1,
+            unavailable: 0,
+            hits: [
+              {
+                repo: 'demo/release',
+                path: 'src/release.ts',
+                line: 12,
+                sha: 'a'.repeat(40),
+                terms: ['release'],
+                exact: true,
+              },
+            ],
+          }),
+        }
+      : {}),
     connections: [
       { id: 'github', available: true, description: 'Public issues and pull requests' },
       { id: 'notion', available: false, description: 'Shared pages by title' },

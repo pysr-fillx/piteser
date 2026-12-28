@@ -1,7 +1,16 @@
-import { useState } from 'react'
-import { ArrowUpRight, Bot, ChevronDown, Send, SlidersHorizontal, UserRound } from 'lucide-react'
+import { useId, useState } from 'react'
+import {
+  ArrowUpRight,
+  Bot,
+  ChevronDown,
+  MessageSquarePlus,
+  Send,
+  SlidersHorizontal,
+  UserRound,
+} from 'lucide-react'
 import {
   matchesRule,
+  movingFromChatToSlack,
   slackChecks,
   slackReplyLimit,
   type SlackRequest,
@@ -10,9 +19,23 @@ import {
 } from '@piteser/core'
 import { Button } from '@piteser/ui'
 import { channelName, mentionStatus, mentionText, senderKind, senderName } from './mention.ts'
+import { MentionResearch } from './mention-research.tsx'
 import type { Dispatch } from './tools.tsx'
 
-type Props = { state: Pick<Workspace, 'slackReplies' | 'slackRules'>; dispatch: Dispatch }
+type Props = {
+  state: Pick<Workspace, 'slackReplies' | 'slackRules' | 'slackResearchEnabled'>
+  dispatch: Dispatch
+}
+
+// Use reviewed phrases only. A public draft never copies private repository evidence.
+function acknowledgment(request: SlackRequest) {
+  if (request.research?.decision === 'clarify') {
+    if (movingFromChatToSlack(request.text))
+      return 'Got it. I’m checking which job sends the post. Could you share a link to the last Google Chat post so I can confirm the source before changing delivery?'
+    return 'Thanks for flagging this. Could you share a link to the specific example so I can confirm what needs changing?'
+  }
+  return 'Thanks for flagging this. I’ll look into it before making any changes.'
+}
 
 function threadTime(timestamp: string) {
   const start = new Date(Number(timestamp) * 1000)
@@ -35,6 +58,9 @@ function keepReplyVisible(field: HTMLTextAreaElement | null) {
   }
   const resize = new ResizeObserver(reveal)
   resize.observe(panel)
+  // A research report can arrive above the reply while the keyboard is up.
+  const content = field.closest('[data-mention-review]')
+  if (content) resize.observe(content)
   field.addEventListener('focus', reveal)
   return () => {
     resize.disconnect()
@@ -168,6 +194,7 @@ function SenderRule({ request, state, dispatch }: Props & { request: SlackReques
 
 export function MentionReview({ request, state, dispatch }: Props & { request: SlackRequest }) {
   const { id, version, status, reply, teamId, channelId, threadTs } = request
+  const fieldId = useId()
   // The private composer never owns this draft. Freeze both text and version
   // for review so a second device can't silently change what is approved.
   const [draft, write] = useState(status === 'failed' ? (reply ?? '') : '')
@@ -180,7 +207,7 @@ export function MentionReview({ request, state, dispatch }: Props & { request: S
   const confirming = editable && preview?.version === version && state.slackReplies
   const channel = new URLSearchParams({ channel: channelId, team: teamId })
   return (
-    <div className="space-y-3 text-sm">
+    <div data-mention-review className="space-y-3 text-sm">
       <Identity item={request} />
       <blockquote
         className="max-h-40 overflow-y-auto rounded-xl bg-secondary px-3 py-2.5 text-[15px] whitespace-pre-wrap"
@@ -262,14 +289,31 @@ export function MentionReview({ request, state, dispatch }: Props & { request: S
         </div>
       ) : (
         <>
+          <MentionResearch
+            request={request}
+            enabled={!!state.slackResearchEnabled}
+            dispatch={dispatch}
+          />
           {editable &&
             (state.slackReplies ? (
-              <label className="block font-medium">
-                Reply to Slack
+              <div>
+                <div className="flex flex-wrap items-center justify-between gap-x-2">
+                  <label htmlFor={fieldId} className="font-medium">
+                    Reply to Slack
+                  </label>
+                  <Button
+                    variant="ghost"
+                    className="h-11 rounded-full text-xs has-[>svg]:px-1.5"
+                    disabled={busy || !!draft}
+                    onClick={() => write((current) => current || acknowledgment(request))}
+                  >
+                    <MessageSquarePlus /> Draft acknowledgment
+                  </Button>
+                </div>
                 <textarea
+                  id={fieldId}
                   ref={keepReplyVisible}
-                  aria-label="Reply to Slack"
-                  className="field mt-1.5 block max-h-[max(44px,var(--available)-10rem)] scroll-mb-16 resize-y py-2 font-normal"
+                  className="field block max-h-[max(44px,var(--available)-10rem)] scroll-mb-16 resize-y py-2"
                   rows={3}
                   value={draft}
                   disabled={busy}
@@ -282,7 +326,7 @@ export function MentionReview({ request, state, dispatch }: Props & { request: S
                     Shorten your reply to {slackReplyLimit} characters.
                   </span>
                 )}
-              </label>
+              </div>
             ) : (
               <p>Slack replies are unavailable.</p>
             ))}

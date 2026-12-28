@@ -10,6 +10,7 @@ import {
   type SlackRule,
 } from '@piteser/core'
 import { AgentError, Store } from './store.ts'
+import { MentionResearch, type ResearchSource } from './research.ts'
 
 type Stored = SlackRequest & { ownerId: string }
 type Account = Pick<SlackMentionTransport, 'teamId' | 'appId' | 'ownerId'>
@@ -62,12 +63,14 @@ function triage(mention: SlackMention, rule: SlackRule | undefined, attempted: b
 export class SlackInbox {
   private readonly store: Store
   private readonly shutdown: AbortSignal
+  private readonly research: MentionResearch
   private transport?: SlackMentionTransport
   private readonly sending = new Set<Promise<string>>()
 
-  constructor(store: Store, shutdown: AbortSignal) {
+  constructor(store: Store, shutdown: AbortSignal, source?: ResearchSource) {
     this.store = store
     this.shutdown = shutdown
+    this.research = new MentionResearch(store, shutdown, source)
     // A previous process may have lost Slack's acknowledgement after posting.
     for (const request of store.list('slackRequest')) {
       if (request.status === 'sending') this.finish(request, 'unknown')
@@ -82,15 +85,31 @@ export class SlackInbox {
   snapshot() {
     const account = this.transport
     if (!account) return {}
+    const reports = new Map(this.store.list('slackResearch').map((study) => [study.id, study]))
     const slackRequests = this.store
       .list('slackRequest')
       .filter((item) => belongs(item, account))
-      .map(visible)
+      .map((item) => {
+        const study = reports.get(item.id)
+        if (!study) return visible(item)
+        const { resolved, ...research } = study
+        return {
+          ...visible(item),
+          research,
+          ...(resolved ? { resolved } : {}),
+          updatedAt: Math.max(item.updatedAt, research.finishedAt ?? research.startedAt),
+        }
+      })
     const slackRules = this.store
       .list('slackRule')
       .filter((item) => belongs(item, account))
       .map(visible)
-    return { slackRequests, slackRules, slackReplies: !this.shutdown.aborted }
+    return {
+      slackRequests,
+      slackRules,
+      slackReplies: !this.shutdown.aborted,
+      slackResearchEnabled: this.research.enabled,
+    }
   }
 
   private ruleFor(account: Account, sender: SlackMention | SlackRequest) {
@@ -177,14 +196,15 @@ export class SlackInbox {
       this.store.commit(key, { type: 'slack.rule_allowed', slackRule })
       return 'Automatic replies enabled for future checks.'
     }
-    if (
-      request.version !== cmd.version ||
-      !(
-        request.status === 'pending' ||
-        request.status === 'failed' ||
-        (cmd.type === 'slack.dismiss' && request.status === 'unknown')
-      )
-    )
+    if (request.version !== cmd.version)
+      throw new AgentError('This mention has changed. Review it again.', 409)
+    if (cmd.type === 'slack.research') return this.research.request(key, request)
+    if (cmd.type === 'slack.resolve') return this.research.resolve(key, request, cmd.runId)
+    if (!(
+      request.status === 'pending' ||
+      request.status === 'failed' ||
+      (cmd.type === 'slack.dismiss' && request.status === 'unknown')
+    ))
       throw new AgentError('This mention has changed. Review it again.', 409)
     if (cmd.type === 'slack.dismiss') {
       this.store.commit(key, {
@@ -259,6 +279,6 @@ export class SlackInbox {
   }
 
   close() {
-    return Promise.allSettled(this.sending)
+    return Promise.all([Promise.allSettled(this.sending), this.research.close()])
   }
 }

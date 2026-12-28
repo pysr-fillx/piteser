@@ -90,6 +90,133 @@ test('approving an exact reply to a teammate keeps Slack out of private chats', 
   expect(after.slackRequests).toMatchObject([{ status: 'sent', reply: text, automatic: false }])
 })
 
+test('research stays private through acknowledgment and remains a decision until marked done', async ({
+  page,
+  app,
+}) => {
+  const sent = commands(page, app)
+  const before = await state(page, app)
+  const { id, version } = before.slackRequests![0]!
+  const card = page.getByRole('article', { name: /Maya/ })
+  const report = dialog(page).getByRole('region', { name: 'Private project research' })
+  const draft = button(page, 'Draft acknowledgment')
+  await button(page, 'Review mention').click()
+  await draft.click()
+  await expect(reply(page)).toHaveValue(/Thanks for flagging this/)
+  await expect(draft).toBeDisabled()
+  const text = 'Got it. I’ll check the schedule.'
+  await reply(page).fill(text)
+  await expect(draft).toBeDisabled()
+  expect(sent).toEqual([])
+  await button(page, 'Research projects').click()
+  await expect(report.getByRole('heading')).toHaveText('Review first')
+  await expect(report).toContainText('Next step')
+  await expect(report).toContainText('1 project checked')
+  await report.getByText('Evidence (1)').click()
+  await expect(report.getByRole('listitem')).toContainText('src/release.ts:12')
+  await expect(report.getByRole('listitem')).toContainText('demo/release')
+  await expect(report.getByRole('listitem')).toContainText('aaaaaaaa')
+  await expect(reply(page)).toHaveValue(text)
+  expect(sent).toEqual([{ type: 'slack.research', id, version }])
+  await button(page, 'Review reply').click()
+  await expect(dialog(page).getByText(text, { exact: true })).toBeVisible()
+  await expect(dialog(page)).not.toContainText('demo/release')
+  await button(page, 'Send to Slack').click()
+  await expect(dialog(page).getByRole('status')).toContainText('Sent')
+  await expect(report).toContainText('Review first')
+  const delivered = (await state(page, app)).slackRequests![0]!
+  expect(delivered).toMatchObject({
+    status: 'sent',
+    reply: text,
+    research: { status: 'completed', decision: 'review' },
+  })
+  await button(page, 'Close').click()
+  await page.reload()
+  await expect(card).toContainText('Review first')
+  await button(page, 'Review mention').click()
+  await button(page, 'Mark done').click()
+  await expect(dialog(page).getByRole('status')).toContainText('Sent · Done')
+  await expect(button(page, 'Check again')).toHaveCount(0)
+  await button(page, 'Close').click()
+  await expect(card).toHaveCount(0)
+  await button(page, 'Handled').click()
+  await page.getByRole('button', { name: /Sent · Done/ }).click()
+  await expect(report).toContainText('Review first')
+  await expect(dialog(page).getByRole('status')).toContainText(text)
+  expect(sent).toEqual([
+    { type: 'slack.research', id, version },
+    { type: 'slack.reply', id, version, text },
+    { type: 'slack.resolve', id, version: delivered.version, runId: delivered.research!.runId },
+  ])
+  const after = await state(page, app)
+  expect(after.threads).toEqual(before.threads)
+  expect(after.slackRequests![0]!.resolved).toBe(true)
+})
+
+test('a copied request with an unverified sender gets a private next step across phone layouts', async ({
+  page,
+  app,
+}) => {
+  const sent = commands(page, app)
+  await emitMention(app, {
+    sender: 'owner',
+    text: 'Can you move our Monday “Weekly summary” from Google Chat to Slack?',
+  })
+  const card = page.getByRole('article', { name: /Owner/ })
+  await card.getByRole('button', { name: 'Review mention' }).click()
+  await button(page, 'Research projects').click()
+  const report = dialog(page).getByRole('region', { name: 'Private project research' })
+  await expect(report.getByRole('heading')).toHaveText('Ask for details')
+  await expect(report).toContainText('sending app')
+  await expect(reply(page)).toHaveValue('')
+  await expect(button(page, 'Automatic replies')).toHaveCount(0)
+  await button(page, 'Draft acknowledgment').click()
+  const draft = await reply(page).inputValue()
+  expect(draft).toContain('a link to the last Google Chat post')
+  expect(draft).not.toContain('demo/release')
+  await report.getByText('Evidence (1)').click()
+  for (const size of [
+    { width: 466, height: 678 },
+    { width: 669, height: 951 },
+  ]) {
+    await page.setViewportSize(size)
+    await expect(reply(page)).toHaveValue(draft)
+    expect(await report.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1)
+  }
+  await button(page, 'Close').click()
+  await expect(card).toContainText('Ask for details')
+  expect(sent.map((command) => command.type)).toEqual(['slack.research'])
+})
+
+test('Activity can research and recheck a sent mention without resending it', async ({
+  page,
+  app,
+}) => {
+  const sent = commands(page, app)
+  await button(page, 'Review mention').click()
+  await button(page, 'Draft acknowledgment').click()
+  await button(page, 'Review reply').click()
+  await button(page, 'Send to Slack').click()
+  await expect(dialog(page).getByRole('status')).toContainText('Sent')
+  await button(page, 'Close').click()
+  await button(page, 'Channel activity').click()
+  const row = button(page, 'Open Slack mention Maya in #release · ' + release)
+  await row.click()
+  await button(page, 'Research projects').click()
+  await expect(button(page, 'Check again')).toBeEnabled()
+  await button(page, 'Check again').click()
+  await expect(button(page, 'Mark done')).toBeEnabled()
+  await expect(reply(page)).toHaveCount(0)
+  await button(page, 'Close').click()
+  await page.getByRole('searchbox', { name: 'Search activity' }).fill('src/release.ts')
+  await expect(row).toContainText('Review first')
+  expect(sent.map((command) => command.type)).toEqual([
+    'slack.reply',
+    'slack.research',
+    'slack.research',
+  ])
+})
+
 test('live agent mentions require review unless an exact check matches an enabled sender and channel', async ({
   page,
   app,

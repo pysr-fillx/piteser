@@ -15,7 +15,14 @@ import { describeAction, type Workspace } from '@piteser/core'
 import { Button, Panel } from '@piteser/ui'
 import { brief, itemTime, type BriefItem } from './brief.ts'
 import { BotAvatar } from './bots.tsx'
-import { channelName, mentionStatus, mentionText, senderKind, senderName } from './mention.ts'
+import {
+  channelName,
+  mentionStatus,
+  mentionText,
+  researchTitle,
+  senderKind,
+  senderName,
+} from './mention.ts'
 import { MentionReview } from './mention-review.tsx'
 import { TaskItem } from './tasks.tsx'
 import { ApprovalCard, sourceLabel, type Dispatch, type Tool } from './tools.tsx'
@@ -52,7 +59,10 @@ function decision(item: BriefItem) {
     const request = item.value
     return {
       source: 'Slack · ' + channelName(request),
-      reason: mentionStatus(request),
+      reason:
+        request.research && (request.status === 'pending' || request.status === 'sent')
+          ? researchTitle(request.research)
+          : mentionStatus(request),
       title: senderName(request) + ' · ' + senderKind[request.sender],
       detail: mentionText(request),
       prompt: undefined,

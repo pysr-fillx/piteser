@@ -227,6 +227,7 @@ export type Workspace = MessagingChannels & {
   slackRequests?: SlackRequest[]
   slackRules?: SlackRule[]
   slackReplies?: boolean
+  slackResearchEnabled?: boolean
   discussions: DiscussionSummary[]
   providers: ProviderInfo[]
   connections: Connection[]
