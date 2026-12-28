@@ -105,11 +105,23 @@ To show names on both saved and new mentions, give the bot optional `users:read`
 
 #### Automatic Board research
 
-Set `PITESER_SLACK_AUTO_BOARD=1` in the combined Slack and web service and restart it. This enables private research for new actionable mentions from people and bots across the installed workspace. Leave the setting unset to keep handoffs manual. Existing inbox items are never reclassified.
+Set `PITESER_SLACK_AUTO_BOARD=1` in the combined Slack and web service and restart it. This enables private decisions for new mentions from people and bots. Leave it unset for manual handoffs. On upgrade, existing installations with automatic research enabled will send eligible mention text to the coordinator model for classification. To keep the previous local keyword rules and disable workspace replies, set `PITESER_SLACK_DECISIONS=0`.
 
-- Piteser checks the text locally for concrete requests such as “Please investigate why the weekly analytics job failed.” Check-ins, greetings, ambiguous phrasing, file shares, external channels and unverified formatted messages stay in review. The rules recognize common English and Thai requests and can miss unusual wording. Use **Delegate on Board** to handle a missed request.
-- The Board sends the brief with readable names to the configured team models. A matching project specialist can also receive read-only evidence from [configured Git snapshots](docs/project-delegation.md). Piteser summarizes their findings in the private post. Automatic runs skip AWS, Slack history checks, patch workspaces, attachments and personal context.
-- Open **Decisions** or **Activity → Slack** and choose **Open on Board**. Dismiss a queued request to skip it, or use **Stop** on a running discussion. If the team is unavailable, the original request remains available for manual delegation. You still approve any reply to a work request. Patching, publishing and deploying require separate approval.
+The classifier receives the visible request with Slack user tags and URLs removed. It gets no history, personal memory, files or tools. Piteser checks that formatted sections agree with Slack’s fallback text. External channels, shared messages, unverified formatting and detected sensitive requests stay with the owner. A missing or invalid model result also goes to review.
+
+**Activity → Slack → Automatic replies → Enable workspace replies** authorizes fixed public answers to new mentions across internal channels. This setting starts off. It is separate from individual sender rules for `ping` and `help`. The same panel lets you revoke it. A new grant never authorizes older messages or an answer still waiting under a revoked grant.
+
+| Request                                     | Private action                                             | With workspace replies enabled                                                                 |
+| ------------------------------------------- | ---------------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
+| Connection or capabilities                  | Check the current configuration                            | Give a short status                                                                            |
+| Team readiness                              | Ask the project team to review responsibilities and limits | Answer in five points after the Board finishes successfully. Ask the owner to confirm any role |
+| Investigation                               | Start a private Board discussion                           | Acknowledge once the Board starts                                                              |
+| Implementation                              | Prepare a private plan                                     | Wait for owner review                                                                          |
+| Unclear, sensitive or consequential request | Leave it for owner review                                  | Wait for owner review                                                                          |
+
+The model chooses a category. Only server templates can go out automatically. Piteser allows one automatic attempt per thread across the workspace rule and individual sender rules, even after restarts or uncertain delivery. When a suggestion is available, **Use suggested reply** copies it to your editor. You can edit it before approving the exact text.
+
+Open **Activity → Slack → Open on Board** to see the team and private summary. The team models receive the brief with readable names. Project specialists can see read-only evidence from [configured Git snapshots](docs/project-delegation.md). Automatic work skips AWS, Slack history, patch workspaces, attachments and personal context. Patches, publishing, deployment and commitments still require separate approval. **Dismiss** skips a queued request and **Stop** ends a running discussion. Existing inbox items are never reclassified.
 
 #### Acknowledge and research a request
 

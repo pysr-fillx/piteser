@@ -19,7 +19,9 @@ import {
 } from '@piteser/core'
 import { Button } from '@piteser/ui'
 import {
+  boardStatus,
   channelName,
+  intentLabel,
   mentionStatus,
   mentionSubject,
   mentionText,
@@ -103,12 +105,54 @@ function Identity({
   )
 }
 
+function WorkspaceReplies({ state, dispatch }: Props) {
+  const [busy, setBusy] = useState(false)
+  const expected = state.slackWorkspaceVersion
+  if (!state.slackDecisions || !expected) return null
+  const enabled = state.slackWorkspaceReplies
+  return (
+    <section aria-label="Workspace replies" className="space-y-2 border-b pb-4">
+      <h3 className="flex items-center justify-between font-semibold">
+        Workspace replies
+        <span className="rounded-full bg-secondary px-2 py-1 text-xs">
+          {enabled ? 'On' : 'Off'}
+        </span>
+      </h3>
+      <p>
+        AI classifies new @mentions from people and bots. This setting allows one fixed reply per
+        thread in any internal Slack channel. Everyone in that channel can read it.
+      </p>
+      <ul className="list-disc space-y-1 pl-5">
+        <li>Answer connection checks, ping, help and capability questions.</li>
+        <li>Answer readiness questions in a numbered list after private Board work succeeds.</li>
+        <li>Acknowledge an investigation once the Board starts it.</li>
+      </ul>
+      <p className="text-muted-foreground">
+        Implementation plans stay private. Piteser won’t post AI-written text, promise changes or
+        reply to older messages. Turning this off keeps sender rules active.
+      </p>
+      <Button
+        variant={enabled ? 'outline' : 'default'}
+        className="h-11 rounded-full"
+        disabled={busy || !state.slackReplies}
+        onClick={async () => {
+          setBusy(true)
+          await dispatch({ type: 'slack.workspace', enabled: !enabled, expected })
+          setBusy(false)
+        }}
+      >
+        {enabled ? 'Turn off workspace replies' : 'Enable workspace replies'}
+      </Button>
+    </section>
+  )
+}
+
 function CheckReplies() {
   return (
     <div className="space-y-2 text-sm">
       <p>
-        Only plain <strong>ping</strong> or <strong>help</strong> mentions get a fixed reply, once
-        per Slack thread. Everyone in the channel can read it. You approve all other replies.
+        Sender rules reply only to plain <strong>ping</strong> or <strong>help</strong> mentions,
+        once per Slack thread. Everyone in the channel can read the reply.
       </p>
       <dl className="grid grid-cols-[auto_1fr] gap-2 rounded-xl bg-secondary p-3">
         {Object.entries(slackChecks).map(([name, reply]) => (
@@ -144,10 +188,11 @@ function TurnOff({ rule, dispatch }: { rule: SlackRule; dispatch: Dispatch }) {
 export function AutomaticReplies({ state, dispatch }: Props) {
   return (
     <div className="space-y-3 text-sm">
+      <WorkspaceReplies state={state} dispatch={dispatch} />
+      <h3 className="font-semibold">Sender rules</h3>
       <CheckReplies />
       {state.slackRules?.length ? (
         <div className="divide-y">
-          <h3 className="pb-2 font-medium">Enabled in Slack</h3>
           {state.slackRules.map((rule) => (
             <div key={rule.id} className="flex items-center justify-between gap-2 py-2">
               <Identity item={rule} details />
@@ -157,18 +202,19 @@ export function AutomaticReplies({ state, dispatch }: Props) {
         </div>
       ) : (
         <p role="status" className="text-muted-foreground">
-          Automatic replies are off. Open a Slack mention to allow a specific sender in one channel.
+          No sender rules. Open a Slack mention to allow a specific sender in one channel.
         </p>
       )}
     </div>
   )
 }
 
-function SenderRule({ request, state, dispatch }: Props & { request: SlackRequest }) {
+function ReplySettings({ request, state, dispatch }: Props & { request: SlackRequest }) {
   const [expanded, expand] = useState(false)
   const [busy, setBusy] = useState(false)
   const rule = state.slackRules?.find((item) => matchesRule(request, item))
-  if (request.sender === 'owner' || !state.slackRules || (!rule && !state.slackReplies)) return null
+  const senderRule = request.sender !== 'owner' && state.slackRules && (rule || state.slackReplies)
+  if (!state.slackDecisions && !senderRule) return null
   return (
     <div className="border-t">
       <Button
@@ -179,28 +225,36 @@ function SenderRule({ request, state, dispatch }: Props & { request: SlackReques
         onClick={() => expand(!expanded)}
       >
         <SlidersHorizontal /> Automatic replies
-        <span className="ml-auto text-muted-foreground">{rule ? 'On' : 'Off'}</span>
+        <span className="ml-auto text-muted-foreground">
+          {state.slackWorkspaceReplies ? 'Workspace' : rule ? 'On' : 'Off'}
+        </span>
         <ChevronDown className={expanded ? 'rotate-180' : ''} />
       </Button>
       {expanded && (
         <div className="space-y-3 py-2">
-          <p>Applies only to future mentions from this sender in this channel.</p>
-          <Identity item={request} details />
-          <CheckReplies />
-          {rule ? (
-            <TurnOff rule={rule} dispatch={dispatch} />
-          ) : (
-            <Button
-              className="h-11 rounded-full"
-              disabled={busy}
-              onClick={async () => {
-                setBusy(true)
-                await dispatch({ type: 'slack.allow', id: request.id })
-                setBusy(false)
-              }}
-            >
-              Enable automatic replies
-            </Button>
+          <WorkspaceReplies state={state} dispatch={dispatch} />
+          {senderRule && (
+            <>
+              <h3 className="font-semibold">Sender rule</h3>
+              <p>Applies only to future mentions from this sender in this channel.</p>
+              <Identity item={request} details />
+              <CheckReplies />
+              {rule ? (
+                <TurnOff rule={rule} dispatch={dispatch} />
+              ) : (
+                <Button
+                  className="h-11 rounded-full"
+                  disabled={busy}
+                  onClick={async () => {
+                    setBusy(true)
+                    await dispatch({ type: 'slack.allow', id: request.id })
+                    setBusy(false)
+                  }}
+                >
+                  {state.slackDecisions ? 'Enable ping and help' : 'Enable automatic replies'}
+                </Button>
+              )}
+            </>
           )}
         </div>
       )}
@@ -222,7 +276,8 @@ export function MentionReview({ request, state, dispatch }: Props & { request: S
   const editable = status === 'pending' || status === 'failed'
   const confirming = editable && preview?.version === version && state.slackReplies
   const channel = new URLSearchParams({ channel: channelId, team: teamId })
-  const canDelegate = request.text.trim() && !request.resolved && (editable || status === 'sent')
+  const canDelegate =
+    request.text.trim() && !request.deciding && !request.resolved && (editable || status === 'sent')
   return (
     <div data-mention-review className="space-y-3 text-sm">
       <Identity item={request} details={!!confirming} />
@@ -241,13 +296,20 @@ export function MentionReview({ request, state, dispatch }: Props & { request: S
         </a>
       </div>
       <div role="status" className="space-y-1">
-        <p className="font-medium">{mentionStatus(request)}</p>
+        <p className="font-medium">
+          {[
+            mentionStatus(request),
+            request.intent && intentLabel[request.intent],
+            boardStatus(request),
+          ]
+            .filter(Boolean)
+            .join(' · ')}
+        </p>
         <p className="text-muted-foreground">
-          {request.boardQueued && status === 'pending'
-            ? 'Queued for private Board research. No reply sent.'
-            : request.delegated && status === 'pending'
-              ? 'Piteser started private research on the Board. No reply sent.'
-              : request.reason}
+          {request.reason}
+          {status === 'pending' && !request.intent && (request.boardQueued || request.delegated)
+            ? ' No reply sent.'
+            : ''}
         </p>
         {reply && (
           <p
@@ -341,9 +403,12 @@ export function MentionReview({ request, state, dispatch }: Props & { request: S
                     variant="ghost"
                     className="h-11 rounded-full text-xs has-[>svg]:px-1.5"
                     disabled={busy || !!draft}
-                    onClick={() => write((current) => current || acknowledgment(request))}
+                    onClick={() =>
+                      write((current) => current || request.suggestion || acknowledgment(request))
+                    }
                   >
-                    <MessageSquarePlus /> Draft acknowledgment
+                    <MessageSquarePlus />{' '}
+                    {request.suggestion ? 'Use suggested reply' : 'Draft acknowledgment'}
                   </Button>
                 </div>
                 <textarea
@@ -394,7 +459,7 @@ export function MentionReview({ request, state, dispatch }: Props & { request: S
               )}
             </div>
           )}
-          <SenderRule state={state} request={request} dispatch={dispatch} />
+          <ReplySettings state={state} request={request} dispatch={dispatch} />
         </>
       )}
     </div>

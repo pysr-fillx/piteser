@@ -39,9 +39,30 @@ const models: Models = {
     },
   ],
   async *generate(
-    { prompt, tasks, discussion, assignment, bot, attachments, memories, patchRequest },
+    {
+      prompt,
+      tasks,
+      discussion,
+      assignment,
+      bot,
+      attachments,
+      memories,
+      patchRequest,
+      slackDecision,
+    },
     signal,
   ) {
+    if (slackDecision) {
+      const intent = prompt.includes('readiness')
+        ? 'readiness'
+        : prompt.includes('investigate')
+          ? 'investigate'
+          : prompt.includes('implement')
+            ? 'implement'
+            : 'review'
+      yield JSON.stringify({ intent })
+      return
+    }
     if (patchRequest) {
       yield JSON.stringify({
         finding: 'The digest was scheduled for Tuesday.',

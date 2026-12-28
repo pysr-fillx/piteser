@@ -245,12 +245,17 @@ export type Workspace = MessagingChannels & {
   slackReplies?: boolean
   slackResearchEnabled?: boolean
   slackAutoBoard?: boolean
+  slackDecisions?: boolean
+  slackWorkspaceReplies?: boolean
+  slackWorkspaceVersion?: string
   slackVerificationEnabled?: boolean
   discussions: DiscussionSummary[]
   providers: ProviderInfo[]
   connections: Connection[]
 }
 export type ChatContext = {
+  slackBrief?: 'readiness' | 'implement'
+  slackDecision?: true
   attachments?: AttachmentContent[]
   discussion?: { name: string; role: string }
   canSuggestBoard?: boolean

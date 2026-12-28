@@ -51,6 +51,15 @@ const schemas = {
   slackWork: z.object({ id }),
   slackResearch: slackResearch.extend({ resolved: z.boolean().optional() }),
   slackRule: slackRule.extend({ ownerId: id }),
+  slackWorkspace: z.strictObject({
+    id,
+    teamId: id,
+    appId: id,
+    ownerId: id,
+    enabled: z.boolean(),
+    changedAt: z.int(),
+    grant: id,
+  }),
 }
 type Records = {
   slackResearch: z.infer<typeof schemas.slackResearch>
@@ -58,6 +67,7 @@ type Records = {
   slackLabels: z.infer<typeof schemas.slackLabels>
   slackWork: z.infer<typeof schemas.slackWork>
   slackRule: z.infer<typeof schemas.slackRule>
+  slackWorkspace: z.infer<typeof schemas.slackWorkspace>
   approval: Approval
   bot: Bot
   task: Task
@@ -84,6 +94,8 @@ export type DomainEvent =
       type:
         | 'slack.mention_received'
         | 'slack.review_requested'
+        | 'slack.decision_requested'
+        | 'slack.decided'
         | 'slack.reply_claimed'
         | 'slack.reply_sent'
         | 'slack.reply_failed'
@@ -95,6 +107,7 @@ export type DomainEvent =
   | { type: 'slack.delegation_requested'; slackWork: Records['slackWork'] }
   | { type: 'slack.delegated' | 'slack.delegation_skipped'; id: string }
   | { type: 'slack.rule_allowed'; slackRule: Records['slackRule'] }
+  | { type: 'slack.workspace_changed'; slackWorkspace: Records['slackWorkspace'] }
   | { type: 'slack.rule_revoked'; id: string }
   | { type: 'bot.created' | 'bot.updated'; bot: Bot }
   | { type: 'bot.deleted' | 'task.deleted'; id: string }
@@ -340,6 +353,7 @@ export class Store {
 }
 
 function projection(event: DomainEvent): [Collection, Records[Collection] | string] {
+  if ('slackWorkspace' in event) return ['slackWorkspace', event.slackWorkspace]
   if ('slackResearch' in event) return ['slackResearch', event.slackResearch]
   if ('slackRequest' in event) return ['slackRequest', event.slackRequest]
   if ('slackLabels' in event) return ['slackLabels', event.slackLabels]

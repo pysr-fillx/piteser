@@ -110,6 +110,7 @@ function start(
       ...options.transport,
     },
     options.enabled ?? true,
+    false, // The local-only (PITESER_SLACK_DECISIONS=0) handoff path.
   )
   function wait(type: Notice['type'], count = 1) {
     return t.waitFor(
