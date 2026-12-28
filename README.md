@@ -84,7 +84,30 @@ Only your configured account can use private DMs and commands. Your own plain `@
 3. To respond, type in **Reply to Slack**, select **Review reply**, verify the channel and exact text, then choose **Send to Slack**. Everyone in that channel can read the reply in the original thread. If delivery is uncertain, check Slack before dismissing. Piteser will not repeat a send it cannot confirm.
 4. Optional — open **Automatic replies** on a mention to authorize fixed replies to future plain `ping` and `help` checks from that sender in that channel. Review both templates before enabling. The limit is one automatic attempt per thread, even across agents and restarts. Turn a rule off in **Activity → Automatic replies**.
 
-The local decision policy starts with automatic replies off for teammates and agents. Requests for work, commitments, tagged shares, files and ambiguous formatted messages require review. Channel tags create no private chats, tasks or memories. Message text and reply history stay in the local inbox. The inbox does not download channel files, invoke models, run commands or look up private data. Opted-in notifications open the briefing without including the message, sender or channel.
+The local decision policy starts with automatic replies off for teammates and agents. Requests for work, commitments, tagged shares, files and ambiguous formatted messages require review. Channel tags alone create no private chats, tasks or memories and cannot trigger a project search. Message text and reply history stay in the local inbox. Opted-in notifications open the briefing without including the message, sender or channel.
+
+#### Acknowledge and research a request
+
+**Draft acknowledgment** fills an empty reply with editable text. Review and approve it before posting. Acknowledging a request does not commit you to implementing it. There is one successful reply per mention. For more public follow-up, open the Slack thread.
+
+**Research projects** checks local Git snapshots for the paired owner. You can start before replying, or reopen a sent request in **Activity → Slack**. The report stays in **Decisions** after a reply until you select **Mark done**. Check the repository, commit, file, line and matching terms under **Evidence**. **Check again** searches the currently configured refs. It never resends an acknowledgment.
+
+The decision is a recommendation. **Ready to implement** is reserved for a narrowly worded typo or spelling correction with one exact source match and a complete search. **Review first** means a likely source needs owner judgment. **Ask for details** means more evidence is needed. For a weekly notification migration, a similarly named daily job or a different destination is insufficient. Confirm the original sender and verify a replacement delivery before retiring the old one. These actions never modify a checkout, run a job, change a destination, or share the evidence with Slack or a model.
+
+To enable research, put a `projects.json` file in the server's `PITESER_DATA_DIR` (default `~/.local/share/piteser/agent`). Use a file owned by the service user with mode `0600` and restart the service. For example, a checkout maintained outside Piteser could use this configuration.
+
+```json
+[
+  {
+    "repo": "example/dashboard",
+    "path": "/srv/projects/dashboard",
+    "ref": "refs/remotes/origin/main",
+    "aliases": ["Product dashboard"]
+  }
+]
+```
+
+Use up to 12 trusted, absolute checkout paths with `/usr/bin/git` installed. The optional ref defaults to `HEAD`. Searches read committed files only and never fetch, so keep the refs current separately. The search favors quoted English feature or job titles, known topics, delivery methods and scheduling terms. It returns up to eight leads and reports incomplete coverage. A missing or invalid file disables new searches. Existing reports remain private to the paired workspace.
 
 ### Telegram
 
@@ -200,6 +223,8 @@ flowchart TD
 [The store](packages/agent/src/store.ts) commits a command receipt, event metadata and updated records in one transaction. Subscribers receive a revision after commit. Duplicate deliveries cannot repeat committed task changes or model calls. A plain reply such as a list can be redelivered after an interrupted transport acknowledgement. The journal omits message bodies and cannot reconstruct deleted content. Interrupted runs and claimed external lookups are recorded as failures on restart. Phones can disconnect during a run and reopen its result.
 
 The [Slack inbox](packages/agent/src/mentions.ts) deduplicates events by delivery ID and by workspace, app, channel and message timestamp. Reply commands reference a specific version of an existing request. Only the server chooses the thread. The inbox records a claim before the network call, and a restart turns interrupted claims into uncertain deliveries. Automatic rules are scoped to the workspace, app, owner, channel, sender ID and sender kind. New grants exclude older posts even if Slack delivers them late.
+
+Paired research commands commit `slack.research_requested`. The [research worker](packages/agent/src/research.ts) listens for that event, runs a bounded [local search](packages/agent/src/project-search.ts) and records completion or failure independently of reply delivery. Results are joined to the visible mention only in the owner snapshot. Closing a sent item checks both the reply revision and the research run ID.
 
 The [discussion coordinator](packages/agent/src/board.ts) subscribes to committed `discussion.started` and `discussion.reply_posted` events. It checks the run ID and turn number, then records a unique `discussion.turn_claimed` receipt and advances the cursor before calling one model. A duplicate or late event cannot claim the same turn again. Committing the reply wakes the next participant. A stop, failure or restart ends the exchange. Only an explicit new start can schedule more replies.
 

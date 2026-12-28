@@ -10,6 +10,7 @@ import {
   discussion,
   discussionSummary,
   memory,
+  slackResearch,
   slackRequest,
   slackRule,
   id,
@@ -41,9 +42,11 @@ const schemas = {
   thread,
   discussion,
   slackRequest: slackRequest.extend({ ownerId: id }),
+  slackResearch: slackResearch.extend({ resolved: z.boolean().optional() }),
   slackRule: slackRule.extend({ ownerId: id }),
 }
 type Records = {
+  slackResearch: z.infer<typeof schemas.slackResearch>
   slackRequest: z.infer<typeof schemas.slackRequest>
   slackRule: z.infer<typeof schemas.slackRule>
   approval: Approval
@@ -60,6 +63,14 @@ type Collection = keyof Records
 // Each fact carries the next projection. The journal keeps only metadata so
 // deleting a chat or forgetting a memory also removes its contents.
 export type DomainEvent =
+  | {
+      type:
+        | 'slack.research_requested'
+        | 'slack.research_completed'
+        | 'slack.research_failed'
+        | 'slack.resolved'
+      slackResearch: Records['slackResearch']
+    }
   | {
       type:
         | 'slack.mention_received'
@@ -317,6 +328,7 @@ export class Store {
 }
 
 function projection(event: DomainEvent): [Collection, Records[Collection] | string] {
+  if ('slackResearch' in event) return ['slackResearch', event.slackResearch]
   if ('slackRequest' in event) return ['slackRequest', event.slackRequest]
   if ('slackRule' in event) return ['slackRule', event.slackRule]
   if (event.type === 'slack.rule_revoked') return ['slackRule', event.id]

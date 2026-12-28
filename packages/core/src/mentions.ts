@@ -43,6 +43,39 @@ export type SlackMentionTransport = {
 
 const reply = z.string().trim().min(1).max(slackReplyLimit)
 const version = z.int().positive()
+export function movingFromChatToSlack(text: string) {
+  return (
+    /\bfrom\s+google\s+chat\b[^.!?\n]{0,100}\bto\s+slack\b/i.test(text) &&
+    /\b(?:move|moving|switch|switching|migrate|migrating|redirect|forward|transfer)\b/i.test(text)
+  )
+}
+
+export const slackResearch = z.strictObject({
+  id,
+  runId: id,
+  status: z.enum(['running', 'completed', 'failed']),
+  startedAt: z.int().nonnegative(),
+  finishedAt: z.int().nonnegative().optional(),
+  decision: z.enum(['implement', 'review', 'clarify']).optional(),
+  summary: z.string().max(600).optional(),
+  nextStep: z.string().max(600).optional(),
+  checked: z.int().nonnegative().optional(),
+  unavailable: z.int().nonnegative().optional(),
+  evidence: z
+    .array(
+      z.strictObject({
+        repo: z.string().min(1).max(160),
+        sha: z.string().regex(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/),
+        path: z.string().min(1).max(512),
+        line: z.int().positive().optional(),
+        terms: z.array(z.string().max(128)).max(32),
+        exact: z.boolean(),
+      }),
+    )
+    .max(8)
+    .optional(),
+})
+export type SlackResearch = z.infer<typeof slackResearch>
 export const slackRequest = z.strictObject({
   ...message,
   id,
@@ -55,7 +88,11 @@ export const slackRequest = z.strictObject({
   automatic: z.boolean(),
   check: z.enum(['ping', 'help']).optional(),
 })
-export type SlackRequest = z.infer<typeof slackRequest>
+// Join the independently versioned investigation only in the owner's view.
+export type SlackRequest = z.infer<typeof slackRequest> & {
+  research?: SlackResearch
+  resolved?: boolean
+}
 export const slackRule = z.strictObject({ ...scope, id, createdAt: z.number() })
 export type SlackRule = z.infer<typeof slackRule>
 
@@ -72,6 +109,8 @@ export function matchesRule(request: SlackMention | SlackRequest, rule: SlackRul
 // An owner can authorize text for a specific revision, never supply a Slack
 // destination or impersonate an incoming sender through the web command API.
 export const slackCommand = z.discriminatedUnion('type', [
+  z.strictObject({ type: z.literal('slack.research'), id, version }),
+  z.strictObject({ type: z.literal('slack.resolve'), id, version, runId: id }),
   z.strictObject({ type: z.literal('slack.reply'), id, version, text: reply }),
   z.strictObject({ type: z.literal('slack.dismiss'), id, version }),
   z.strictObject({ type: z.literal('slack.allow'), id }),

@@ -1,7 +1,7 @@
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { readSettings, SetupError, checkInstallation } from '@piteser/slack'
-import { Agent, AgentError, Store, connectors } from '@piteser/agent'
+import { Agent, AgentError, Store, connectors, projectResearch } from '@piteser/agent'
 import { createModels, settings } from '@piteser/models'
 import { loginScribe, openScribe, type ScribeService } from '@piteser/telegram'
 import {
@@ -44,7 +44,12 @@ async function start(webOnly: boolean) {
   const web = webOnly || env.PITESER_WEB_PORT?.trim() ? webOptions(env) : undefined
   const slack = webOnly || (!hasSlack && (telegram || web)) ? undefined : readSettings(env)
   const models = createModels(settings(env))
-  const agent = new Agent(new Store(directory), models, connectors(env), {
+  const services = connectors(env)
+  if (slack) {
+    const research = projectResearch(join(directory, 'projects.json'))
+    if (research) services.research = research
+  }
+  const agent = new Agent(new Store(directory), models, services, {
     slack: Boolean(slack),
     telegram: Boolean(telegram),
   })

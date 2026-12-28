@@ -634,29 +634,37 @@ test.describe('Installed Duo with a layout viewport shorter than its display', (
     const input = page.getByRole('textbox', { name: 'Message Piteser' })
     const prompt = 'Please check if we still have time to review the pilot together tomorrow.'
     await input.fill(prompt)
-    const start = await input.evaluate((node) => node.clientHeight)
+    const start = await input.evaluate(async (node) => {
+      await document.fonts.ready
+      return { height: node.clientHeight, width: node.clientWidth }
+    })
+    // Verify each width change before measuring wrapping. The viewport
+    // stays fixed so this only exercises changes to the field itself.
+    async function resize(width: number | null) {
+      await input.evaluate((node: HTMLTextAreaElement, size) => {
+        if (size === null) node.style.removeProperty('width')
+        else node.style.setProperty('width', size + 'px', 'important')
+      }, width)
+      await expect.poll(() => input.evaluate((node) => node.clientWidth)).toBe(width ?? start.width)
+    }
     // The textarea can briefly be very narrow while switching panes, even
     // when the window's compact breakpoint does not change.
-    const narrow = await page.addStyleTag({ content: '.composer textarea {width:190px!important}' })
-    await expect.poll(() => input.evaluate((node) => node.clientHeight)).toBeGreaterThan(start)
+    await resize(190)
+    await expect
+      .poll(() => input.evaluate((node) => node.clientHeight))
+      .toBeGreaterThan(start.height)
     // This draft fits below the height cap. All its lines must be visible.
     await expect
       .poll(() => input.evaluate((node) => node.scrollHeight - node.clientHeight))
       .toBeLessThanOrEqual(1)
     await expect(input).toBeFocused()
     await expect(input).toHaveValue(prompt)
-    await narrow.evaluate((node) => {
-      if (node instanceof Element) node.remove()
-    })
-    await expect.poll(() => input.evaluate((node) => node.clientHeight)).toBe(start)
-    const temporary = await page.addStyleTag({
-      content: '.composer textarea {width:24px!important}',
-    })
+    await resize(null)
+    await expect.poll(() => input.evaluate((node) => node.clientHeight)).toBe(start.height)
+    await resize(24)
     await input.fill('')
     await expect.poll(() => input.evaluate((node) => node.clientHeight)).toBeLessThanOrEqual(44)
-    await temporary.evaluate((node) => {
-      if (node instanceof Element) node.remove()
-    })
+    await resize(null)
     await expect.poll(() => input.evaluate((node) => node.clientHeight)).toBeLessThanOrEqual(44)
     await expect(button(page, 'Send message')).toBeInViewport({ ratio: 1 })
     expect(errors).toEqual([])

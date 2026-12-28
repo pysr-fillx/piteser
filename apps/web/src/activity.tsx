@@ -17,7 +17,14 @@ import type { ThreadSummary, Workspace } from '@piteser/core'
 import { Button, cn, Panel } from '@piteser/ui'
 import { api } from './api.ts'
 import { Conversation } from './chat.tsx'
-import { channelName, mentionStatus, mentionText, senderKind, senderName } from './mention.ts'
+import {
+  channelName,
+  mentionStatus,
+  mentionText,
+  researchTitle,
+  senderKind,
+  senderName,
+} from './mention.ts'
 import { AutomaticReplies, MentionReview } from './mention-review.tsx'
 import { type Edit } from './sidebar.tsx'
 import { sourceLabel, type Dispatch, type Tool } from './tools.tsx'
@@ -168,6 +175,10 @@ export function Activity(props: Props) {
               item.text,
               item.reply,
               mentionStatus(item),
+              item.research && researchTitle(item.research),
+              item.research?.summary,
+              item.research?.nextStep,
+              ...(item.research?.evidence?.map((source) => source.repo + '/' + source.path) ?? []),
             ]
       return fields.some((value) => value?.toLowerCase().includes(query))
     })
@@ -280,6 +291,9 @@ export function Activity(props: Props) {
                 <span className="block truncate text-sm text-muted-foreground">
                   {mention
                     ? mentionStatus(item) +
+                      (item.research && !item.resolved
+                        ? ' · ' + researchTitle(item.research)
+                        : '') +
                       ' · ' +
                       senderKind[item.sender] +
                       ' · ' +

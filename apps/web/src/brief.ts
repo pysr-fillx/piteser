@@ -46,7 +46,12 @@ export function brief(state: Pick<Workspace, 'tasks' | 'approvals' | 'threads' |
   for (const value of state.slackRequests ?? []) {
     if (!latest || value.updatedAt > latest.updatedAt) latest = value
     const item = { kind: 'mention', value } as const
-    if (value.status === 'sent' || value.status === 'dismissed') handled.push(item)
+    // Acknowledging a request and deciding how to handle it are separate steps.
+    if (
+      value.status === 'dismissed' ||
+      (value.status === 'sent' && (!value.research || value.resolved))
+    )
+      handled.push(item)
     else if (value.status === 'sending') following.push(item)
     else decisions.push(item)
   }
