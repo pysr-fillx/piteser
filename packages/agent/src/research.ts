@@ -8,30 +8,38 @@ import { AgentError, type Store } from './store.ts'
 
 export type ResearchSource = (text: string, signal: AbortSignal) => Promise<SearchResult>
 
-const projects = z
+const project = z.strictObject({
+  repo: z
+    .string()
+    .max(160)
+    .regex(/^[\w.-]+\/[\w.-]+$/),
+  path: z
+    .string()
+    .max(1024)
+    .refine((p) => isAbsolute(p) && !p.includes('\0')),
+  aliases: z.array(z.string().trim().min(2).max(64)).max(12).default([]),
+  ref: z
+    .string()
+    .max(200)
+    .regex(/^(?:HEAD|refs\/(?:heads|remotes)\/[\w./-]+|[a-f0-9]{40}|[a-f0-9]{64})$/)
+    .optional(),
+})
+const projects = z.array(project).min(1).max(12)
+const specialistProjects = z
   .array(
-    z.strictObject({
-      repo: z
-        .string()
-        .max(160)
-        .regex(/^[\w.-]+\/[\w.-]+$/),
-      path: z
-        .string()
-        .max(1024)
-        .refine((p) => isAbsolute(p) && !p.includes('\0')),
-      aliases: z.array(z.string().trim().min(2).max(64)).max(12).default([]),
-      ref: z
-        .string()
-        .max(200)
-        .regex(/^(?:HEAD|refs\/(?:heads|remotes)\/[\w./-]+|[a-f0-9]{40}|[a-f0-9]{64})$/)
+    project.extend({
+      reviewed: z
+        .array(z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/))
+        .max(4)
         .optional(),
     }),
   )
   .min(1)
   .max(12)
+  .refine((entries) => entries.reduce((n, entry) => n + (entry.reviewed?.length ?? 0), 0) <= 4)
 
 // Operators choose the local checkouts. No channel or PWA command can add a path.
-export function readProjects(file: string) {
+export function readProjects(file: string, specialist = false) {
   try {
     const info = lstatSync(file)
     if (
@@ -41,9 +49,26 @@ export function readProjects(file: string) {
       (process.getuid && info.uid !== process.getuid())
     )
       throw new Error()
-    return projects
-      .parse(JSON.parse(readFileSync(file, 'utf8')))
-      .map(({ repo, path, aliases, ref }) => ({ repo, path, aliases, ref: ref ?? 'HEAD' }))
+    const settings: unknown = JSON.parse(readFileSync(file, 'utf8'))
+    const entries = specialist ? specialistProjects.parse(settings) : projects.parse(settings)
+    const primary = entries.map(({ repo, path, aliases, ref }) => ({
+      repo,
+      path,
+      aliases,
+      ref: ref ?? 'HEAD',
+    }))
+    // Only the operator may include a second revision. It must reside in the
+    // same approved checkout and cannot name an arbitrary Git expression.
+    const extra = entries.flatMap(
+      ({ repo, path, aliases, reviewed = [] }: z.infer<typeof specialistProjects>[number]) =>
+        [...new Set(reviewed)].map((name) => ({
+          repo,
+          path,
+          aliases,
+          ref: 'refs/piteser/reviewed/' + name,
+        })),
+    )
+    return [...extra, ...primary]
   } catch (e) {
     if ((e as NodeJS.ErrnoException).code !== 'ENOENT')
       console.warn(

@@ -118,7 +118,7 @@ type Scope = { projects: Project[]; aws?: Account | undefined }
 // access, and the public scope summary has no paths, refs or AWS identifiers.
 export function specialistContext(directory: string, aws: AwsCommand = cli): SpecialistContext {
   const projects =
-    readProjects(join(directory, 'specialist-projects.json'))?.filter((p) =>
+    readProjects(join(directory, 'specialist-projects.json'), true)?.filter((p) =>
       safeSpecialistPath(p.repo),
     ) ?? []
   const profiles = readProfiles(join(directory, 'specialist-aws.json'))
@@ -133,7 +133,7 @@ export function specialistContext(directory: string, aws: AwsCommand = cli): Spe
     scopes: Object.fromEntries(
       Array.from(access, ([id, scope]) => [
         id,
-        { repos: scope.projects.map((project) => project.repo), aws: !!scope.aws },
+        { repos: [...new Set(scope.projects.map((project) => project.repo))], aws: !!scope.aws },
       ]),
     ),
     async read(botId, text, signal, allowAws = true) {
