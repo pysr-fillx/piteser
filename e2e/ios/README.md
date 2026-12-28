@@ -97,6 +97,24 @@ curl --fail --json '{"sender":"bot","text":"ping"}' "$mention_url"
 4. Reply to that last mention with exactly `Uncertain delivery`. Verify **Check Slack** appears.
    Reopen the app. Confirm the reply cannot be sent again and dismiss the item.
 
+### Test private Board research
+
+Start a fresh fixture with `PITESER_TEST_MENTIONS=1`, `PITESER_TEST_SPECIALISTS=1` and
+`PITESER_TEST_AUTO_BOARD=1`. Pair the Home Screen app, then run these synthetic requests.
+
+```sh
+mention_url=$(cat "${fixture:?}/mention-url")
+curl --fail --json '{"sender":"bot","channelId":"CTEAM","text":"<@UJULES> <@WLEE> <@UMINA> <@UDOM> Connection check, no task attached. Please reply to <@UMAIL>."}' "$mention_url"
+curl --fail --json '{"sender":"bot","channelId":"CTEAM","text":"Please investigate the CashMine weekly analytics job."}' "$mention_url"
+```
+
+1. Search **Activity → Slack** for `Jules`. Open the check-in. Confirm the four names wrap
+   on the Duo cover and @Mika Chen appears inline. Type a draft, unfold and rotate. The
+   draft should stay intact. Leave without sending.
+2. Clear the search. Open the investigation and tap **Open on Board**. Confirm one private
+   post labelled **Slack mention** and a summary. The check-in should have no post and
+   neither mention should have a reply.
+
 ## Smoke-test attachments from the Home Screen
 
 Copy the test image to each dedicated simulator using its UDID from `xcrun simctl list devices booted`.

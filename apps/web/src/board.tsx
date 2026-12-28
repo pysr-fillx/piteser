@@ -6,6 +6,7 @@ import {
   ArrowLeft,
   ArrowUp,
   ArrowUpRight,
+  AtSign,
   ChartNoAxesColumn,
   ChevronDown,
   Clock3,
@@ -65,19 +66,30 @@ const orders = [
   },
 ]
 
-function Byline({ at, author }: { at: number; author?: BoardComment['author'] }) {
+function Byline({
+  at,
+  author,
+  fromSlack,
+}: {
+  at: number
+  author?: BoardComment['author']
+  fromSlack?: boolean | undefined
+}) {
   const date = new Date(at)
+  const Icon = fromSlack ? AtSign : UserRound
   return (
     <div className="flex min-w-0 items-center gap-2 text-xs text-muted-foreground">
       {author ? (
         <Person name={author.name} />
       ) : (
         <span className="grid size-7 shrink-0 place-items-center rounded-full bg-secondary">
-          <UserRound className="size-4" />
+          <Icon className="size-4" />
         </span>
       )}
       <div className="min-w-0">
-        <span className="text-sm font-semibold text-foreground">{author?.name ?? 'You'}</span>
+        <span className="text-sm font-semibold text-foreground">
+          {author?.name ?? (fromSlack ? 'Slack mention' : 'You')}
+        </span>
         <time
           className="ml-2 inline-block"
           title={date.toLocaleString()}
@@ -583,9 +595,9 @@ function Detail({ state, dispatch, id, back }: Props & { id: string; back: () =>
         <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
           <div className="board-column pb-8">
             <article className="space-y-3 pt-2 pb-4">
-              <Byline at={post.createdAt} />
+              <Byline at={post.createdAt} fromSlack={post.fromSlack} />
               <h1 className="text-2xl leading-tight font-semibold tracking-tight">{post.title}</h1>
-              {post.body && (
+              {post.body && !(post.fromSlack && post.body === post.title) && (
                 <p className="text-[15px] leading-relaxed whitespace-pre-wrap">{post.body}</p>
               )}
               <Attachments items={post.attachments} />
@@ -761,7 +773,7 @@ export function Board({ state, dispatch }: Props) {
                   {state.discussions.toSorted(order.compare).map((post) => (
                     <article key={post.id} className="py-5" aria-label={post.title}>
                       <div className="mb-2 flex items-center justify-between gap-2">
-                        <Byline at={post.createdAt} />
+                        <Byline at={post.createdAt} fromSlack={post.fromSlack} />
                         {post.running && (
                           <span className="flex items-center gap-1.5 text-xs font-medium text-indigo-700 dark:text-indigo-300">
                             <LoaderCircle className="size-3.5 animate-spin" />
@@ -777,9 +789,11 @@ export function Board({ state, dispatch }: Props) {
                           {post.title}
                         </button>
                       </h2>
-                      <p className="mt-1 line-clamp-3 text-[15px] leading-relaxed text-muted-foreground">
-                        {post.preview}
-                      </p>
+                      {!(post.fromSlack && post.preview === post.title) && (
+                        <p className="mt-1 line-clamp-3 text-[15px] leading-relaxed text-muted-foreground">
+                          {post.preview}
+                        </p>
+                      )}
                       <div className="board-actions mt-3">
                         <Votes post={post} dispatch={dispatch} />
                         <Button variant="secondary" onClick={() => select(post.id)}>

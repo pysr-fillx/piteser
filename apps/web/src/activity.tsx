@@ -18,8 +18,10 @@ import { Button, cn, Panel } from '@piteser/ui'
 import { api } from './api.ts'
 import { Conversation } from './chat.tsx'
 import {
+  boardStatus,
   channelName,
   mentionStatus,
+  mentionSubject,
   mentionText,
   researchTitle,
   senderKind,
@@ -173,6 +175,8 @@ export function Activity(props: Props) {
               channelName(item),
               item.channelId,
               item.text,
+              mentionText(item),
+              boardStatus(item),
               item.reply,
               mentionStatus(item),
               item.research && researchTitle(item.research),
@@ -187,9 +191,11 @@ export function Activity(props: Props) {
     <section aria-label="Channel activity" className="reading-column flex min-h-0 flex-1 flex-col">
       <h1 className="pt-3 text-[28px] font-semibold tracking-[-.04em]">Activity</h1>
       <p className="mt-1 text-sm leading-relaxed text-muted-foreground">
-        {state.slackRequests
-          ? 'Your Slack mentions, direct messages and Telegram bot exchanges.'
-          : 'Your Slack and Telegram bot exchanges, separate from private chats.'}
+        {filter === 'Slack' && state.slackAutoBoard
+          ? 'Piteser starts private Board research for actionable mentions. You approve any reply to those requests.'
+          : state.slackRequests
+            ? 'Your Slack mentions, direct messages and Telegram bot exchanges.'
+            : 'Your Slack and Telegram bot exchanges, separate from private chats.'}
       </p>
       <div
         role="group"
@@ -250,7 +256,7 @@ export function Activity(props: Props) {
         {visible.map((item) => {
           const mention = !('source' in item)
           const label = mention ? 'Slack · ' + channelName(item) : sourceLabel[item.source]
-          const subject = mention ? mentionText(item) : item.latestPrompt || item.title
+          const subject = mention ? mentionSubject(item) : item.latestPrompt || item.title
           const slack = mention || item.source === 'slack'
           const Icon = mention ? AtSign : slack ? MessageSquare : Send
           return (
@@ -266,7 +272,7 @@ export function Activity(props: Props) {
                     ' in ' +
                     channelName(item) +
                     ' · ' +
-                    subject.slice(0, 240).toWellFormed()
+                    mentionText(item).slice(0, 240).toWellFormed()
                   : 'Open ' + label + ' activity ' + subject
               }
             >
@@ -290,14 +296,15 @@ export function Activity(props: Props) {
                 <span className="mt-1 block truncate text-[15px] font-medium">{subject}</span>
                 <span className="block truncate text-sm text-muted-foreground">
                   {mention
-                    ? mentionStatus(item) +
-                      (item.research && !item.resolved
-                        ? ' · ' + researchTitle(item.research)
-                        : '') +
-                      ' · ' +
-                      senderKind[item.sender] +
-                      ' · ' +
-                      senderName(item)
+                    ? [
+                        mentionStatus(item),
+                        boardStatus(item),
+                        item.research && !item.resolved && researchTitle(item.research),
+                        senderKind[item.sender],
+                        senderName(item),
+                      ]
+                        .filter(Boolean)
+                        .join(' · ')
                     : item.running
                       ? 'Working…'
                       : item.preview}

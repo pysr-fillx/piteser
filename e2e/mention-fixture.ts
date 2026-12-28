@@ -13,17 +13,31 @@ type Input = Pick<SlackMention, 'text'> &
 // loopback port so the production HTTP handler has no test routes.
 export async function syntheticMentions(agent: Agent, directory: string) {
   const identity = { teamId: 'TDEMO', appId: 'ADEMO' }
-  agent.slackInbox.bind({
-    ...identity,
-    ownerId: 'UOWNER',
-    async send(_channel, _thread, text) {
-      return text === 'Uncertain delivery'
-        ? 'unknown'
-        : text === 'Reject delivery'
-          ? 'failed'
-          : 'sent'
+  const directoryLabels = new Map([
+    ['UJULES', 'Jules'],
+    ['WLEE', 'Lee'],
+    ['UMINA', 'Mina'],
+    ['UDOM', 'Dom'],
+    ['UMAIL', 'Mika Chen'],
+    ['CTEAM', 'cashmine-team-ai'],
+  ])
+  agent.slackInbox.bind(
+    {
+      ...identity,
+      ownerId: 'UOWNER',
+      async lookupLabel(id) {
+        return directoryLabels.get(id)
+      },
+      async send(_channel, _thread, text) {
+        return text === 'Uncertain delivery'
+          ? 'unknown'
+          : text === 'Reject delivery'
+            ? 'failed'
+            : 'sent'
+      },
     },
-  })
+    process.env.PITESER_TEST_AUTO_BOARD === '1',
+  )
   function inject(
     { text, sender = 'human', senderId, channelId = 'CRELEASE', threadTs }: Input,
     sequence: number,

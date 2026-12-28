@@ -1,7 +1,8 @@
-import { lazy, Suspense, useMemo, useState, type ReactNode } from 'react'
+import { lazy, Suspense, useContext, useMemo, useState, type ReactNode } from 'react'
 import {
   Activity,
   ArrowRight,
+  ArrowUpRight,
   AtSign,
   Check,
   CheckCheck,
@@ -15,10 +16,12 @@ import { describeAction, type Workspace } from '@piteser/core'
 import { Button, Panel } from '@piteser/ui'
 import { brief, itemTime, type BriefItem } from './brief.ts'
 import { BotAvatar } from './bots.tsx'
+import { OpenBoard } from './handoff.tsx'
 import {
+  boardStatus,
   channelName,
   mentionStatus,
-  mentionText,
+  mentionSubject,
   researchTitle,
   senderKind,
   senderName,
@@ -62,9 +65,11 @@ function decision(item: BriefItem) {
       reason:
         request.research && (request.status === 'pending' || request.status === 'sent')
           ? researchTitle(request.research)
-          : mentionStatus(request),
+          : request.boardQueued
+            ? boardStatus(request)
+            : mentionStatus(request),
       title: senderName(request) + ' · ' + senderKind[request.sender],
-      detail: mentionText(request),
+      detail: mentionSubject(request),
       prompt: undefined,
     }
   }
@@ -112,6 +117,7 @@ function Decision({
   discuss,
 }: Pick<Props, 'now' | 'discuss'> & { item: BriefItem; review: () => void }) {
   const { source, reason, title, detail, prompt } = decision(item)
+  const openBoard = useContext(OpenBoard)
   const bot = item.kind === 'task' && item.value.work?.bot
   const snippet = detail?.slice(0, 480).toWellFormed()
   return (
@@ -159,6 +165,15 @@ function Decision({
             <ArrowRight className="size-4" />
           </span>
         </button>
+        {item.kind === 'mention' && item.value.delegated && openBoard && (
+          <Button
+            className="min-h-11 rounded-full px-3 text-[.8125rem]"
+            variant="ghost"
+            onClick={() => openBoard('brief-' + item.value.id)}
+          >
+            Open on Board <ArrowUpRight />
+          </Button>
+        )}
         {prompt && (
           <Button
             className="min-h-11 rounded-full px-3 text-[.8125rem]"
@@ -195,7 +210,7 @@ function workSummary(item: BriefItem) {
     return {
       finished: item.value.status === 'sent' || item.value.status === 'dismissed',
       owner: 'Slack · ' + channelName(item.value),
-      title: mentionText(item.value),
+      title: mentionSubject(item.value),
     }
   if (item.kind === 'task')
     return {

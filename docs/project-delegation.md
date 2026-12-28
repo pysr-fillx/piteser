@@ -8,6 +8,12 @@ The paired app can include read-only evidence in a specialist chat, a task repor
 | CashMine Maintainer | Configured Cashmine-ai repositories | None                                    |
 | FillX Engineer      | Configured FillX-io repositories    | Regional CloudWatch metric alarm counts |
 
+## Automatic Slack research
+
+When [automatic Board research](../README.md#automatic-board-research) is enabled, the request text determines whether CashMine or FillX specialists should investigate. If no project is named, Piteser checks the source channel name. A general request goes to Planner and Reviewer when available. Display names cannot select a project or grant access. Piteser reads the reports and posts a short private conclusion.
+
+The configured models see the Slack brief including resolved mentions. Project specialists can receive their own project’s read-only snapshot evidence. Automatic runs cannot use AWS, fetch Slack report history, load a patch workspace, send a message or publish changes. Start a new, reviewed delegation on the post for additional access.
+
 ## Repository snapshots
 
 Put `specialist-projects.json` in `PITESER_DATA_DIR` with mode `0600`, owned by the service user. The default directory is `~/.local/share/piteser/agent`. Restart the service when changing settings. The separate `projects.json` list for local Slack research does not grant specialist access.

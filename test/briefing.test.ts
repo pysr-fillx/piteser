@@ -2,7 +2,13 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import type { Approval, Bot, SlackRequest, Task, TaskWork, ThreadSummary } from '@piteser/core'
 import { brief } from '../apps/web/src/brief.ts'
-import { channelName, mentionStatus, mentionText, senderName } from '../apps/web/src/mention.ts'
+import {
+  channelName,
+  mentionStatus,
+  mentionSubject,
+  mentionText,
+  senderName,
+} from '../apps/web/src/mention.ts'
 
 const bot: Bot = {
   id: 'reviewer',
@@ -187,4 +193,13 @@ test('Slack mentions stay separate from chats and move through the briefing by l
   assert.equal(mentionStatus(sent), 'Auto-replied')
   assert.equal(mentionStatus(mention('unknown', 7)), 'Check Slack')
   assert.equal(mentionText({ ...sent, text: '' }), 'Mention without text')
+  const tagged = {
+    ...sent,
+    text: '<@U1> <@W2>\nAsk <@U3> to review.',
+    userLabels: { U1: 'Jules', W2: 'Lee' },
+  }
+  assert.equal(mentionText(tagged), '@Jules @Lee\nAsk @teammate to review.')
+  assert.equal(mentionSubject(tagged), 'Ask @teammate to review.')
+  assert.equal(mentionSubject({ ...tagged, text: '<@U1> <@W2>' }), '@Jules @Lee')
+  assert.equal(mentionSubject({ ...tagged, text: '<@U1> owns this.' }), '@Jules owns this.')
 })

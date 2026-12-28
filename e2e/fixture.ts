@@ -8,6 +8,7 @@ import { createInterface } from 'node:readline'
 type ServerOptions = {
   slack?: boolean
   mentions?: boolean
+  autoBoard?: boolean
   specialists?: boolean
   codeo?: boolean
   scribe?: boolean
@@ -36,6 +37,7 @@ export async function serve(
       {
         slack = false,
         mentions = false,
+        autoBoard = false,
         specialists = false,
         codeo = true,
         scribe = false,
@@ -50,6 +52,7 @@ export async function serve(
           PITESER_TEST_BUILD: build,
           PITESER_TEST_SPECIALISTS: specialists ? '1' : '0',
           PITESER_TEST_MENTIONS: mentions ? '1' : '0',
+          PITESER_TEST_AUTO_BOARD: autoBoard ? '1' : '0',
           PITESER_TEST_SLACK: slack || mentions ? '1' : '0',
           PITESER_TEST_CODEO: codeo ? '1' : '0',
           PITESER_TEST_SCRIBE: scribe ? '1' : '0',

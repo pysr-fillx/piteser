@@ -86,7 +86,8 @@ export function MentionResearch({ request, enabled, dispatch }: Props) {
           disabled={busy}
           onClick={() => act('slack.research')}
         >
-          <FolderSearch /> Research projects
+          <FolderSearch />
+          {request.delegated || request.boardQueued ? 'Search repositories' : 'Research projects'}
         </Button>
         <span className="text-xs text-muted-foreground">Private · Read only</span>
       </div>
