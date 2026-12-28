@@ -1,11 +1,13 @@
 import { execFile } from 'node:child_process'
 import { isAbsolute, join } from 'node:path'
 import { promisify } from 'node:util'
+import { traceSources, type SourceTrace } from './trace-source.ts'
 
 export type Project = { repo: string; path: string; aliases: string[]; ref?: string }
 export type ProjectHit = {
   repo: string
   sha: string
+  reviewed?: true
   path: string
   line?: number
   terms: string[]
@@ -14,6 +16,7 @@ export type ProjectHit = {
 type Overview = {
   repo: string
   sha: string
+  reviewed?: true
   roots: string[]
   workflows: string[]
   sample?: { candidates: number; inspected: number }
@@ -23,11 +26,13 @@ export type SearchResult = {
   unavailable: number
   hits: ProjectHit[]
   overview?: Overview[]
+  traces?: SourceTrace[]
 }
 type Ranked = ProjectHit & { score: number }
 
 const run = promisify(execFile)
 const shaPattern = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/
+const reviewedRef = /^refs\/piteser\/reviewed\/[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/
 const extensions =
   'ts tsx js jsx mjs cjs mts py go rb rs java kt swift dart sh bash cs php sql vue svelte html css yml yaml toml tf timer service cron md mdx rst'.split(
     ' ',
@@ -38,7 +43,13 @@ const files = extensions
 
 // Use only committed blobs in this exact checkout. No parent discovery, external
 // diff drivers, working tree filters, credential helpers or partial-clone fetches.
-async function git(path: string, args: string[], signal: AbortSignal, input = '') {
+export async function git(
+  path: string,
+  args: string[],
+  signal: AbortSignal,
+  input = '',
+  maxBuffer = 4 * 1024 * 1024,
+) {
   const command = run(
     '/usr/bin/git',
     [
@@ -55,7 +66,7 @@ async function git(path: string, args: string[], signal: AbortSignal, input = ''
       signal,
       timeout: 5000,
       killSignal: 'SIGKILL',
-      maxBuffer: 4 * 1024 * 1024,
+      maxBuffer,
       env: {
         PATH: '/usr/bin:/bin',
         LC_ALL: 'C',
@@ -176,6 +187,7 @@ function queryFor(text: string, projects: readonly Project[], specialist: boolea
   const direct = specialist ? [...new Set(patterns.values())] : []
   const weekly = patterns.has('weekly') || patterns.has('monday')
   if (weekly) {
+    if (specialist) add('weekly', synonyms.weekly)
     add('schedule', synonyms.schedule)
     add('daily', synonyms.daily)
   }
@@ -203,6 +215,19 @@ function queryFor(text: string, projects: readonly Project[], specialist: boolea
     )
     .slice(0, 4)
   for (const term of focus) add(term, forms(term))
+  // A Board handoff may preserve the job name but lose its quotation marks.
+  // Extend only with adjacent words already known to the specialist.
+  if (specialist && !titles.size) {
+    for (const cadence of ['weekly', 'daily', 'monday']) {
+      for (const topic of [...focus, 'report']) {
+        const title = cadence + ' ' + topic
+        if (mentions(title)) {
+          titles.add(title)
+          add(title)
+        }
+      }
+    }
+  }
   // In a large app, looking up every occurrence of "event" or "test" can
   // swamp a specific exchange request. Narrow to the named exchanges first.
   const named = focus.filter((term) => exchanges.includes(term))
@@ -294,16 +319,20 @@ function rank(
       (reference ? 3 : 0)
     results.push({ repo: project.repo, sha, path, line: lines.get(first)!, terms, exact, score })
   }
-  return results.sort((a, b) => b.score - a.score).slice(0, 8)
+  // Specialists still need to link these candidates to a scheduler before
+  // deciding which eight hits to return.
+  return results.sort((a, b) => b.score - a.score).slice(0, query.specialist ? 64 : 8)
 }
 
-async function revision(project: Project, signal: AbortSignal) {
+async function revision(project: Project, signal: AbortSignal, reviewed: boolean) {
   const { repo, path, ref = 'HEAD' } = project
   if (
     !isAbsolute(path) ||
     repo.length > 160 ||
     !/^[\w-]+\/[\w-][\w.-]*$/.test(repo) ||
-    (!/^(?:HEAD|refs\/(?:heads|remotes|tags)\/[\w./-]+)$/.test(ref) && !shaPattern.test(ref)) ||
+    (!/^(?:HEAD|refs\/(?:heads|remotes|tags)\/[\w./-]+)$/.test(ref) &&
+      !shaPattern.test(ref) &&
+      !reviewed) ||
     ref.includes('..')
   )
     throw Error('Invalid project')
@@ -360,6 +389,7 @@ async function inspect(
   sha: string,
   query: ReturnType<typeof queryFor>,
   signal: AbortSignal,
+  traces: SourceTrace[],
   snapshot?: Overview,
 ) {
   const { path } = project
@@ -380,16 +410,17 @@ async function inspect(
   // Narrow to the subject before checking schedules and delivery terms.
   // Keep both reads pinned to the same commit, never a moving branch.
   const allowed = query.specialist ? safeSpecialistPath : safePath
+  const scheduled = query.weekly || query.patterns.has('schedule') || query.patterns.has('daily')
   // Match code identifiers such as publishCoinbaseEvents, but keep short
   // acronyms like CI on word boundaries.
   const boundary =
     query.specialist && query.focus.length && query.focus.every((term) => term.length >= 4)
       ? []
       : ['-w']
-  async function matchingPaths(terms: string[]) {
+  async function matchingPaths(terms: string[], globs = files) {
     const names = await git(
       path,
-      [...grep, ...(query.specialist ? boundary : []), '-l', '-f', '-', sha, '--', ...files],
+      [...grep, ...(query.specialist ? boundary : []), '-l', '-f', '-', sha, '--', ...globs],
       signal,
       terms.join('\n') + '\n',
     )
@@ -397,6 +428,24 @@ async function inspect(
       .split('\0')
       .map((name) => name.slice(sha.length + 1))
       .filter(allowed)
+  }
+  const byFile = new Map<string, Map<string, number>>()
+  // With -z, records are SHA:path NUL line NUL literal LF. Parse the complete
+  // path first so a filename containing a newline cannot forge a new record.
+  function collect(matches: string) {
+    for (const match of matches.matchAll(/([^\0]+)\0(\d+)\0([^\n]+)\n/gy)) {
+      const file = match[1]!.slice(sha.length + 1)
+      const term = query.patterns.get(match[3]!.toLowerCase())
+      if (!term || !allowed(file)) continue
+      const lines = byFile.get(file) ?? new Map<string, number>()
+      if (!lines.has(term)) lines.set(term, Number(match[2]))
+      if (query.titles.has(term)) {
+        for (const word of term.split(' ')) {
+          if (query.patterns.has(word) && !lines.has(word)) lines.set(word, Number(match[2]))
+        }
+      }
+      byFile.set(file, lines)
+    }
   }
   let paths = files
   if (query.focus.length || snapshot) {
@@ -408,6 +457,26 @@ async function inspect(
     const limit = 64
     if (snapshot && paths.length > limit) {
       const scores = new Map<string, number>()
+      // An exact title is stronger than dozens of filenames sharing a broad
+      // topic. Keep its actual line even if it follows many incidental hits.
+      if (query.titles.size || scheduled) {
+        const cadence = query.weekly
+          ? ['weekly', 'monday']
+          : [query.patterns.has('daily') ? 'daily' : 'schedule']
+        const priority = query.titles.size ? query.titles : new Set(cadence)
+        const terms = [...query.patterns.keys()].filter((key) =>
+          priority.has(query.patterns.get(key)!),
+        )
+        collect(
+          await git(
+            path,
+            [...grep, '-m', '1', '-n', '-o', '-f', '-', sha, '--', ...files],
+            signal,
+            terms.join('\n') + '\n',
+          ),
+        )
+        for (const file of byFile.keys()) scores.set(file, /\.(?:mdx?|rst)$/.test(file) ? 50 : 100)
+      }
       for (const topic of query.focus) {
         const terms = [...query.patterns.keys()].filter((key) => query.patterns.get(key) === topic)
         const matches = query.focus.length === 1 ? paths : await matchingPaths(terms)
@@ -418,6 +487,7 @@ async function inspect(
       }
       snapshot.sample = { candidates: paths.length, inspected: limit }
       paths = paths.sort((a, b) => (scores.get(b) ?? 0) - (scores.get(a) ?? 0)).slice(0, limit)
+      for (const file of byFile.keys()) if (!paths.includes(file)) byFile.delete(file)
     }
     if (paths.join(' ').length > 100000) throw Error('Subject too broad')
   }
@@ -440,23 +510,34 @@ async function inspect(
     signal,
     [...query.patterns.keys()].join('\n') + '\n',
   )
-  const byFile = new Map<string, Map<string, number>>()
-  // With -z, records are SHA:path NUL line NUL literal LF. Parse the complete
-  // path first so a filename containing a newline cannot forge a new record.
-  for (const match of matches.matchAll(/([^\0]+)\0(\d+)\0([^\n]+)\n/gy)) {
-    const file = match[1]!.slice(sha.length + 1)
-    const term = query.patterns.get(match[3]!.toLowerCase())
-    if (!term || !allowed(file)) continue
-    const lines = byFile.get(file) ?? new Map<string, number>()
-    if (!lines.has(term)) lines.set(term, Number(match[2]))
-    if (query.titles.has(term)) {
-      for (const word of term.split(' ')) {
-        if (query.patterns.has(word) && !lines.has(word)) lines.set(word, Number(match[2]))
-      }
-    }
-    byFile.set(file, lines)
+  collect(matches)
+  const ranked = rank(project, sha, query, byFile)
+  if (snapshot?.reviewed) for (const item of ranked) item.reviewed = true
+  if (snapshot && ranked.length && (query.titles.size || scheduled)) {
+    const sources = ranked.filter((hit) =>
+      query.titles.size
+        ? hit.exact
+        : !query.weekly || hit.terms.some((term) => term === 'weekly' || term === 'monday'),
+    )
+    if (!sources.length) return ranked
+    const manifests = await matchingPaths(
+      ['crons'],
+      ['*wrangler.jsonc', '*wrangler.json', '*wrangler.toml'],
+    )
+    const linked = await traceSources(
+      sources,
+      manifests,
+      query.titles,
+      safeSpecialistPath,
+      (file) => git(path, ['cat-file', 'blob', sha + ':' + file], signal, '', 128 * 1024),
+      signal,
+    )
+    for (const item of ranked)
+      if (linked.some((job) => item.path === job.source.path || item.path === job.entry.path))
+        item.score += 150
+    traces.push(...linked)
   }
-  return rank(project, sha, query, byFile)
+  return ranked
 }
 
 export async function searchProjects(
@@ -466,21 +547,30 @@ export async function searchProjects(
   mode: 'mention' | 'specialist' = 'mention',
 ): Promise<SearchResult> {
   signal.throwIfAborted()
-  const candidates = projects.slice(0, 12)
+  const reviewed = (p: Project) => mode === 'specialist' && reviewedRef.test(p.ref ?? '')
+  const candidates =
+    mode === 'specialist'
+      ? [
+          ...projects.filter(reviewed).slice(0, 4),
+          ...projects.filter((p) => !reviewed(p)).slice(0, 12),
+        ]
+      : projects.slice(0, 12)
   const query = queryFor(text, candidates, mode === 'specialist')
   const snapshots: Overview[] = []
   const ranked: Ranked[] = []
+  const traces: SourceTrace[] = []
   let checked = 0
   const deadline = AbortSignal.any([signal, AbortSignal.timeout(12000)])
   if (mode === 'mention' && !query.patterns.size) return { checked: 0, unavailable: 0, hits: [] }
   for (const project of candidates) {
     if (deadline.aborted) break
     try {
-      const sha = await revision(project, deadline)
+      const sha = await revision(project, deadline, reviewed(project))
       const snapshot = mode === 'specialist' ? await overview(project, sha, deadline) : undefined
+      if (snapshot && reviewed(project)) snapshot.reviewed = true
       if (snapshot) snapshots.push(snapshot)
       if (query.patterns.size)
-        ranked.push(...(await inspect(project, sha, query, deadline, snapshot)))
+        ranked.push(...(await inspect(project, sha, query, deadline, traces, snapshot)))
       checked++
     } catch {
       // Missing checkout, oversized result or timeout. Never expose Git errors.
@@ -497,5 +587,6 @@ export async function searchProjects(
     unavailable: projects.length - checked,
     hits,
     ...(mode === 'specialist' ? { overview: snapshots } : {}),
+    ...(traces.length ? { traces: traces.slice(0, 4) } : {}),
   }
 }

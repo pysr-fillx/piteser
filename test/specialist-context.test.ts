@@ -31,14 +31,15 @@ function fixture(t: TestContext) {
     writeFileSync(path, JSON.stringify(value), { mode: 0o600 })
     return path
   }
+  const gitAt = (path: string, ...args: string[]) =>
+    execFileSync('/usr/bin/git', ['-c', 'core.hooksPath=/dev/null', ...args], {
+      cwd: path,
+      encoding: 'utf8',
+      env: { PATH: '/usr/bin:/bin', GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' },
+    }).trim()
   function repo(name: string, label: string, extra: Record<string, string> = {}) {
     const path = join(dir, label)
-    const git = (...args: string[]) =>
-      execFileSync('/usr/bin/git', ['-c', 'core.hooksPath=/dev/null', ...args], {
-        cwd: path,
-        encoding: 'utf8',
-        env: { PATH: '/usr/bin:/bin', GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' },
-      }).trim()
+    const git = (...args: string[]) => gitAt(path, ...args)
     mkdirSync(join(path, '.github/workflows'), { recursive: true })
     mkdirSync(join(path, 'src'))
     git('init', '-q')
@@ -60,7 +61,7 @@ function fixture(t: TestContext) {
     writeFileSync(join(path, 'src/dirty.ts'), 'Coinbase settlement')
     return { repo: name, path, ref }
   }
-  return { dir, config, repo }
+  return { dir, config, repo, gitAt }
 }
 
 test('Slack and specialist repository allowlists are independent and opt-in', async (t) => {
@@ -80,6 +81,49 @@ test('Slack and specialist repository allowlists are independent and opt-in', as
     result.hits.map((hit) => hit.repo),
     [first.repo],
   )
+})
+
+test('only configured specialists can see explicitly reviewed snapshots in the same repository', async (t) => {
+  const { dir, repo, config, gitAt } = fixture(t)
+  const project = repo('Cashmine-ai/product', 'stable')
+  const git = (...args: string[]) => gitAt(project.path, ...args)
+  writeFileSync(join(project.path, 'src/sender.ts'), 'const title = "Weekly analytics"')
+  git('add', 'src/sender.ts')
+  git('-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '-qm', 'Sender')
+  const sha = git('rev-parse', 'HEAD')
+  const ref = 'refs/piteser/reviewed/alerts'
+  git('update-ref', ref, sha)
+  const file = 'specialist-projects.json'
+  const query = 'Find "Weekly analytics" on ' + ref
+  config(file, [project])
+  assert.doesNotMatch(await specialistContext(dir).read(cash, query, signal), /sender\.ts/)
+  const extra = { ...project, reviewed: ['alerts', 'alerts'] }
+  config(file, [extra])
+  const context = specialistContext(dir)
+  for (const id of [cash, maintainer]) {
+    assert.deepEqual(context.scopes[id]?.repos, [project.repo])
+    const output = await context.read(id, query, signal)
+    const result = JSON.parse(output).git
+    assert.equal(result.checked, 2)
+    assert.equal(result.hits.length, 1)
+    assert.equal(result.hits[0].path, 'src/sender.ts')
+    assert.equal(result.hits[0].sha, sha)
+    assert.equal(result.hits[0].reviewed, true)
+    assert(!output.includes(ref))
+    assert(!output.includes(project.path))
+  }
+  assert.doesNotMatch(await context.read(fill, query, signal), /sender\.ts/)
+  const mentions = config('projects.json', [project])
+  assert.deepEqual((await projectResearch(mentions)!(query, signal)).hits, [])
+  assert.equal(projectResearch(config('projects.json', [extra])), undefined)
+  for (const reviewed of [['../alerts'], ['alerts^{commit}'], [ref], ['a', 'b', 'c', 'd', 'e']]) {
+    config(file, [{ ...project, reviewed }])
+    assert.deepEqual(specialistContext(dir).scopes[cash]?.repos, [])
+  }
+  config(file, [{ ...project, reviewed: ['absent'] }])
+  const result = JSON.parse(await specialistContext(dir).read(cash, query, signal)).git
+  assert.equal(result.unavailable, 1)
+  assert.deepEqual(result.hits, [])
 })
 
 test('server-side IDs bind specialists to committed projects in one organization', async (t) => {

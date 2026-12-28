@@ -1,0 +1,203 @@
+import { readFile } from 'node:fs/promises'
+import { expect, test as base, type Page } from '@playwright/test'
+import type { Discussion, Workspace } from '@piteser/core'
+import { serve, type Fixture } from './fixture.ts'
+
+const test = base.extend<{ app: Fixture }>({ app: serve })
+const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true })
+
+test.beforeEach(async ({ page, app }) => {
+  await app.restart({ specialists: true })
+  await page.setViewportSize({ width: 402, height: 874 })
+  await page.addInitScript(() => Object.defineProperty(navigator, 'standalone', { value: true }))
+  await page.goto(app.origin)
+  await page.getByLabel('One-time code').fill(app.code())
+  await button(page, 'Connect device').click()
+  await page.getByRole('button', { name: /Not now|Continue/ }).click()
+  await page.evaluate(async () => {
+    await navigator.serviceWorker.ready
+  })
+  await button(page, 'Board').click()
+  await button(page, 'Delegate').click()
+})
+
+test('Board replies lead with a takeaway and keep the full report available on demand', async ({
+  page,
+  app,
+}) => {
+  await page.getByLabel('Title', { exact: true }).fill('CashMine weekly digest handoff')
+  await page.getByLabel('Brief', { exact: true }).fill('Check the weekly delivery job.')
+  const start = page.waitForRequest(app.origin + '/api/commands')
+  await button(page, 'Start delegation').click()
+  expect((await start).postDataJSON().command).not.toHaveProperty('workspace')
+  await expect(page.getByText('Summary ready')).toBeVisible()
+
+  const engineer = page.getByRole('article', { name: 'Comment by CashMine Engineer' })
+  const maintainer = page.getByRole('article', { name: 'Comment by CashMine Maintainer' })
+  const show = engineer.getByRole('button', { name: 'Show details' })
+  const heading = engineer.getByRole('heading', { name: /Migration assessment/ })
+  const takeaway = engineer.getByText(/Weekly sender unverified\./)
+  await expect(takeaway).toBeVisible()
+  await expect(engineer).not.toContainText('**')
+  await expect(heading).toBeHidden()
+  await expect(show).toHaveAttribute('aria-expanded', 'false')
+  await expect(maintainer).toContainText('builds on CashMine Engineer')
+  await expect(maintainer.getByRole('button', { name: 'Show details' })).toHaveCount(0)
+  await button(page, 'View summary').click()
+  const summary = page.getByRole('article', { name: 'Comment by Piteser' })
+  await expect(summary).toBeFocused()
+  await expect(summary.getByText('Keep the weekly post active.', { exact: true })).toBeVisible()
+  await expect(summary).not.toContainText('Check the scheduler')
+
+  await show.click()
+  const hide = engineer.getByRole('button', { name: 'Hide details' })
+  await expect(hide).toHaveAttribute('aria-expanded', 'true')
+  await expect(heading).toBeVisible()
+  await expect(engineer.getByRole('link', { name: 'schedule' })).toHaveAttribute(
+    'href',
+    'https://example.test/schedule',
+  )
+  for (const [width, height, right] of [
+    [466, 678, 84],
+    [669, 951, 0],
+    [951, 669, 84],
+    [320, 568, 0],
+  ] as const) {
+    await page.setViewportSize({ width, height })
+    await page.evaluate(
+      (inset) => document.documentElement.style.setProperty('--right', inset + 'px'),
+      right,
+    )
+    await hide.scrollIntoViewIfNeeded()
+    await expect(hide).toBeInViewport({ ratio: 1 })
+    expect(await engineer.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true)
+  }
+  await hide.click()
+  await expect(heading).toBeHidden()
+  const quote = await takeaway.innerText()
+  await engineer.getByRole('button', { name: 'Reply' }).click()
+  await expect(page.getByRole('dialog').locator('blockquote')).toHaveText(quote)
+  const body = '**My notes**\n' + 'Wait for a verified delivery before switching. '.repeat(4).trim()
+  await page.getByRole('textbox', { name: 'Comment', exact: true }).fill(body)
+  await button(page, 'Post reply').click()
+  await expect(page.getByText(body, { exact: true })).toBeVisible()
+
+  // Earlier releases saved only the full Markdown.
+  await page.addInitScript(() => {
+    const request = window.fetch.bind(window)
+    window.fetch = async (path, init) => {
+      const response = await request(path, init)
+      if (typeof path !== 'string' || !path.startsWith('/api/discussions/')) return response
+      const post: Discussion = await response.json()
+      for (const comment of post.comments) delete comment.takeaway
+      return Response.json(post)
+    }
+  })
+  await page.reload()
+  await expect(page.getByText(body, { exact: true })).toBeVisible()
+  await expect(takeaway).toHaveText(quote)
+  await expect(show).toHaveAttribute('aria-expanded', 'false')
+})
+
+test('a private patch requires fresh approval for the selected source, team and brief', async ({
+  page,
+  app,
+}) => {
+  await page.getByLabel('Title', { exact: true }).fill('CashMine digest')
+  const brief = page.getByRole('textbox', { name: 'Brief', exact: true })
+  await brief.fill('Check the delivery day.')
+  const consent = page.getByRole('checkbox', { name: 'Allow these files for this run' })
+  const review = button(page, 'Review private patch')
+  await expect(review).toHaveAttribute('aria-expanded', 'false')
+  await expect(consent).toHaveCount(0)
+  await review.click()
+  const workspace = {
+    repo: 'Cashmine-ai/cashmine',
+    sha: 'a'.repeat(40),
+    root: 'jobs/digest',
+    files: ['send.mjs', 'send.test.mjs'],
+  }
+  const access = page.getByRole('group', { name: 'Private patch · optional' })
+  for (const value of [workspace.repo, workspace.sha, workspace.root, ...workspace.files])
+    await expect(access.getByText(value, { exact: true })).toBeVisible()
+  await expect(access).toContainText('CashMine Engineer')
+  await expect(access).toContainText('Test files with credential markers stay on the host.')
+  await expect(access).toContainText('Node tests run offline.')
+  await expect(consent).not.toBeChecked()
+  await consent.check()
+  await review.click()
+  await expect(button(page, 'Start delegation')).toBeEnabled()
+  await review.click()
+  await expect(consent).not.toBeChecked()
+  await consent.check()
+  await button(page, 'FillX Engineer').click()
+  await expect(review).toHaveCount(0)
+  await button(page, 'Use Piteser’s picks').click()
+  await review.click()
+  await expect(consent).not.toBeChecked()
+  await consent.check()
+  await brief.fill('Move the digest to Monday.')
+  await expect(consent).not.toBeChecked()
+  await consent.check()
+  const start = page.waitForRequest(app.origin + '/api/commands')
+  await button(page, 'Start patch and tests').click()
+  expect((await start).postDataJSON().command.workspace).toEqual(workspace)
+  await expect(page.getByText('Summary ready')).toBeVisible()
+  const engineer = page.getByRole('article', { name: 'Comment by CashMine Engineer' })
+  await expect(engineer.getByText('Draft ready. 1 test passed offline.')).toBeVisible()
+  await expect(button(page, 'Download patch')).toHaveCount(0)
+  await engineer.getByRole('button', { name: 'Show details' }).click()
+  const diff = engineer.getByLabel('Private patch')
+  await expect(diff).toContainText("-export const day = 'Tue'")
+  await expect(diff).toContainText("+export const day = 'Mon'")
+  const download = page.waitForEvent('download')
+  await button(page, 'Download patch').click()
+  const file = await download
+  expect(file.suggestedFilename()).toBe('piteser.patch')
+  expect(await readFile(await file.path(), 'utf8')).toBe(await diff.textContent())
+  await button(page, 'Delegate').click()
+  await expect(review).toHaveAttribute('aria-expanded', 'false')
+  await review.click()
+  await expect(consent).not.toBeChecked()
+  await expect(button(page, 'Start delegation')).toBeEnabled()
+  await consent.check()
+  const restart = page.waitForRequest(app.origin + '/api/commands')
+  await button(page, 'Start patch and tests').click()
+  expect((await restart).postDataJSON().command).toMatchObject({
+    workspace,
+    reviewedBrief: { title: 'CashMine digest', body: 'Move the digest to Monday.' },
+  })
+  await expect(page.getByRole('article', { name: 'Comment by CashMine Engineer' })).toHaveCount(2)
+})
+
+test('a model coming online cannot join an already approved patch', async ({ page, app }) => {
+  const state: Workspace = await (await page.request.get(app.origin + '/api/state')).json()
+  const bot = state.bots.find((item) => item.id === 'cashmine-maintainer')!
+  const update = await page.request.post(app.origin + '/api/commands', {
+    headers: { Origin: app.origin },
+    data: {
+      requestId: crypto.randomUUID(),
+      command: { type: 'bot.update', ...bot, provider: 'codeo', model: 'gpt-6.3-astra' },
+    },
+  })
+  expect(update.ok()).toBe(true)
+  await app.restart({ specialists: true, codeo: false })
+  await page.reload()
+  await button(page, 'Delegate').click()
+  await page.getByLabel('Title', { exact: true }).fill('CashMine digest')
+  await page.getByLabel('Brief', { exact: true }).fill('Move the digest to Monday.')
+  const maintainer = button(page, 'CashMine Maintainer')
+  await expect(maintainer).toBeDisabled()
+  await button(page, 'Review private patch').click()
+  await page.getByRole('checkbox', { name: 'Allow these files for this run' }).check()
+  await app.restart({ specialists: true })
+  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))
+  await expect(maintainer).toBeEnabled()
+  await expect(maintainer).toHaveAttribute('aria-pressed', 'false')
+  const start = page.waitForRequest(app.origin + '/api/commands')
+  await button(page, 'Start patch and tests').click()
+  expect((await start).postDataJSON().command.specialists).toMatchObject([
+    { id: 'cashmine-engineer' },
+  ])
+  await expect(page.getByText('Summary ready')).toBeVisible()
+})

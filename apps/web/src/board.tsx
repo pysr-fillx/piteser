@@ -6,7 +6,9 @@ import {
   ArrowLeft,
   ArrowUp,
   ChartNoAxesColumn,
+  ChevronDown,
   Clock3,
+  Download,
   LoaderCircle,
   LockKeyhole,
   MessageCircle,
@@ -18,19 +20,21 @@ import {
   UserRound,
   UsersRound,
 } from 'lucide-react'
-import type {
-  BoardComment,
-  Discussion,
-  DiscussionRun,
-  DiscussionSummary,
-  Vote,
-  Workspace,
+import {
+  boardTakeaway,
+  type BoardComment,
+  type Discussion,
+  type DiscussionRun,
+  type DiscussionSummary,
+  type Vote,
+  type Workspace,
 } from '@piteser/core'
 import { Button, cn, Panel } from '@piteser/ui'
 import { api } from './api.ts'
-import { Attachments, FileButton, SelectedFiles, useFiles } from './attachments.tsx'
+import { Attachments, ExportFile, FileButton, SelectedFiles, useFiles } from './attachments.tsx'
 import { Delegation } from './delegation.tsx'
-import { discardUploads } from './file-transfer.ts'
+import { ios, standalone } from './device.ts'
+import { discardUploads, saveFile } from './file-transfer.ts'
 import { Invite, Person } from './invite.tsx'
 import type { Dispatch } from './tools.tsx'
 import './board.css'
@@ -146,6 +150,72 @@ function Votes({
   )
 }
 
+function commentText(comment: BoardComment) {
+  return comment.author ? (comment.takeaway ?? boardTakeaway(comment.body)) : comment.body
+}
+
+function PrivatePatch({ patch }: { patch: string }) {
+  const [ready, prepare] = useState<File>()
+  function download() {
+    const file = new File([patch], 'piteser.patch', { type: 'text/plain' })
+    if (!ios || !standalone()) return saveFile(file)
+    // Some iOS share sheets only accept plain text with a .txt extension.
+    prepare(
+      navigator.canShare?.({ files: [file] })
+        ? file
+        : new File([file], 'piteser.patch.txt', { type: file.type }),
+    )
+  }
+  return (
+    <div>
+      <div className="flex flex-wrap items-center justify-between gap-1 text-sm font-medium">
+        Private patch
+        <Button variant="ghost" className="h-11" onClick={download}>
+          <Download /> Download patch
+        </Button>
+      </div>
+      <pre className="max-h-72 text-xs" aria-label="Private patch">
+        {patch}
+      </pre>
+      {ready && <ExportFile file={ready} close={() => prepare(undefined)} />}
+    </div>
+  )
+}
+
+function CommentBody({ comment }: { comment: BoardComment }) {
+  const [expanded, setExpanded] = useState(false)
+  if (!comment.body) return null
+  const text = commentText(comment)
+  if (text === comment.body && !comment.patch)
+    return <p className="text-[15px] leading-relaxed whitespace-pre-wrap">{text}</p>
+  const details = comment.body.startsWith(text + '\n\n')
+    ? comment.body.slice(text.length + 2)
+    : comment.body
+  return (
+    <div>
+      <p className="text-[15px] leading-normal">{text}</p>
+      <button
+        className="inline-flex min-h-11 items-center gap-1 text-[13px] font-medium text-muted-foreground hover:text-foreground"
+        aria-expanded={expanded}
+        onClick={() => setExpanded(!expanded)}
+      >
+        {expanded ? 'Hide details' : 'Show details'}
+        <ChevronDown className={cn('size-3.5', expanded && 'rotate-180')} />
+      </button>
+      {expanded && (
+        <div className="prose board-details">
+          {text !== details && (
+            <Suspense fallback={details}>
+              <Markdown text={details} />
+            </Suspense>
+          )}
+          {comment.patch && <PrivatePatch patch={comment.patch} />}
+        </div>
+      )}
+    </div>
+  )
+}
+
 function Write({
   dispatch,
   post,
@@ -204,7 +274,7 @@ function Write({
       >
         {post ? (
           <blockquote className="line-clamp-2 border-l-2 pl-3 text-sm text-muted-foreground">
-            {parent?.body || parent?.attachments?.[0]?.name || post.title}
+            {(parent && commentText(parent)) || parent?.attachments?.[0]?.name || post.title}
           </blockquote>
         ) : (
           <label className="section-label">
@@ -364,17 +434,7 @@ function Comments({
                 </div>
               )}
               <Byline at={comment.createdAt} author={comment.author} />
-              {comment.author ? (
-                <div className="prose">
-                  <Suspense fallback={comment.body}>
-                    <Markdown text={comment.body} />
-                  </Suspense>
-                </div>
-              ) : (
-                comment.body && (
-                  <p className="text-[15px] leading-relaxed whitespace-pre-wrap">{comment.body}</p>
-                )
-              )}
+              <CommentBody comment={comment} />
               <Attachments items={comment.attachments} />
               <div className="board-actions">
                 <Votes post={post} comment={comment} dispatch={dispatch} />

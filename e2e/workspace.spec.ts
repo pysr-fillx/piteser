@@ -641,9 +641,15 @@ test.describe('Installed Duo with a layout viewport shorter than its display', (
     // Verify each width change before measuring wrapping. The viewport
     // stays fixed so this only exercises changes to the field itself.
     async function resize(width: number | null) {
-      await input.evaluate((node: HTMLTextAreaElement, size) => {
-        if (size === null) node.style.removeProperty('width')
-        else node.style.setProperty('width', size + 'px', 'important')
+      // Change the available space on the parent, as a real pane resize
+      // would. WebKit can discard inline width changes on a focused field
+      // while it updates the selection and native field sizing.
+      await input.evaluate(async (node: HTMLTextAreaElement, size) => {
+        const pane = node.parentElement!
+        const inset = pane.offsetWidth - node.clientWidth
+        if (size === null) pane.style.removeProperty('width')
+        else pane.style.setProperty('width', size + inset + 'px', 'important')
+        await new Promise(requestAnimationFrame)
       }, width)
       await expect.poll(() => input.evaluate((node) => node.clientWidth)).toBe(width ?? start.width)
     }
