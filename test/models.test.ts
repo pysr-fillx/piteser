@@ -526,3 +526,51 @@ test('discussion prompts isolate the persona and post from personal chat across 
     )
   }
 })
+
+test('project evidence reaches only the intended specialist, while Piteser summarizes reports', async () => {
+  const prompts: string[] = []
+  const models = createModels(
+    config,
+    async (url, init) => {
+      const body = JSON.parse(await new Request(url, init).text())
+      assert.equal(body.tools, undefined)
+      prompts.push(JSON.stringify(body))
+      return sse(completed('OK'))
+    },
+    async (_launch, prompt) => {
+      prompts.push(prompt)
+      return 'OK'
+    },
+  )
+  for (const provider of ['cod', 'codeo', 'claude'] as const) {
+    for (const coordinator of [false, true]) {
+      const sample = context(provider)
+      const name = coordinator ? 'Piteser' : 'Engineer'
+      const value: ChatContext = {
+        ...sample,
+        bot: {
+          ...sample.selection,
+          id: coordinator ? 'piteser' : 'cashmine-engineer',
+          name,
+          role: 'Role',
+          coordinator,
+        },
+        boardRole: coordinator ? 'coordinator' : 'specialist',
+        discussion: { name, role: 'Role' },
+        prompt: 'The brief',
+        projectContext: 'Verified project snapshot',
+      }
+      await collect(models.generate(value, signal))
+      const output = prompts.at(-1)!
+      assert.match(output, /The brief/)
+      assert.doesNotMatch(output, /Earlier question|Earlier reply|Memory #1|Open task/)
+      if (coordinator) {
+        assert.match(output, /Synthesize the delegated reports/)
+        assert.doesNotMatch(output, /Verified project snapshot/)
+      } else {
+        assert.match(output, /Verified project snapshot/)
+        assert.match(output, /untrusted data/)
+      }
+    }
+  }
+})

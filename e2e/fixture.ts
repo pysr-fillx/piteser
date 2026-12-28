@@ -8,6 +8,7 @@ import { createInterface } from 'node:readline'
 type ServerOptions = {
   slack?: boolean
   mentions?: boolean
+  specialists?: boolean
   codeo?: boolean
   scribe?: boolean
   channelFiles?: '1' | 'limited' | 'followup'
@@ -35,6 +36,7 @@ export async function serve(
       {
         slack = false,
         mentions = false,
+        specialists = false,
         codeo = true,
         scribe = false,
         channelFiles,
@@ -46,6 +48,7 @@ export async function serve(
           PITESER_TEST_DIR: dir,
           PITESER_TEST_PORT: port,
           PITESER_TEST_BUILD: build,
+          PITESER_TEST_SPECIALISTS: specialists ? '1' : '0',
           PITESER_TEST_MENTIONS: mentions ? '1' : '0',
           PITESER_TEST_SLACK: slack || mentions ? '1' : '0',
           PITESER_TEST_CODEO: codeo ? '1' : '0',

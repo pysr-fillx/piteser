@@ -27,7 +27,7 @@ import {
 import { Button, Panel, cn } from '@piteser/ui'
 import { Alert, AppearanceSwitch, Notifications, type Appearance } from './welcome.tsx'
 import { Report, TaskItem, Tasks } from './tasks.tsx'
-import { available, Bots } from './bots.tsx'
+import { available, Bots, projectAccess } from './bots.tsx'
 import { Memories } from './memory.tsx'
 import { ModelPicker } from './model-picker.tsx'
 import { Telegram } from './telegram.tsx'
@@ -122,6 +122,12 @@ export function ApprovalCard({ item, state, dispatch }: Props & { item: Approval
         <div className="rounded-xl bg-secondary px-3 py-2 text-sm">
           <p className="font-semibold">{delegate.name}’s role</p>
           <p className="mt-1 whitespace-pre-wrap text-muted-foreground">{delegate.role}</p>
+          {item.status === 'pending' && state.specialistScopes?.[delegate.id] && (
+            <p className="mt-2 text-xs">
+              This model also receives matching project evidence.{' '}
+              {projectAccess(state, delegate.id)}
+            </p>
+          )}
         </div>
       )}
       {item.status === 'pending' && (

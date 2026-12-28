@@ -6,6 +6,7 @@ import { ChevronDown, ChevronLeft, PanelLeftOpen, SquarePen, Sunrise, WifiOff } 
 import { RunRejected } from '@piteser/ag-ui'
 import {
   id as chatId,
+  botLabel,
   model,
   promptLimit,
   type Command,
@@ -17,7 +18,7 @@ import { Button, cn, Panel } from '@piteser/ui'
 import { api, queries, refresh, clearWorkspace } from './api.ts'
 import { useMedia, useTheme, useViewport } from './device.ts'
 import { Pair, Loading, Notifications, type Appearance } from './welcome.tsx'
-import { BotAvatar, botDraft, coordinator } from './bots.tsx'
+import { BotAvatar, botDraft, coordinator, projectAccess } from './bots.tsx'
 import { ToolPanel, type Tool } from './tools.tsx'
 import {
   Sidebar,
@@ -32,6 +33,7 @@ import {
 import { Home } from './home.tsx'
 import { Activity } from './activity.tsx'
 import { Board } from './board.tsx'
+import { OpenBoard } from './handoff.tsx'
 import { useFiles } from './attachments.tsx'
 import { discardUploads } from './file-transfer.ts'
 import { Composer, Conversation, Suggestions, type Streaming } from './chat.tsx'
@@ -321,7 +323,7 @@ function Desk({
   const draft = summary ? active : botDraft(botId)
   const { bot, provider, selection, unavailable, choose, clearChoice, restoreChoice } =
     useRoomModel(state, active, botId, last, live, empty)
-  const name = bot?.name ?? summary?.botName ?? live?.botName ?? 'Removed bot'
+  const name = bot ? botLabel(bot) : (summary?.botName ?? live?.botName ?? 'Removed bot')
   const sidebar = !briefing && !compact && !collapsed
   const chat = view === 'chat' || (!compact && view === 'chats')
   const files = useFiles(
@@ -351,6 +353,14 @@ function Desk({
     sessionStorage.setItem('view', next)
     open(null)
   }, [])
+  const openBoard = useCallback(
+    (id: string) => {
+      sessionStorage.setItem('discussion', id)
+      resetBoard((value) => value + 1)
+      navigate('board')
+    },
+    [navigate],
+  )
   const activity = useCallback(
     (id: string) => {
       showChannel(id)
@@ -623,7 +633,7 @@ function Desk({
     </Button>
   )
   return (
-    <>
+    <OpenBoard value={openBoard}>
       {sidebar && chats}
       <main
         className={cn(
@@ -747,6 +757,9 @@ function Desk({
                   {bot.role}
                 </p>
               )}
+              {state.specialistScopes?.[botId] && (
+                <p className="mt-1 text-xs text-muted-foreground">{projectAccess(state, botId)}</p>
+              )}
               {bot && !selection && !unavailable && (
                 <p role="status" className="mt-2 text-center text-sm text-muted-foreground">
                   Connect a model on your server to start chatting. Tasks and memory are ready.
@@ -833,7 +846,7 @@ function Desk({
           {notice}
         </div>
       )}
-    </>
+    </OpenBoard>
   )
 }
 

@@ -16,6 +16,7 @@ import {
   Square,
   Trash2,
   UserRound,
+  UsersRound,
 } from 'lucide-react'
 import type {
   BoardComment,
@@ -28,6 +29,7 @@ import type {
 import { Button, cn, Panel } from '@piteser/ui'
 import { api } from './api.ts'
 import { Attachments, FileButton, SelectedFiles, useFiles } from './attachments.tsx'
+import { Delegation } from './delegation.tsx'
 import { discardUploads } from './file-transfer.ts'
 import { Invite, Person } from './invite.tsx'
 import type { Dispatch } from './tools.tsx'
@@ -35,7 +37,7 @@ import './board.css'
 
 const Markdown = lazy(() => import('./markdown.tsx'))
 type Props = { state: Workspace; dispatch: Dispatch }
-type Action = { kind: 'reply' | 'invite'; parent?: BoardComment } | { kind: 'delete' }
+type Action = { kind: 'reply' | 'invite'; parent?: BoardComment } | { kind: 'delete' | 'delegate' }
 const orders = [
   {
     label: 'Active',
@@ -246,6 +248,26 @@ function Write({
   )
 }
 
+function progressLabel(run: DiscussionRun, stopping: boolean) {
+  const action = run.delegation ? 'Delegation' : 'Discussion'
+  if (stopping) return 'Stopping ' + action.toLowerCase() + '…'
+  switch (run.status) {
+    case 'completed':
+      return run.delegation ? 'Summary ready' : 'Discussion complete'
+    case 'cancelled':
+      return action + ' stopped'
+    case 'failed':
+      return action + ' failed'
+    default: {
+      const next = run.participants[run.completed % run.participants.length]!
+      if (!run.delegation) return next.name + ' is replying…'
+      return run.completed === run.total - 1
+        ? 'Piteser is summarizing…'
+        : next.name + ' is working…'
+    }
+  }
+}
+
 function Progress({
   run,
   id,
@@ -261,15 +283,8 @@ function Progress({
   const live = run.status === 'running' || run.status === 'stopping'
   const stopping = run.status === 'stopping' || busy
   const next = run.participants[run.completed % run.participants.length]!
-  const status = stopping
-    ? 'Stopping discussion…'
-    : live
-      ? next.name + ' is replying…'
-      : run.status === 'completed'
-        ? 'Discussion complete'
-        : run.status === 'cancelled'
-          ? 'Discussion stopped'
-          : 'Discussion failed'
+  const delegated = !!run.delegation
+  const summary = delegated && run.status === 'completed'
   async function stop() {
     setBusy(true)
     await dispatch({ type: 'discussion.stop', id })
@@ -279,9 +294,9 @@ function Progress({
     <div className="flex items-center gap-3 rounded-2xl bg-secondary p-3">
       {live && <Person name={next.name} size="size-8 animate-pulse" />}
       <div className="min-w-0 flex-1 text-sm" role="status">
-        <p className="font-medium">{status}</p>
+        <p className="font-medium">{progressLabel(run, stopping)}</p>
         <p className="text-xs text-muted-foreground">
-          {run.completed} of {run.total} replies
+          {run.completed} of {run.total} {delegated ? 'steps' : 'replies'}
         </p>
         {run.error && <p className="mt-1 text-destructive">{run.error}</p>}
       </div>
@@ -290,11 +305,23 @@ function Progress({
           variant="outline"
           className="rounded-full"
           disabled={stopping}
-          aria-label="Stop discussion"
+          aria-label={delegated ? 'Stop delegation' : 'Stop discussion'}
           onClick={() => void stop()}
         >
           <Square className="size-3 fill-current" />
           Stop
+        </Button>
+      ) : summary ? (
+        <Button
+          variant="outline"
+          className="rounded-full"
+          onClick={() => {
+            const comment = document.getElementById('summary-' + run.id)
+            comment?.focus({ preventScroll: true })
+            comment?.scrollIntoView({ block: 'start' })
+          }}
+        >
+          View summary
         </Button>
       ) : (
         <Button variant="outline" className="rounded-full" onClick={again}>
@@ -326,9 +353,16 @@ function Comments({
         {children.map((comment) => (
           <li key={comment.id}>
             <article
+              id={comment.boardRole === 'coordinator' ? 'summary-' + comment.runId : undefined}
+              tabIndex={comment.boardRole === 'coordinator' ? -1 : undefined}
               className="space-y-2 py-3"
               aria-label={'Comment by ' + (comment.author?.name ?? 'you')}
             >
+              {comment.boardRole && (
+                <div className="text-xs font-medium text-indigo-700 dark:text-indigo-300">
+                  {comment.boardRole === 'coordinator' ? 'Summary' : 'Specialist report'}
+                </div>
+              )}
               <Byline at={comment.createdAt} author={comment.author} />
               {comment.author ? (
                 <div className="prose">
@@ -348,15 +382,17 @@ function Comments({
                   <Reply />
                   Reply
                 </Button>
-                <Button
-                  variant="ghost"
-                  disabled={post.running}
-                  aria-label="Ask agents to reply"
-                  onClick={() => act({ kind: 'invite', parent: comment })}
-                >
-                  <MessagesSquare />
-                  Agents
-                </Button>
+                {!comment.boardRole && (
+                  <Button
+                    variant="ghost"
+                    disabled={post.running}
+                    aria-label="Ask agents to reply"
+                    onClick={() => act({ kind: 'invite', parent: comment })}
+                  >
+                    <MessagesSquare />
+                    Agents
+                  </Button>
+                )}
               </div>
             </article>
             {branch(comment)}
@@ -381,6 +417,7 @@ function Detail({ state, dispatch, id, back }: Props & { id: string; back: () =>
   }
   function continueRun() {
     const run = post?.run
+    if (run?.delegation) return act({ kind: 'delegate' })
     const parent =
       post?.comments.findLast((c) => c.runId === run?.id) ??
       post?.comments.find((c) => c.id === run?.parentId)
@@ -398,6 +435,16 @@ function Detail({ state, dispatch, id, back }: Props & { id: string; back: () =>
           <ArrowLeft />
           Board
         </Button>
+        {post?.body && (
+          <Button
+            className="ml-auto mr-2 h-11 rounded-full"
+            disabled={post.running}
+            onClick={() => act({ kind: 'delegate' })}
+          >
+            <UsersRound />
+            Delegate
+          </Button>
+        )}
         <Button
           size="icon"
           variant="ghost"
@@ -462,6 +509,9 @@ function Detail({ state, dispatch, id, back }: Props & { id: string; back: () =>
               close={close}
             />
           )}
+          {action?.kind === 'delegate' && (
+            <Delegation state={state} post={post} dispatch={dispatch} close={close} />
+          )}
           {action?.kind === 'reply' && (
             <Write post={post} dispatch={dispatch} parent={action.parent} close={close} />
           )}
@@ -505,7 +555,7 @@ function Detail({ state, dispatch, id, back }: Props & { id: string; back: () =>
 
 export function Board({ state, dispatch }: Props) {
   const [active, select] = useState(() => sessionStorage.getItem('discussion') ?? '')
-  const [writing, write] = useState(false)
+  const [writing, write] = useState<'post' | 'delegate'>()
   const [order, sort] = useState(orders[0]!)
   const current = state.discussions.find((post) => post.id === active)
   useEffect(() => {
@@ -527,13 +577,21 @@ export function Board({ state, dispatch }: Props) {
         />
       ) : (
         <>
-          <header className="board-column flex shrink-0 items-center justify-between gap-2 pt-4 pb-3">
+          <header className="board-column board-header flex shrink-0 items-center gap-2 pt-4 pb-3">
             <h1 className="flex items-center gap-2 text-2xl font-semibold tracking-tight">
               Board <LockKeyhole aria-label="Private" className="size-4 text-muted-foreground" />
             </h1>
-            <Button className="h-11 rounded-full" onClick={() => write(true)}>
+            <Button
+              variant="secondary"
+              className="ml-auto h-11 rounded-full"
+              onClick={() => write('post')}
+            >
               <Plus />
               New post
+            </Button>
+            <Button className="h-11 rounded-full" onClick={() => write('delegate')}>
+              <UsersRound />
+              Delegate
             </Button>
           </header>
           {!state.discussions.length ? (
@@ -545,13 +603,13 @@ export function Board({ state, dispatch }: Props) {
               </div>
               <h2 className="text-xl font-semibold tracking-tight">Start a discussion</h2>
               <p className="mt-2 max-w-72 text-sm leading-relaxed text-muted-foreground">
-                Post a question, invite agents with different perspectives, and join the
-                conversation.
+                Invite agents to discuss a question, or delegate work to a team and get a summary
+                from Piteser.
               </p>
               <Button
                 variant="outline"
                 className="mt-5 h-11 rounded-full"
-                onClick={() => write(true)}
+                onClick={() => write('post')}
               >
                 Create your first post
               </Button>
@@ -584,7 +642,7 @@ export function Board({ state, dispatch }: Props) {
                         {post.running && (
                           <span className="flex items-center gap-1.5 text-xs font-medium text-indigo-700 dark:text-indigo-300">
                             <LoaderCircle className="size-3.5 animate-spin" />
-                            Discussing
+                            In progress
                           </span>
                         )}
                       </div>
@@ -612,7 +670,18 @@ export function Board({ state, dispatch }: Props) {
               </div>
             </>
           )}
-          {writing && <Write dispatch={dispatch} close={() => write(false)} created={select} />}
+          {writing === 'post' && (
+            <Write dispatch={dispatch} close={() => write(undefined)} created={select} />
+          )}
+          {writing === 'delegate' && (
+            <Delegation
+              state={state}
+              dispatch={dispatch}
+              close={() => write(undefined)}
+              draft={{ title: '', body: '' }}
+              onStarted={select}
+            />
+          )}
         </>
       )}
     </section>

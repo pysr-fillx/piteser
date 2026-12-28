@@ -2,9 +2,15 @@ import { z } from 'zod'
 import { type Service, type Connection, type ResultItem } from '@piteser/core'
 import { AgentError } from './store.ts'
 import type { ResearchSource } from './research.ts'
+import type { SpecialistContext } from './specialist-context.ts'
 
 export type Lookup = (service: Service, query: string, signal: AbortSignal) => Promise<ResultItem[]>
-export type Connectors = { connections: Connection[]; lookup: Lookup; research?: ResearchSource }
+export type Connectors = {
+  connections: Connection[]
+  lookup: Lookup
+  research?: ResearchSource
+  specialists?: SpecialistContext
+}
 
 const githubResponse = z.object({
   items: z.array(

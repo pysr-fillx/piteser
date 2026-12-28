@@ -11,7 +11,7 @@ import {
   Trash2,
   UsersRound,
 } from 'lucide-react'
-import { bot, type Bot, type Model, type Workspace } from '@piteser/core'
+import { bot, botLabel, type Bot, type Model, type Workspace } from '@piteser/core'
 import { Button, cn, Panel } from '@piteser/ui'
 import { Orb } from './welcome.tsx'
 import { ModelPicker } from './model-picker.tsx'
@@ -91,7 +91,7 @@ export function BotShortcuts({
           type="button"
           title={item.name}
           className="flex w-[63px] shrink-0 flex-col items-center gap-1 rounded-xl px-0.5 py-1.5 text-xs font-medium hover:bg-accent"
-          aria-label={'Chat with ' + item.name}
+          aria-label={'Chat with ' + botLabel(item)}
           onClick={() => begin(item.id)}
         >
           <span className="relative">
@@ -230,6 +230,9 @@ function BotEditor({ state, dispatch, close, existing }: Props & { existing: Bot
             {nameError}
           </p>
         )}
+        {existing && state.specialistScopes?.[existing.id] && (
+          <ProjectAccess scope={state.specialistScopes[existing.id]!} />
+        )}
         <label className="block text-sm font-medium">
           Role
           <textarea
@@ -324,19 +327,19 @@ export function Bots({
     <Panel title={manage ? 'Bots' : 'Choose a bot'} close={close}>
       <p className="mb-3 text-sm leading-relaxed text-muted-foreground">
         {manage
-          ? 'Piteser is your Slack coordinator. Chat directly with a specialist here, or assign work in Tasks.'
+          ? 'Piteser is your Slack coordinator. Chat with one specialist, assign a task or delegate to a team on Board.'
           : 'Each chat belongs to one bot. Switching keeps your draft with its recipient.'}
       </p>
       {state.bots.map((item) => (
         <div key={item.id} className="flex items-center gap-1 border-t py-1">
           <button
             className="flex min-w-0 flex-1 items-start gap-3 rounded-xl px-1 py-3 text-left hover:bg-secondary"
-            aria-label={(manage ? 'Edit ' : 'Chat with ') + item.name}
+            aria-label={(manage ? 'Edit ' : 'Chat with ') + botLabel(item)}
             onClick={() => (manage ? edit(item) : begin(item.id))}
           >
             <BotAvatar id={item.id} name={item.name} />
             <span className="min-w-0 flex-1">
-              <span className="block font-semibold">{item.name}</span>
+              <span className="block font-semibold">{botLabel(item)}</span>
               <span className="mt-0.5 line-clamp-2 text-sm text-muted-foreground">{item.role}</span>
               <span
                 className={cn(
@@ -380,5 +383,37 @@ export function Bots({
         </Button>
       )}
     </Panel>
+  )
+}
+
+export function projectAccess(state: Workspace, id: string) {
+  const scope = state.specialistScopes?.[id]
+  if (!scope) return ''
+  const git = scope.repos.length === 1 ? '1 repository' : scope.repos.length + ' repositories'
+  return git + (scope.aws ? ' · CloudWatch counts on request' : ' · AWS off')
+}
+
+function ProjectAccess({ scope }: { scope: { repos: string[]; aws: boolean } }) {
+  return (
+    <details className="rounded-xl border px-3 text-sm">
+      <summary className="cursor-pointer py-3 font-medium">
+        {scope.repos.length} {scope.repos.length === 1 ? 'repository' : 'repositories'} ·{' '}
+        {scope.aws ? 'AWS read-only' : 'AWS off'}
+      </summary>
+      <div className="space-y-2 pb-3 text-xs text-muted-foreground">
+        <p>
+          In the paired app, the selected model can receive committed file paths, revisions and
+          matching terms. Changing the name or role keeps the same project access.
+        </p>
+        {scope.aws && (
+          <p>Explicit AWS requests can include regional CloudWatch metric alarm counts.</p>
+        )}
+        <ul className="space-y-1 wrap-anywhere">
+          {scope.repos.map((repo) => (
+            <li key={repo}>{repo}</li>
+          ))}
+        </ul>
+      </div>
+    </details>
   )
 }

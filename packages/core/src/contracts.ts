@@ -78,9 +78,19 @@ const personalActions = [
 ] as const
 // A model can name a specialist by ID. Only the server can attach a trusted
 // snapshot of the actual recipient, instructions and provider for review.
+const boardBrief = z.strictObject({
+  title: text(200),
+  body: text(3000),
+  specialistIds: z
+    .array(id)
+    .min(1)
+    .max(3)
+    .refine((ids) => new Set(ids).size === ids.length),
+})
 export const proposal = z.discriminatedUnion('kind', [
   ...personalActions,
   z.object({ kind: z.literal('delegate'), title: task.shape.title, botId: id }).strict(),
+  boardBrief.extend({ kind: z.literal('board') }),
 ])
 export const action = z.discriminatedUnion('kind', [
   ...personalActions,
@@ -112,6 +122,7 @@ export const turn = model
     createdAt: z.number(),
     status: z.enum(['running', 'completed', 'failed', 'cancelled']),
     approvalId: id.optional(),
+    boardDraft: boardBrief.extend({ id }).optional(),
     learnedMemoryIds: z.array(id).optional(),
     // The server can exclude a turn permanently, including during a pause.
     // Older messages lack this field and require a matching journal receipt.
@@ -218,6 +229,7 @@ export type MessagingChannels = { slack: boolean; telegram: boolean }
 export type Workspace = MessagingChannels & {
   revision: number
   bots: Bot[]
+  specialistScopes?: Record<string, { repos: string[]; aws: boolean }>
   tasks: Task[]
   memories: Memory[]
   automaticMemory?: boolean
@@ -235,6 +247,11 @@ export type Workspace = MessagingChannels & {
 export type ChatContext = {
   attachments?: AttachmentContent[]
   discussion?: { name: string; role: string }
+  canSuggestBoard?: boolean
+  boardRole?: 'specialist' | 'coordinator'
+  projectQuery?: string
+  allowAws?: boolean
+  projectContext?: string
   bot?: Bot
   assignment?: { taskId: string }
   specialists?: Pick<Bot, 'id' | 'name' | 'role'>[]

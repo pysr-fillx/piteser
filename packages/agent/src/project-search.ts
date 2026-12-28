@@ -11,7 +11,19 @@ export type ProjectHit = {
   terms: string[]
   exact: boolean
 }
-export type SearchResult = { checked: number; unavailable: number; hits: ProjectHit[] }
+type Overview = {
+  repo: string
+  sha: string
+  roots: string[]
+  workflows: string[]
+  sample?: { candidates: number; inspected: number }
+}
+export type SearchResult = {
+  checked: number
+  unavailable: number
+  hits: ProjectHit[]
+  overview?: Overview[]
+}
 type Ranked = ProjectHit & { score: number }
 
 const run = promisify(execFile)
@@ -102,7 +114,41 @@ const topics = new Set(
     .split(' '),
 )
 
-function queryFor(text: string, projects: readonly Project[]) {
+// Keep specialist code searches separate from the Slack decision vocabulary.
+// Alias matches report only the canonical term, never surrounding source text.
+const exchanges = ['coinbase', 'bybit', 'okx', 'toobit']
+const engineering: Record<string, string[]> = {
+  exchange: ['exchanges'],
+  events: ['event'],
+  commission: ['commissions'],
+  settlement: ['settlements'],
+  payback: ['paybacks'],
+  webhook: ['webhooks'],
+  wallet: ['wallets'],
+  deposits: ['deposit'],
+  withdrawals: ['withdrawal'],
+  balance: ['balances'],
+  markets: ['market'],
+  chart: ['charts', 'charting'],
+  feed: ['feeds', 'datafeed', 'datafeeds', 'data feed', 'data feeds'],
+  websocket: ['websockets'],
+  deployment: ['deploy', 'deployments'],
+  workflow: ['workflows'],
+  ci: ['continuous integration', 'github actions', 'actions/checkout'],
+  test: ['tests', 'testing'],
+  release: ['releases'],
+  alarms: ['alarm', 'cloudwatch'],
+}
+const specialistTopics = new Set([
+  ...exchanges,
+  ...Object.keys(engineering),
+  'trading',
+  'futures',
+  ...topics,
+])
+
+function queryFor(text: string, projects: readonly Project[], specialist: boolean) {
+  const vocabulary = specialist ? specialistTopics : topics
   // Do not copy arbitrary message tokens (names, addresses, keys) into the
   // report. Only a short quoted feature title can extend this vocabulary.
   const clean = text
@@ -127,6 +173,7 @@ function queryFor(text: string, projects: readonly Project[]) {
   for (const [term, forms] of Object.entries(synonyms)) {
     if ([term, ...forms].some(mentions)) add(term, forms)
   }
+  const direct = specialist ? [...new Set(patterns.values())] : []
   const weekly = patterns.has('weekly') || patterns.has('monday')
   if (weekly) {
     add('schedule', synonyms.schedule)
@@ -140,7 +187,7 @@ function queryFor(text: string, projects: readonly Project[]) {
       title.length > 48 ||
       names.has(title) ||
       words.some((word) => names.has(word)) ||
-      !words.some((word) => topics.has(word)) ||
+      !words.some((word) => vocabulary.has(word)) ||
       words.some((word) => /^(?:key|secret|token|password|webhook|email|phone|user)$/.test(word))
     )
       continue
@@ -149,14 +196,26 @@ function queryFor(text: string, projects: readonly Project[]) {
     if (titles.size === 3) break
   }
   const subjects = new Set([...titles].flatMap((title) => title.split(' ')))
-  const focus = [...topics]
-    .filter((word) => (subjects.size ? subjects.has(word) : mentions(word)))
+  const forms = (term: string) => (specialist ? (engineering[term] ?? []) : [])
+  const focus = [...vocabulary]
+    .filter((word) =>
+      [word, ...forms(word)].some((form) => (subjects.size ? subjects.has(form) : mentions(form))),
+    )
     .slice(0, 4)
-  for (const term of focus) add(term)
+  for (const term of focus) add(term, forms(term))
+  // In a large app, looking up every occurrence of "event" or "test" can
+  // swamp a specific exchange request. Narrow to the named exchanges first.
+  const named = focus.filter((term) => exchanges.includes(term))
+  const subjectsToSearch = named.length ? named : focus
   return {
     patterns,
     titles,
+    direct,
     focus,
+    specialist,
+    narrow: specialist
+      ? [...patterns.keys()].filter((key) => subjectsToSearch.includes(patterns.get(key)!))
+      : focus,
     weekly,
     preferred: (project: Project) => aliases(project).some(mentions),
   }
@@ -173,6 +232,18 @@ function safePath(path: string) {
   )
 }
 
+export function safeSpecialistPath(path: string) {
+  // Avoid minified vendor assets where one generated line can contain
+  // thousands of incidental identifiers and obscure the application code.
+  return (
+    safePath(path) &&
+    !/(?:ASIA[A-Z\d]{16}|\d{12})/i.test(path) &&
+    !/(?:[.-][a-f\d]{8,}\.(?:m?js|css)$|(?:^|\/)(?:bundles\/|charting_library\/|public\/.*\.d\.ts$))/i.test(
+      path,
+    )
+  )
+}
+
 function rank(
   project: Project,
   sha: string,
@@ -183,7 +254,7 @@ function rank(
   const preferred = query.preferred(project)
   for (const [path, lines] of byFile) {
     const title = [...query.titles].find((term) => lines.has(term))
-    const topic = query.focus.find((term) => lines.has(term))
+    const topic = (query.focus.length ? query.focus : query.direct).find((term) => lines.has(term))
     const job = /(?:^\.github\/workflows\/|\.timer$|\.cron$|crontab$)/.test(path)
     const reference =
       /(?:^|[._/-])(?:docs?|tests?|spec|fixtures?|examples?|mdx?|rst)(?:[._/-]|$)/i.test(path)
@@ -211,6 +282,7 @@ function rank(
       .slice(0, 8)
     const score =
       (exact ? 100 : title ? 35 : 0) +
+      (query.specialist ? 16 * query.focus.filter((term) => lines.has(term)).length : 0) +
       (job && lines.has('schedule') ? 18 : 0) +
       (preferred ? 5 : 0) +
       (named ? 8 : 0) +
@@ -225,7 +297,7 @@ function rank(
   return results.sort((a, b) => b.score - a.score).slice(0, 8)
 }
 
-async function inspect(project: Project, query: ReturnType<typeof queryFor>, signal: AbortSignal) {
+async function revision(project: Project, signal: AbortSignal) {
   const { repo, path, ref = 'HEAD' } = project
   if (
     !isAbsolute(path) ||
@@ -239,6 +311,58 @@ async function inspect(project: Project, query: ReturnType<typeof queryFor>, sig
     await git(path, ['rev-parse', '--verify', '--end-of-options', ref + '^{commit}'], signal)
   ).trim()
   if (!shaPattern.test(sha)) throw Error('Invalid revision')
+  return sha
+}
+
+// A specialist still gets a useful map for requests without a known search
+// topic. List only conventional roots and a few workflow paths at this commit.
+async function overview(project: Project, sha: string, signal: AbortSignal): Promise<Overview> {
+  const roots = [
+    'apps',
+    'packages',
+    'src',
+    'api',
+    'backend',
+    'frontend',
+    'services',
+    'scripts',
+    'infra',
+    'ops',
+    'deploy',
+    'docs',
+    'tests',
+    'README.md',
+  ]
+  const paths = (
+    await git(
+      project.path,
+      ['ls-tree', '--name-only', '-z', sha, '--', ...roots, '.github/workflows/'],
+      signal,
+    )
+  ).split('\0')
+  return {
+    repo: project.repo,
+    sha,
+    roots: roots.filter((root) => paths.includes(root)),
+    workflows: paths
+      .filter(
+        (path) =>
+          path.length <= 100 &&
+          /^\.github\/workflows\/[^/]+\.ya?ml$/.test(path) &&
+          safeSpecialistPath(path),
+      )
+      .slice(0, 4),
+  }
+}
+
+async function inspect(
+  project: Project,
+  sha: string,
+  query: ReturnType<typeof queryFor>,
+  signal: AbortSignal,
+  snapshot?: Overview,
+) {
+  const { path } = project
   const grep = [
     'grep',
     '-I',
@@ -255,26 +379,64 @@ async function inspect(project: Project, query: ReturnType<typeof queryFor>, sig
   ]
   // Narrow to the subject before checking schedules and delivery terms.
   // Keep both reads pinned to the same commit, never a moving branch.
-  let paths = files
-  if (query.focus.length) {
+  const allowed = query.specialist ? safeSpecialistPath : safePath
+  // Match code identifiers such as publishCoinbaseEvents, but keep short
+  // acronyms like CI on word boundaries.
+  const boundary =
+    query.specialist && query.focus.length && query.focus.every((term) => term.length >= 4)
+      ? []
+      : ['-w']
+  async function matchingPaths(terms: string[]) {
     const names = await git(
       path,
-      [...grep, '-l', '-f', '-', sha, '--', ...files],
+      [...grep, ...(query.specialist ? boundary : []), '-l', '-f', '-', sha, '--', ...files],
       signal,
-      query.focus.join('\n') + '\n',
+      terms.join('\n') + '\n',
     )
-    paths = names
+    return names
       .split('\0')
       .map((name) => name.slice(sha.length + 1))
-      .filter(safePath)
+      .filter(allowed)
+  }
+  let paths = files
+  if (query.focus.length || snapshot) {
+    paths = await matchingPaths(query.narrow.length ? query.narrow : [...query.patterns.keys()])
     if (!paths.length) return []
+    // Broad terms can yield thousands of paths. Count matching topics via
+    // filename-only scans before requesting line evidence for a bounded sample.
+    // A file covering several topics outranks one with a suggestive name.
+    const limit = 64
+    if (snapshot && paths.length > limit) {
+      const scores = new Map<string, number>()
+      for (const topic of query.focus) {
+        const terms = [...query.patterns.keys()].filter((key) => query.patterns.get(key) === topic)
+        const matches = query.focus.length === 1 ? paths : await matchingPaths(terms)
+        for (const name of matches) {
+          const named = terms.some((term) => name.toLowerCase().includes(term))
+          scores.set(name, (scores.get(name) ?? 0) + 8 + Number(named))
+        }
+      }
+      snapshot.sample = { candidates: paths.length, inspected: limit }
+      paths = paths.sort((a, b) => (scores.get(b) ?? 0) - (scores.get(a) ?? 0)).slice(0, limit)
+    }
     if (paths.join(' ').length > 100000) throw Error('Subject too broad')
   }
   // Fixed strings on stdin. Even a malicious request cannot choose arguments,
   // expressions, paths or a revision. Only matches, never lines, reach Node.
   const matches = await git(
     path,
-    [...grep, '-w', '-n', '-o', '-f', '-', sha, '--', ...paths],
+    [
+      ...grep,
+      ...boundary,
+      ...(snapshot?.sample ? ['-m', '32'] : []),
+      '-n',
+      '-o',
+      '-f',
+      '-',
+      sha,
+      '--',
+      ...paths,
+    ],
     signal,
     [...query.patterns.keys()].join('\n') + '\n',
   )
@@ -284,7 +446,7 @@ async function inspect(project: Project, query: ReturnType<typeof queryFor>, sig
   for (const match of matches.matchAll(/([^\0]+)\0(\d+)\0([^\n]+)\n/gy)) {
     const file = match[1]!.slice(sha.length + 1)
     const term = query.patterns.get(match[3]!.toLowerCase())
-    if (!term || !safePath(file)) continue
+    if (!term || !allowed(file)) continue
     const lines = byFile.get(file) ?? new Map<string, number>()
     if (!lines.has(term)) lines.set(term, Number(match[2]))
     if (query.titles.has(term)) {
@@ -301,18 +463,24 @@ export async function searchProjects(
   text: string,
   projects: readonly Project[],
   signal: AbortSignal,
+  mode: 'mention' | 'specialist' = 'mention',
 ): Promise<SearchResult> {
   signal.throwIfAborted()
   const candidates = projects.slice(0, 12)
-  const query = queryFor(text, candidates)
+  const query = queryFor(text, candidates, mode === 'specialist')
+  const snapshots: Overview[] = []
   const ranked: Ranked[] = []
   let checked = 0
   const deadline = AbortSignal.any([signal, AbortSignal.timeout(12000)])
-  if (!query.patterns.size) return { checked: 0, unavailable: 0, hits: [] }
+  if (mode === 'mention' && !query.patterns.size) return { checked: 0, unavailable: 0, hits: [] }
   for (const project of candidates) {
     if (deadline.aborted) break
     try {
-      ranked.push(...(await inspect(project, query, deadline)))
+      const sha = await revision(project, deadline)
+      const snapshot = mode === 'specialist' ? await overview(project, sha, deadline) : undefined
+      if (snapshot) snapshots.push(snapshot)
+      if (query.patterns.size)
+        ranked.push(...(await inspect(project, sha, query, deadline, snapshot)))
       checked++
     } catch {
       // Missing checkout, oversized result or timeout. Never expose Git errors.
@@ -324,5 +492,10 @@ export async function searchProjects(
     .sort((a, b) => b.score - a.score)
     .slice(0, 8)
     .map(({ score: _score, ...hit }) => hit)
-  return { checked, unavailable: projects.length - checked, hits }
+  return {
+    checked,
+    unavailable: projects.length - checked,
+    hits,
+    ...(mode === 'specialist' ? { overview: snapshots } : {}),
+  }
 }

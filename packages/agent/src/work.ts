@@ -21,7 +21,12 @@ export function taskReport(task: Task) {
   return who + '\n' + (work.error ?? 'Work is ' + work.status + '.')
 }
 
-type Job = { id: string; controller: AbortController; finish: (reply: string) => void }
+type Job = {
+  source: Source
+  id: string
+  controller: AbortController
+  finish: (reply: string) => void
+}
 
 // Each delivery owns its reply channel. The coordinator only returns text to
 // that caller and persists a report for later retrieval. Never store addresses.
@@ -89,6 +94,7 @@ export class Assignments {
     facts.push({ type: 'task.work_requested', task: { ...assigned, work } })
     const completion = Promise.withResolvers<string>()
     this.active.set(task.id, {
+      source,
       id: work.id,
       controller: new AbortController(),
       finish: completion.resolve,
@@ -133,6 +139,7 @@ export class Assignments {
     const context: ChatContext = {
       bot,
       assignment: { taskId: id },
+      ...(job.source === 'web' ? { projectQuery: task.title } : {}),
       threadId: id,
       runId,
       selection: { provider: bot.provider, model: bot.model },

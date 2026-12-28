@@ -31,7 +31,7 @@ const projects = z
   .max(12)
 
 // Operators choose the local checkouts. No channel or PWA command can add a path.
-export function projectResearch(file: string): ResearchSource | undefined {
+export function readProjects(file: string) {
   try {
     const info = lstatSync(file)
     if (
@@ -41,15 +41,23 @@ export function projectResearch(file: string): ResearchSource | undefined {
       (process.getuid && info.uid !== process.getuid())
     )
       throw new Error()
-    const entries = projects
+    return projects
       .parse(JSON.parse(readFileSync(file, 'utf8')))
       .map(({ repo, path, aliases, ref }) => ({ repo, path, aliases, ref: ref ?? 'HEAD' }))
-    return (text, signal) => searchProjects(text, entries, signal)
   } catch (e) {
     if ((e as NodeJS.ErrnoException).code !== 'ENOENT')
-      console.warn('Project research disabled. Check projects.json and its permissions.')
+      console.warn(
+        file.endsWith('specialist-projects.json')
+          ? 'Specialist project research disabled. Check specialist-projects.json and its permissions.'
+          : 'Project research disabled. Check projects.json and its permissions.',
+      )
     return undefined
   }
+}
+
+export function projectResearch(file: string): ResearchSource | undefined {
+  const entries = readProjects(file)
+  if (entries) return (text, signal) => searchProjects(text, entries, signal)
 }
 
 type Decision = {

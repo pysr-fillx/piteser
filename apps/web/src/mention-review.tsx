@@ -19,11 +19,12 @@ import {
 } from '@piteser/core'
 import { Button } from '@piteser/ui'
 import { channelName, mentionStatus, mentionText, senderKind, senderName } from './mention.ts'
+import { Handoff } from './handoff.tsx'
 import { MentionResearch } from './mention-research.tsx'
 import type { Dispatch } from './tools.tsx'
 
 type Props = {
-  state: Pick<Workspace, 'slackReplies' | 'slackRules' | 'slackResearchEnabled'>
+  state: Workspace
   dispatch: Dispatch
 }
 
@@ -294,6 +295,18 @@ export function MentionReview({ request, state, dispatch }: Props & { request: S
             enabled={!!state.slackResearchEnabled}
             dispatch={dispatch}
           />
+          {request.text.trim() && !request.resolved && (editable || status === 'sent') && (
+            <Handoff
+              state={state}
+              dispatch={dispatch}
+              keepDraft={editable && !!text}
+              draft={{
+                id: 'brief-' + request.id,
+                title: request.text.trim().replace(/\s+/g, ' ').slice(0, 80).toWellFormed(),
+                body: request.text,
+              }}
+            />
+          )}
           {editable &&
             (state.slackReplies ? (
               <div>

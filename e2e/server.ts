@@ -109,6 +109,17 @@ const models: Models = {
       yield memories.join('\n') || 'No matching memories.'
       return
     }
+    if (bot?.coordinator && prompt === 'Please delegate the CashMine release review') {
+      yield JSON.stringify({
+        piteser: {
+          kind: 'board',
+          title: 'CashMine release',
+          body: 'Check this release and identify rollback steps.',
+          specialistIds: ['cashmine-engineer', 'cashmine-maintainer'],
+        },
+      })
+      return
+    }
     if (bot?.coordinator && prompt === 'Ask Planner to draft a plan') {
       yield JSON.stringify({
         piteser: { kind: 'delegate', botId: 'planner', title: 'Draft a plan' },
@@ -141,6 +152,18 @@ const agent = new Agent(
   new Store(directory),
   models,
   {
+    ...(process.env.PITESER_TEST_SPECIALISTS === '1'
+      ? {
+          specialists: {
+            scopes: {
+              'cashmine-engineer': { repos: ['Cashmine-ai/cashmine'], aws: true },
+              'cashmine-maintainer': { repos: ['Cashmine-ai/cashmine'], aws: false },
+              'fillx-engineer': { repos: ['FillX-io/fillx_backend'], aws: false },
+            },
+            read: async (id: string) => 'Synthetic evidence for ' + id,
+          },
+        }
+      : {}),
     ...(process.env.PITESER_TEST_MENTIONS === '1'
       ? {
           research: async () => ({
