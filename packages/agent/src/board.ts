@@ -3,6 +3,10 @@ import { isDeepStrictEqual } from 'node:util'
 import {
   boardTakeaway,
   botLabel,
+  projectRecipients,
+  slackDisplayText,
+  slackUserTag,
+  suggestSpecialists,
   slackReportPeriod,
   slackVerification,
   specialistProject,
@@ -13,6 +17,7 @@ import {
   type DiscussionCommand,
   type DiscussionRun,
   type SlackVerification,
+  type SlackRequest,
 } from '@piteser/core'
 import type { Connectors } from './connectors.ts'
 import type { Models } from './index.ts'
@@ -24,6 +29,7 @@ import { AgentError, type DomainEvent, type Store } from './store.ts'
 type Active = {
   id: string
   controller: AbortController
+  automatic: boolean
   verification?: SlackVerification | undefined
 }
 type Plan = Pick<DiscussionRun, 'participants' | 'rounds' | 'parentId' | 'delegation'>
@@ -88,7 +94,7 @@ function append(post: Discussion, comment: BoardComment): Discussion {
 
 // Keep each project's reports inside its own delegation, including when
 // someone invites a freeform participant to the same post later on.
-function context(post: Discussion, run: DiscussionRun, index: number) {
+function context(post: Discussion, run: DiscussionRun, index: number, automatic: boolean) {
   const { name, role, provider, model } = run.participants[index % run.participants.length]!
   const { delegation } = run
   const specialist = delegation?.specialists[index]
@@ -116,7 +122,12 @@ function context(post: Discussion, run: DiscussionRun, index: number) {
     tasks: [],
     memories: [],
     prompt: JSON.stringify({
-      post: { id: post.id, author: 'Owner', title: post.title, body: post.body },
+      post: {
+        id: post.id,
+        author: post.fromSlack ? 'Slack mention' : 'Owner',
+        title: post.title,
+        body: post.body,
+      },
       comments: shared.map((item, i) => ({
         id: item.id,
         parentId: item.parentId,
@@ -139,7 +150,9 @@ function context(post: Discussion, run: DiscussionRun, index: number) {
     if (specialist) {
       input.projectQuery = post.title + '\n' + post.body
       input.allowAws =
-        !!project && delegation.specialists.every((bot) => specialistProject(bot.id) === project)
+        !automatic &&
+        !!project &&
+        delegation.specialists.every((bot) => specialistProject(bot.id) === project)
     }
   }
   return { input, parentId }
@@ -304,44 +317,7 @@ export class DiscussionBoard {
         return 'Discussion deleted.'
       case 'discussion.delegate':
       case 'discussion.start': {
-        if (post.running || this.active.has(post.id))
-          throw new AgentError('This discussion is already running.', 409)
-        const plan = this.plan(post, cmd)
-        const total = Math.min(6, plan.rounds * plan.participants.length)
-        checkBranch(post, plan.parentId, total)
-        if (this.running + runningChats >= 4)
-          throw new AgentError('Too many simultaneous runs.', 429)
-        const providers = this.models.providers()
-        const files = selectedFiles(post, plan)
-        if (files && !session) throw new AgentError('Use your paired app to share files.', 403)
-        for (const person of plan.participants) {
-          const selected = providers.find((p) => p.id === person.provider)
-          if (!selected?.available || !selected.models.includes(person.model))
-            throw new AgentError('Choose an available model for each participant.', 422)
-          checkSupport(selected, person.model, files)
-        }
-        const run: DiscussionRun = {
-          id: randomUUID(),
-          status: 'running',
-          ...plan,
-          completed: 0,
-          nextTurn: 0,
-          total,
-        }
-        const facts: DomainEvent[] = []
-        if (create) facts.push({ type: 'discussion.created', discussion: post })
-        facts.push({
-          type: 'discussion.started',
-          discussion: { ...post, run, running: true, updatedAt: now },
-        })
-        this.active.set(post.id, { id: run.id, controller: new AbortController() })
-        try {
-          this.store.commit(key, ...facts)
-        } catch (error) {
-          this.active.delete(post.id)
-          throw error
-        }
-        return 'Discussion started.'
+        return this.start(key, post, cmd, runningChats, session)
       }
       case 'discussion.stop': {
         const active = this.active.get(post.id)
@@ -356,6 +332,106 @@ export class DiscussionBoard {
         return 'Discussion stopping.'
       }
     }
+  }
+
+  // Only the inbox worker can present a durable queue entry. Derive the
+  // entire team locally and never accept a workspace, files or a session.
+  fromSlack(request: SlackRequest, runningChats: number) {
+    const id = 'brief-' + request.id
+    if (!this.store.read('slackWork', request.id) || this.store.read('discussion', id))
+      throw new AgentError('Mention already handled.', 409)
+    if (Array.from(this.active.values()).some((item) => item.automatic))
+      throw new AgentError('Another Slack delegation is running.', 429)
+    const providers = this.models.providers()
+    const bots = this.store
+      .list('bot')
+      .filter((bot) =>
+        providers.some((p) => p.id === bot.provider && p.available && p.models.includes(bot.model)),
+      )
+    const coordinator = bots.find((bot) => bot.id === 'piteser' && bot.coordinator)
+    const team = bots.filter(
+      (bot) => specialistProject(bot.id) || bot.id === 'planner' || bot.id === 'reviewer',
+    )
+    // Select from the request itself before falling back to the source channel.
+    // A display name that happens to contain a project name has no routing power.
+    const subject = request.text.replace(slackUserTag, ' ').trim()
+    const route = projectRecipients(subject).length ? subject : (request.channelLabel ?? '')
+    const specialists = suggestSpecialists(team, route)
+    if (!coordinator || !specialists.length)
+      throw new AgentError('No team is available for private research.', 422)
+    const title = subject.replace(/\s+/g, ' ').slice(0, 80).toWellFormed()
+    const body = slackDisplayText(request.text, request.userLabels).trim()
+    if (!title || !body || body.length > 12000)
+      throw new AgentError('Review this brief manually.', 422)
+    const create = { title, body }
+    const post = { ...newPost(id, create, Date.now()), fromSlack: true as const }
+    return this.start(
+      'slack-board:' + request.id,
+      post,
+      {
+        type: 'discussion.delegate',
+        id,
+        specialists,
+        coordinator,
+        create,
+      },
+      runningChats,
+      undefined,
+      request.id,
+    )
+  }
+
+  private start(
+    key: string,
+    post: Discussion,
+    cmd: Start,
+    runningChats: number,
+    session?: string,
+    mentionId?: string,
+  ) {
+    if (post.running || this.active.has(post.id))
+      throw new AgentError('This discussion is already running.', 409)
+    const plan = this.plan(post, cmd)
+    const total = Math.min(6, plan.rounds * plan.participants.length)
+    checkBranch(post, plan.parentId, total)
+    if (this.running + runningChats >= 4) throw new AgentError('Too many simultaneous runs.', 429)
+    const providers = this.models.providers()
+    const files = selectedFiles(post, plan)
+    if (files && !session) throw new AgentError('Use your paired app to share files.', 403)
+    for (const person of plan.participants) {
+      const selected = providers.find((p) => p.id === person.provider)
+      if (!selected?.available || !selected.models.includes(person.model))
+        throw new AgentError('Choose an available model for each participant.', 422)
+      checkSupport(selected, person.model, files)
+    }
+    const run: DiscussionRun = {
+      id: randomUUID(),
+      status: 'running',
+      ...plan,
+      completed: 0,
+      nextTurn: 0,
+      total,
+    }
+    const facts: DomainEvent[] = []
+    if (mentionId) facts.push({ type: 'slack.delegated', id: mentionId })
+    if (cmd.type === 'discussion.delegate' && cmd.create)
+      facts.push({ type: 'discussion.created', discussion: post })
+    facts.push({
+      type: 'discussion.started',
+      discussion: { ...post, run, running: true, updatedAt: Date.now() },
+    })
+    this.active.set(post.id, {
+      id: run.id,
+      controller: new AbortController(),
+      automatic: !!mentionId,
+    })
+    try {
+      this.store.commit(key, ...facts)
+    } catch (error) {
+      this.active.delete(post.id)
+      throw error
+    }
+    return 'Discussion started.'
   }
 
   private async report(input: ChatContext, signal: AbortSignal): Promise<Report> {
@@ -424,10 +500,10 @@ export class DiscussionBoard {
         discussion: { ...post, run: { ...run, nextTurn: index + 1 } },
       })
       signal.throwIfAborted()
-      const { input, parentId } = context(post, run, index)
+      const { input, parentId } = context(post, run, index, active.automatic)
       // A bot may have been removed or changed while an earlier specialist worked.
       if (input.bot) this.recipient(input.bot, input.boardRole === 'coordinator')
-      if (index === 0 && run.delegation && this.slack) {
+      if (!active.automatic && index === 0 && run.delegation && this.slack) {
         active.verification = await this.verifySlack(post, run, signal)
         signal.throwIfAborted()
         this.recipient(input.bot!, false)

@@ -32,15 +32,19 @@ export function botLabel(bot: Pick<Bot, 'id' | 'name'>) {
   return preset?.name === bot.name ? bot.name.replace('-', ' ') : bot.name
 }
 
-// This is a preview for the owner. Only a reviewed command can start work.
-export function suggestSpecialists(bots: Bot[], text: string): Bot[] {
+// Identify an explicit project independently of which specialists are online.
+export function projectRecipients(text: string) {
   const brief = text.normalize('NFKC')
   const cashmine = /\bcash[\s_-]?mine\b/i.test(brief)
   const fillx = /\bfill[\s_-]?x\b/i.test(brief)
-  const ids = [
+  return [
     ...(cashmine ? ['cashmine-engineer', 'cashmine-maintainer'] : []),
     ...(fillx ? ['fillx-engineer'] : []),
   ]
+}
+
+export function suggestSpecialists(bots: Bot[], text: string): Bot[] {
+  const ids = projectRecipients(text)
   const available = bots.filter((bot) => !bot.coordinator)
   const pick = (list: string[]) => list.flatMap((id) => available.filter((bot) => bot.id === id))
   const suggested = pick(ids)

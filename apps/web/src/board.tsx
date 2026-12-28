@@ -6,6 +6,7 @@ import {
   ArrowLeft,
   ArrowUp,
   ArrowUpRight,
+  AtSign,
   ChartNoAxesColumn,
   ChevronDown,
   Clock3,
@@ -39,6 +40,8 @@ import { Delegation } from './delegation.tsx'
 import { ios, standalone } from './device.ts'
 import { discardUploads, saveFile } from './file-transfer.ts'
 import { Invite, Person } from './invite.tsx'
+import { displayBrief, mentionText } from './mention.ts'
+import { MentionBody } from './mention-body.tsx'
 import type { Dispatch } from './tools.tsx'
 import './board.css'
 
@@ -65,19 +68,30 @@ const orders = [
   },
 ]
 
-function Byline({ at, author }: { at: number; author?: BoardComment['author'] }) {
+function Byline({
+  at,
+  author,
+  fromSlack,
+}: {
+  at: number
+  author?: BoardComment['author']
+  fromSlack?: boolean | undefined
+}) {
   const date = new Date(at)
+  const Icon = fromSlack ? AtSign : UserRound
   return (
     <div className="flex min-w-0 items-center gap-2 text-xs text-muted-foreground">
       {author ? (
         <Person name={author.name} />
       ) : (
         <span className="grid size-7 shrink-0 place-items-center rounded-full bg-secondary">
-          <UserRound className="size-4" />
+          <Icon className="size-4" />
         </span>
       )}
       <div className="min-w-0">
-        <span className="text-sm font-semibold text-foreground">{author?.name ?? 'You'}</span>
+        <span className="text-sm font-semibold text-foreground">
+          {author?.name ?? (fromSlack ? 'Slack mention' : 'You')}
+        </span>
         <time
           className="ml-2 inline-block"
           title={date.toLocaleString()}
@@ -532,6 +546,15 @@ function Detail({ state, dispatch, id, back }: Props & { id: string; back: () =>
   const [deleting, setDeleting] = useState(false)
   const query = useQuery({ queryKey: ['discussion', id], queryFn: () => api.discussion(id) })
   const post = query.data
+  const display = post && displayBrief(post, state.slackRequests)
+  const original =
+    post &&
+    state.slackRequests?.find(
+      (item) =>
+        'brief-' + item.id === post.id &&
+        item.text.includes('<@') &&
+        (item.text === post.body || mentionText(item) === post.body),
+    )
   const close = () => act(undefined)
   async function remove() {
     setDeleting(true)
@@ -579,14 +602,23 @@ function Detail({ state, dispatch, id, back }: Props & { id: string; back: () =>
           <Trash2 className="size-[18px]" />
         </Button>
       </header>
-      {post ? (
+      {post && display ? (
         <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
           <div className="board-column pb-8">
             <article className="space-y-3 pt-2 pb-4">
-              <Byline at={post.createdAt} />
-              <h1 className="text-2xl leading-tight font-semibold tracking-tight">{post.title}</h1>
-              {post.body && (
-                <p className="text-[15px] leading-relaxed whitespace-pre-wrap">{post.body}</p>
+              <Byline at={post.createdAt} fromSlack={post.fromSlack} />
+              <h1 className="text-2xl leading-tight font-semibold tracking-tight">
+                {display.title}
+              </h1>
+              {original ? (
+                <div className="text-[15px] leading-relaxed">
+                  <MentionBody request={original} />
+                </div>
+              ) : (
+                display.body &&
+                !(post.fromSlack && display.body === display.title) && (
+                  <p className="text-[15px] leading-relaxed whitespace-pre-wrap">{display.body}</p>
+                )
               )}
               <Attachments items={post.attachments} />
               <div className="board-actions">
@@ -641,7 +673,7 @@ function Detail({ state, dispatch, id, back }: Props & { id: string; back: () =>
           {action?.kind === 'delete' && (
             <Panel title="Delete this post?" close={close}>
               <p className="mb-5 text-sm text-muted-foreground">
-                “{post.title}” and all its comments will be permanently deleted.
+                “{display.title}” and all its comments will be permanently deleted.
               </p>
               <div className="flex justify-end gap-2">
                 <Button variant="ghost" disabled={deleting} onClick={close}>
@@ -681,6 +713,9 @@ export function Board({ state, dispatch }: Props) {
   const [writing, write] = useState<'post' | 'delegate'>()
   const [order, sort] = useState(orders[0]!)
   const current = state.discussions.find((post) => post.id === active)
+  const posts = current
+    ? []
+    : state.discussions.map((item) => displayBrief(item, state.slackRequests))
   useEffect(() => {
     if (current) sessionStorage.setItem('discussion', current.id)
     else sessionStorage.removeItem('discussion')
@@ -758,10 +793,10 @@ export function Board({ state, dispatch }: Props) {
               </div>
               <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
                 <div className="board-column divide-y pb-8">
-                  {state.discussions.toSorted(order.compare).map((post) => (
+                  {posts.toSorted(order.compare).map((post) => (
                     <article key={post.id} className="py-5" aria-label={post.title}>
                       <div className="mb-2 flex items-center justify-between gap-2">
-                        <Byline at={post.createdAt} />
+                        <Byline at={post.createdAt} fromSlack={post.fromSlack} />
                         {post.running && (
                           <span className="flex items-center gap-1.5 text-xs font-medium text-indigo-700 dark:text-indigo-300">
                             <LoaderCircle className="size-3.5 animate-spin" />
@@ -777,9 +812,11 @@ export function Board({ state, dispatch }: Props) {
                           {post.title}
                         </button>
                       </h2>
-                      <p className="mt-1 line-clamp-3 text-[15px] leading-relaxed text-muted-foreground">
-                        {post.preview}
-                      </p>
+                      {!(post.fromSlack && post.preview === post.title) && (
+                        <p className="mt-1 line-clamp-3 text-[15px] leading-relaxed text-muted-foreground">
+                          {post.preview}
+                        </p>
+                      )}
                       <div className="board-actions mt-3">
                         <Votes post={post} dispatch={dispatch} />
                         <Button variant="secondary" onClick={() => select(post.id)}>

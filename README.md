@@ -53,7 +53,7 @@ Assigning an open task changes its owner. Running it asks the assigned specialis
 
 ## Delegating project work
 
-In the paired app, open **Board → Delegate**. Write a brief or use **Delegate** on a post with text. You can also ask Piteser for a team review in private chat, then choose **Review team**. From a Slack mention, **Delegate on Board** opens an editable copy of the request. Only the title and brief you approve go to the team. An unsent Slack reply stays in its editor.
+In the paired app, open **Board → Delegate**. Write a brief or use **Delegate** on a post with text. You can also ask Piteser for a team review in private chat, then choose **Review team**. From a Slack mention, **Delegate on Board** opens an editable copy of the request. For manual handoffs, the team sees the title and brief you approve. When [automatic research](#automatic-board-research) has started, **Open on Board** takes you to that same post. An unsent Slack reply stays in its editor.
 
 1. Review Piteser’s picks and each model. Choose up to three specialists in working order. For a CashMine investigation, the engineer traces the behavior and the maintainer reviews the findings. FillX work goes to FillX Engineer.
 2. Choose **Start delegation** for research. Specialists see the brief and prior reports from the same project in this run. For a private code change, put the project engineer first and keep the team on one project. When a workspace is available, open **Review private patch**, review the model, commit and files, then select **Allow these files for this run** and **Start patch and tests**.
@@ -99,7 +99,17 @@ Only your configured account can use private DMs and commands. Your own plain `@
 3. To respond, type in **Reply to Slack**, select **Review reply**, verify the channel and exact text, then choose **Send to Slack**. Everyone in that channel can read the reply in the original thread. If delivery is uncertain, check Slack before dismissing. Piteser will not repeat a send it cannot confirm.
 4. Optional — open **Automatic replies** on a mention to authorize fixed replies to future plain `ping` and `help` checks from that sender in that channel. Review both templates before enabling. The limit is one automatic attempt per thread, even across agents and restarts. Turn a rule off in **Activity → Automatic replies**.
 
-The local decision policy starts with automatic replies off for teammates and agents. Requests for work, commitments, tagged shares, files and ambiguous formatted messages require review. Channel tags alone create no private chats, tasks or memories and cannot trigger a project search. Message text and reply history stay in the local inbox. Opted-in notifications open the briefing without including the message, sender or channel.
+Automatic replies start off for teammates and agents. A channel tag never creates a chat, task or memory. Opted-in notifications open the briefing without including the message, sender or channel.
+
+To show names on both saved and new mentions, give the bot optional `users:read`, `channels:read` (public channels) and `groups:read` (private channels) scopes and reinstall the app. Piteser reads display names for up to 16 distinct tagged users per message. It shows unresolved tags as **@teammate**. Search **Activity** by name or ID. Directory updates leave the original message and reply approval unchanged.
+
+#### Automatic Board research
+
+Set `PITESER_SLACK_AUTO_BOARD=1` in the combined Slack and web service and restart it. This enables private research for new actionable mentions from people and bots across the installed workspace. Leave the setting unset to keep handoffs manual. Existing inbox items are never reclassified.
+
+- Piteser checks the text locally for concrete requests such as “Please investigate why the weekly analytics job failed.” Check-ins, greetings, ambiguous phrasing, file shares, external channels and unverified formatted messages stay in review. The rules recognize common English and Thai requests and can miss unusual wording. Use **Delegate on Board** to handle a missed request.
+- The Board sends the brief with readable names to the configured team models. A matching project specialist can also receive read-only evidence from [configured Git snapshots](docs/project-delegation.md). Piteser summarizes their findings in the private post. Automatic runs skip AWS, Slack history checks, patch workspaces, attachments and personal context.
+- Open **Decisions** or **Activity → Slack** and choose **Open on Board**. Dismiss a queued request to skip it, or use **Stop** on a running discussion. If the team is unavailable, the original request remains available for manual delegation. You still approve any reply to a work request. Patching, publishing and deploying require separate approval.
 
 #### Acknowledge and research a request
 
@@ -204,6 +214,7 @@ flowchart TD
   UI -->|Review and rules| Mentions
   Mentions -->|Decision and delivery events| Store
   Mentions -->|Approved text or allowed check| Slack
+  Mentions -->|Opted-in private research| Board
   Telegram --> Inbox
   Inbox --> Agent[Personal agent]
   Agent --> AI[TanStack AI]
@@ -240,6 +251,8 @@ flowchart TD
 The [Slack inbox](packages/agent/src/mentions.ts) deduplicates events by delivery ID and by workspace, app, channel and message timestamp. Reply commands reference a specific version of an existing request. Only the server chooses the thread. The inbox records a claim before the network call, and a restart turns interrupted claims into uncertain deliveries. Automatic rules are scoped to the workspace, app, owner, channel, sender ID and sender kind. New grants exclude older posts even if Slack delivers them late.
 
 Paired research commands commit `slack.research_requested`. The [research worker](packages/agent/src/research.ts) listens for that event, runs a bounded [local search](packages/agent/src/project-search.ts) and records completion or failure independently of reply delivery. Results are joined to the visible mention only in the owner snapshot. Closing a sent item checks both the reply revision and the research run ID.
+
+With automatic research enabled, eligible mentions enqueue `slack.delegation_requested` with the inbox receipt. The [handoff worker](packages/agent/src/slack-handoffs.ts) runs one automatic delegation at a time. Claiming a queue item and starting its private post commit together. Manual and automatic handoffs share one post ID. A restart resumes unclaimed work only.
 
 The [discussion coordinator](packages/agent/src/board.ts) subscribes to committed `discussion.started` and `discussion.reply_posted` events. It checks the run ID and turn number, then records a unique `discussion.turn_claimed` receipt and advances the cursor before calling one model. A duplicate or late event cannot claim the same turn again. Committing the reply wakes the next participant. A stop, failure or restart ends the exchange. Only an explicit new start can schedule more replies.
 

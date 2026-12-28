@@ -170,6 +170,7 @@ const mentionCallback = envelope.extend({
   event: z.object({
     type: z.literal('app_mention'),
     subtype: z.enum(['bot_message', 'file_share']).optional(),
+    is_ext_shared_channel: z.boolean().optional(),
     hidden: z.literal(false).optional(),
     edited: z.never().optional(),
     deleted_ts: z.never().optional(),
@@ -209,35 +210,64 @@ const mentionCallback = envelope.extend({
   }),
 })
 
-// A bot can provide fallback text unrelated to the displayed blocks. Only
-// trust one plain section with a genuine tag matching the entire fallback.
-const plainStyle = z.record(z.string(), z.literal(false)).optional()
-const plainSection = z.strictObject({
+// A bot can set fallback text unrelated to the visible blocks. Require an
+// exact reconstruction, including a genuine user element for our bot.
+const visibleStyle = z
+  .record(z.string(), z.boolean())
+  .refine((style) =>
+    Object.entries(style).every(([key, on]) => !on || key === 'bold' || key === 'italic'),
+  )
+  .optional()
+const visibleSection = z.strictObject({
   type: z.literal('rich_text_section'),
   elements: z.array(
     z.discriminatedUnion('type', [
-      z.strictObject({ type: z.literal('user'), user_id: id, style: plainStyle }),
-      z.strictObject({ type: z.literal('text'), text: z.string(), style: plainStyle }),
+      z.strictObject({
+        type: z.literal('user'),
+        user_id: z.string().regex(/^[UW][A-Z0-9]{1,63}$/),
+        style: visibleStyle,
+      }),
+      z.strictObject({ type: z.literal('text'), text: z.string(), style: visibleStyle }),
+      // No custom link labels. The private brief may include a visible PR
+      // URL, but this route never follows it.
+      z.strictObject({
+        type: z.literal('link'),
+        url: z.string().regex(/^https:\/\/[^<>|\s]+$/),
+        style: visibleStyle,
+      }),
     ]),
   ),
 })
-const plainBlock = z.strictObject({
+const visibleBlock = z.strictObject({
   type: z.literal('rich_text'),
   block_id: z.string().optional(),
-  elements: z.tuple([plainSection]),
+  elements: z.tuple([visibleSection]),
 })
 
-function matchesFallback(blocks: unknown[], fallback: string, botUserId: string) {
-  if (blocks.length !== 1) return false
-  const block = plainBlock.safeParse(blocks[0])
-  if (!block.success) return false
+function matchingText(blocks: unknown[], fallback: string, botUserId: string) {
+  if (blocks.length !== 1) return
+  const block = visibleBlock.safeParse(blocks[0])
+  if (!block.success) return
   const parts = block.data.elements[0].elements
   const users = parts.filter((part) => part.type === 'user')
-  if (users.length !== 1 || users[0]?.user_id !== botUserId) return false
-  return (
-    parts.map((part) => (part.type === 'user' ? '<@' + part.user_id + '>' : part.text)).join('') ===
-    fallback
+  if (users.filter((part) => part.user_id === botUserId).length !== 1) return
+  const rendered = parts
+    .map((part) => {
+      if (part.type === 'user') return '<@' + part.user_id + '>'
+      if (part.type === 'link') return '<' + part.url + '>'
+      return part.text
+    })
+    .join('')
+  if (rendered !== fallback) return
+  // Preserve the stricter single-tag, unstyled rule for automatic replies.
+  if (
+    users.length > 1 ||
+    parts.some(
+      (part) => part.type === 'link' || (part.style && Object.values(part.style).some(Boolean)),
+    )
   )
+    return 'research'
+  return 'plain'
 }
 
 export function normalizeMention(body: unknown, identity: Identity): SlackMention | undefined {
@@ -279,12 +309,13 @@ export function normalizeMention(body: unknown, identity: Identity): SlackMentio
     .replaceAll('&lt;', '<')
     .replaceAll('&gt;', '>')
     .replaceAll('&amp;', '&')
-  const reviewOnly =
+  const format = event.blocks ? matchingText(event.blocks, event.text, botUserId) : 'plain'
+  const restricted =
     is_ext_shared_channel ||
+    event.is_ext_shared_channel ||
     event.attachments?.length ||
     event.files?.length ||
     event.subtype === 'file_share' ||
-    (event.blocks && !matchesFallback(event.blocks, event.text, botUserId)) ||
     /^\s*>/m.test(text) ||
     text.includes('`')
   const name = fromBot
@@ -302,7 +333,8 @@ export function normalizeMention(body: unknown, identity: Identity): SlackMentio
     sender: fromBot ? 'bot' : event.user === ownerId ? 'owner' : 'human',
     ...(senderLabel ? { senderLabel } : {}),
     text,
-    ...(reviewOnly ? { reviewOnly: true } : {}),
+    ...(restricted || format !== 'plain' ? { reviewOnly: true } : {}),
+    ...(!restricted && format === 'research' ? { researchOnly: true } : {}),
   })
   if (normalized.success) return Object.freeze(normalized.data)
 }

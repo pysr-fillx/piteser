@@ -3,6 +3,7 @@ import {
   matchesRule,
   slackChecks,
   slackMention,
+  type DiscussionSummary,
   type SlackCommand,
   type SlackMention,
   type SlackMentionTransport,
@@ -11,6 +12,8 @@ import {
 } from '@piteser/core'
 import { AgentError, Store } from './store.ts'
 import { MentionResearch, type ResearchSource } from './research.ts'
+import { isSlackTask } from './slack-action.ts'
+import { belongs, slackHandoffs, type Delegate } from './slack-handoffs.ts'
 
 type Stored = SlackRequest & { ownerId: string }
 type Account = Pick<SlackMentionTransport, 'teamId' | 'appId' | 'ownerId'>
@@ -20,20 +23,12 @@ function receipt(kind: string, ...parts: string[]) {
   return kind + ':' + createHash('sha256').update(JSON.stringify(parts)).digest('hex')
 }
 
-function belongs(item: Account, account: Account) {
-  return (
-    item.teamId === account.teamId &&
-    item.appId === account.appId &&
-    item.ownerId === account.ownerId
-  )
-}
-
 function visible<T extends { ownerId: string }>({ ownerId: _owner, ...record }: T) {
   return record
 }
 
-// No private prompts, tools, command parser or model context cross this boundary.
-// Treat every request except these two exact, pre-authorized checks as owner work.
+// Public replies are independent of the private Board. Only these two exact,
+// pre-authorized checks can ever leave the inbox automatically.
 function triage(mention: SlackMention, rule: SlackRule | undefined, attempted: boolean) {
   if (mention.reviewOnly)
     return {
@@ -64,37 +59,57 @@ export class SlackInbox {
   private readonly store: Store
   private readonly shutdown: AbortSignal
   private readonly research: MentionResearch
+  private readonly delegate: Delegate
+  private autoBoard = false
+  private stopHandoffs?: () => Promise<void>
   private transport?: SlackMentionTransport
   private readonly sending = new Set<Promise<string>>()
 
-  constructor(store: Store, shutdown: AbortSignal, source?: ResearchSource) {
+  constructor(store: Store, shutdown: AbortSignal, delegate: Delegate, source?: ResearchSource) {
     this.store = store
     this.shutdown = shutdown
     this.research = new MentionResearch(store, shutdown, source)
+    this.delegate = delegate
     // A previous process may have lost Slack's acknowledgement after posting.
     for (const request of store.list('slackRequest')) {
       if (request.status === 'sending') this.finish(request, 'unknown')
     }
   }
 
-  bind(transport: SlackMentionTransport) {
+  bind(transport: SlackMentionTransport, autoBoard = false) {
     if (this.transport) throw new Error('Slack is already connected.')
     this.transport = transport
+    this.autoBoard = autoBoard
+    this.stopHandoffs = slackHandoffs(
+      this.store,
+      transport,
+      this.shutdown,
+      autoBoard ? this.delegate : undefined,
+    )
   }
 
-  snapshot() {
+  snapshot(discussions: DiscussionSummary[]) {
     const account = this.transport
     if (!account) return {}
     const reports = new Map(this.store.list('slackResearch').map((study) => [study.id, study]))
+    const labels = new Map(this.store.list('slackLabels').map((item) => [item.id, item]))
+    const posts = new Set(discussions.filter((item) => item.fromSlack).map((item) => item.id))
+    const queued = new Set(this.store.list('slackWork').map((item) => item.id))
     const slackRequests = this.store
       .list('slackRequest')
       .filter((item) => belongs(item, account))
       .map((item) => {
         const study = reports.get(item.id)
-        if (!study) return visible(item)
+        const request = {
+          ...visible(item),
+          ...labels.get(item.id),
+          ...(posts.has('brief-' + item.id) ? { delegated: true } : {}),
+          ...(queued.has(item.id) ? { boardQueued: true } : {}),
+        }
+        if (!study) return request
         const { resolved, ...research } = study
         return {
-          ...visible(item),
+          ...request,
           research,
           ...(resolved ? { resolved } : {}),
           updatedAt: Math.max(item.updatedAt, research.finishedAt ?? research.startedAt),
@@ -103,12 +118,20 @@ export class SlackInbox {
     const slackRules = this.store
       .list('slackRule')
       .filter((item) => belongs(item, account))
-      .map(visible)
+      .map((rule) => {
+        const source = slackRequests.find((item) => matchesRule(item, rule))
+        return {
+          ...visible(rule),
+          senderLabel: source?.senderLabel ?? rule.senderLabel,
+          channelLabel: source?.channelLabel ?? rule.channelLabel,
+        }
+      })
     return {
       slackRequests,
       slackRules,
       slackReplies: !this.shutdown.aborted,
       slackResearchEnabled: this.research.enabled,
+      slackAutoBoard: this.autoBoard,
     }
   }
 
@@ -122,7 +145,7 @@ export class SlackInbox {
     const account = this.transport
     if (!account || this.shutdown.aborted) return
     const mention = slackMention.parse(input)
-    const { eventId, reviewOnly: _reviewOnly, ...message } = mention
+    const { eventId, reviewOnly: _reviewOnly, researchOnly: _researchOnly, ...message } = mention
     const { teamId, appId, channelId, messageTs, threadTs, senderId, sender } = message
     if (
       teamId !== account.teamId ||
@@ -157,7 +180,13 @@ export class SlackInbox {
     }
     const incoming = { type: 'slack.mention_received' as const, slackRequest }
     if (!reply) {
-      this.store.commit(key, incoming, { type: 'slack.review_requested', slackRequest })
+      const review = { type: 'slack.review_requested' as const, slackRequest }
+      if (this.autoBoard && isSlackTask(mention))
+        this.store.commit(key, incoming, review, {
+          type: 'slack.delegation_requested',
+          slackWork: { id },
+        })
+      else this.store.commit(key, incoming, review)
       return
     }
     this.store.commit(key, incoming)
@@ -279,6 +308,10 @@ export class SlackInbox {
   }
 
   close() {
-    return Promise.all([Promise.allSettled(this.sending), this.research.close()])
+    return Promise.all([
+      Promise.allSettled(this.sending),
+      this.research.close(),
+      this.stopHandoffs?.(),
+    ])
   }
 }

@@ -18,7 +18,15 @@ import {
   type Workspace,
 } from '@piteser/core'
 import { Button } from '@piteser/ui'
-import { channelName, mentionStatus, mentionText, senderKind, senderName } from './mention.ts'
+import {
+  channelName,
+  mentionStatus,
+  mentionSubject,
+  mentionText,
+  senderKind,
+  senderName,
+} from './mention.ts'
+import { MentionBody } from './mention-body.tsx'
 import { Handoff } from './handoff.tsx'
 import { MentionResearch } from './mention-research.tsx'
 import type { Dispatch } from './tools.tsx'
@@ -69,7 +77,13 @@ function keepReplyVisible(field: HTMLTextAreaElement | null) {
   }
 }
 
-function Identity({ item }: { item: SlackRequest | SlackRule }) {
+function Identity({
+  item,
+  details = false,
+}: {
+  item: SlackRequest | SlackRule
+  details?: boolean
+}) {
   const Icon = item.sender === 'bot' ? Bot : UserRound
   return (
     <div className="flex items-start gap-2">
@@ -79,9 +93,10 @@ function Identity({ item }: { item: SlackRequest | SlackRule }) {
           <bdi>{senderName(item)}</bdi> · {senderKind[item.sender]}
         </p>
         <p className="text-xs text-muted-foreground">
-          {item.senderLabel && item.senderId + ' · '}
+          {details && item.senderLabel && item.senderId + ' · '}
           <bdi>{channelName(item)}</bdi>
-          {item.channelLabel && ' (' + item.channelId + ')'} · {item.teamId}
+          {details && item.channelLabel && ' (' + item.channelId + ')'}
+          {details && ' · ' + item.teamId}
         </p>
       </div>
     </div>
@@ -93,7 +108,7 @@ function CheckReplies() {
     <div className="space-y-2 text-sm">
       <p>
         Only plain <strong>ping</strong> or <strong>help</strong> mentions get a fixed reply, once
-        per Slack thread. Everyone in the channel can read it. Other requests need review.
+        per Slack thread. Everyone in the channel can read it. You approve all other replies.
       </p>
       <dl className="grid grid-cols-[auto_1fr] gap-2 rounded-xl bg-secondary p-3">
         {Object.entries(slackChecks).map(([name, reply]) => (
@@ -135,7 +150,7 @@ export function AutomaticReplies({ state, dispatch }: Props) {
           <h3 className="pb-2 font-medium">Enabled in Slack</h3>
           {state.slackRules.map((rule) => (
             <div key={rule.id} className="flex items-center justify-between gap-2 py-2">
-              <Identity item={rule} />
+              <Identity item={rule} details />
               <TurnOff rule={rule} dispatch={dispatch} />
             </div>
           ))}
@@ -170,7 +185,7 @@ function SenderRule({ request, state, dispatch }: Props & { request: SlackReques
       {expanded && (
         <div className="space-y-3 py-2">
           <p>Applies only to future mentions from this sender in this channel.</p>
-          <Identity item={request} />
+          <Identity item={request} details />
           <CheckReplies />
           {rule ? (
             <TurnOff rule={rule} dispatch={dispatch} />
@@ -207,14 +222,12 @@ export function MentionReview({ request, state, dispatch }: Props & { request: S
   const editable = status === 'pending' || status === 'failed'
   const confirming = editable && preview?.version === version && state.slackReplies
   const channel = new URLSearchParams({ channel: channelId, team: teamId })
+  const canDelegate = request.text.trim() && !request.resolved && (editable || status === 'sent')
   return (
     <div data-mention-review className="space-y-3 text-sm">
-      <Identity item={request} />
-      <blockquote
-        className="max-h-40 overflow-y-auto rounded-xl bg-secondary px-3 py-2.5 text-[15px] whitespace-pre-wrap"
-        dir="auto"
-      >
-        {mentionText(request)}
+      <Identity item={request} details={!!confirming} />
+      <blockquote className="max-h-[clamp(10rem,33dvh,20rem)] overflow-y-auto rounded-xl bg-secondary px-3 py-2.5 text-[15px]">
+        <MentionBody request={request} />
       </blockquote>
       <div className="flex flex-wrap items-center justify-between gap-x-2 text-xs text-muted-foreground">
         <span title={threadTs}>Thread · {threadTime(threadTs)}</span>
@@ -229,7 +242,13 @@ export function MentionReview({ request, state, dispatch }: Props & { request: S
       </div>
       <div role="status" className="space-y-1">
         <p className="font-medium">{mentionStatus(request)}</p>
-        <p className="text-muted-foreground">{request.reason}</p>
+        <p className="text-muted-foreground">
+          {request.boardQueued && status === 'pending'
+            ? 'Queued for private Board research. No reply sent.'
+            : request.delegated && status === 'pending'
+              ? 'Piteser started private research on the Board. No reply sent.'
+              : request.reason}
+        </p>
         {reply && (
           <p
             className="max-h-40 overflow-y-auto rounded-xl border p-3 whitespace-pre-wrap"
@@ -290,23 +309,27 @@ export function MentionReview({ request, state, dispatch }: Props & { request: S
         </div>
       ) : (
         <>
+          {!request.boardQueued && (request.delegated || canDelegate) && (
+            <Handoff
+              state={state}
+              dispatch={dispatch}
+              keepDraft={!!text && (editable || text !== reply)}
+              draft={{
+                id: 'brief-' + request.id,
+                title: mentionSubject(request)
+                  .trim()
+                  .replace(/\s+/g, ' ')
+                  .slice(0, 80)
+                  .toWellFormed(),
+                body: mentionText(request),
+              }}
+            />
+          )}
           <MentionResearch
             request={request}
             enabled={!!state.slackResearchEnabled}
             dispatch={dispatch}
           />
-          {request.text.trim() && !request.resolved && (editable || status === 'sent') && (
-            <Handoff
-              state={state}
-              dispatch={dispatch}
-              keepDraft={editable && !!text}
-              draft={{
-                id: 'brief-' + request.id,
-                title: request.text.trim().replace(/\s+/g, ' ').slice(0, 80).toWellFormed(),
-                body: request.text,
-              }}
-            />
-          )}
           {editable &&
             (state.slackReplies ? (
               <div>
