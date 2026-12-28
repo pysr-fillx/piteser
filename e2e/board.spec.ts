@@ -1,5 +1,6 @@
 import { test as base, expect, type Page } from '@playwright/test'
 import { serve, type Fixture } from './fixture.ts'
+import { sidebar } from './navigation.ts'
 
 const test = base.extend<{ app: Fixture }>({ app: serve })
 const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true })
@@ -11,7 +12,7 @@ async function open(page: Page, app: Fixture) {
   await page.getByLabel('One-time code').fill(app.code())
   await button(page, 'Connect device').click()
   await page.getByRole('button', { name: /Not now|Continue/ }).click()
-  await button(page, 'Board').click()
+  await sidebar(page, 'Board')
   await expect(button(page, 'New post')).toBeVisible()
 }
 async function create(page: Page, title: string) {
@@ -134,8 +135,8 @@ test('inviting a saved bot copies its role and model without changing the team',
 }) => {
   await page.setViewportSize({ width: 402, height: 874 })
   await open(page, app)
-  await button(page, 'Tools').click()
-  await button(page, 'Bots').click()
+  await sidebar(page, 'Tools')
+  await button(page, 'Agent directory').click()
   await button(page, 'New bot').click()
   const role = 'Explain the operational risks and suggest one mitigation.'
   await page.getByLabel('Name', { exact: true }).fill('Scout')
@@ -146,7 +147,7 @@ test('inviting a saved bot copies its role and model without changing the team',
   await expect(button(page, 'Edit Scout')).toBeVisible()
   await button(page, 'Close').click()
   await page.reload()
-  await button(page, 'Board').click()
+  await sidebar(page, 'Board')
   await create(page, 'Operations review')
   await button(page, 'Discuss post with agents').click()
   const panel = page.getByRole('dialog')
@@ -161,8 +162,8 @@ test('inviting a saved bot copies its role and model without changing the team',
   await button(page, 'Start discussion').click()
   await expect(comment(page, 'Scout')).toContainText('codeo · deepseek-v4-flash')
   await expect(comment(page, 'Reviewer')).toContainText('Reviewer builds on Scout')
-  await button(page, 'Tools').click()
-  await button(page, 'Bots').click()
+  await sidebar(page, 'Tools')
+  await button(page, 'Agent directory').click()
   await button(page, 'Edit Scout').click()
   await expect(page.getByRole('textbox', { name: 'Role', exact: true })).toHaveValue(role)
 })

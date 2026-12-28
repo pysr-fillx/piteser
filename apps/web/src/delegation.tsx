@@ -295,13 +295,13 @@ export function Delegation({ state, dispatch, close, post, draft, onStarted }: P
           )
         })}
         {!roster.length && (
-          <p className="py-3 text-sm text-muted-foreground">Add a specialist in Tools → Bots.</p>
+          <p className="py-3 text-sm text-muted-foreground">Add a specialist in Agents.</p>
         )}
       </div>
       <div className="invite-start sticky bottom-0 bg-background pt-2">
         {(!coordinator || !available(state, coordinator)) && (
           <p role="alert" className="mb-2 text-sm text-destructive">
-            Choose an available model for Piteser in Tools → Bots.
+            Choose an available model for Piteser in Agents.
           </p>
         )}
         {post?.running && <p role="status">This post is already running.</p>}

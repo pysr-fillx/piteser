@@ -3,7 +3,6 @@ import {
   CheckCircle2,
   ChevronDown,
   Circle,
-  FileText,
   ListChecks,
   LoaderCircle,
   Play,
@@ -92,7 +91,7 @@ export function Report({
   return (
     <details open={expanded} className="group/report rounded-xl bg-secondary px-3">
       <summary className="flex min-h-11 cursor-pointer items-center gap-2 text-sm font-medium">
-        <FileText className="size-4 shrink-0 text-muted-foreground" />
+        <BotAvatar id={work.bot.id} name={work.bot.name} className="size-6" />
         <span className="min-w-0 flex-1">
           {previous ? work.bot.name + ' · ' + statuses[work.status] : 'Review report'}
         </span>

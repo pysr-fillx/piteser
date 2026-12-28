@@ -1,98 +1,31 @@
 import { useState, type ReactNode } from 'react'
 import {
-  ArrowRight,
-  History,
-  Sunrise,
   Blocks,
-  ChevronRight,
-  ClipboardCheck,
   Ellipsis,
   LayoutList,
-  MessagesSquare,
-  Paperclip,
+  Inbox,
   PanelLeftClose,
   Pencil,
   Pin,
   PinOff,
   Search,
   SearchX,
-  Send,
   Settings,
   SquarePen,
   Trash2,
+  UsersRound,
+  X,
 } from 'lucide-react'
-import type { ThreadSummary, Workspace } from '@piteser/core'
+import { botLabel, type ThreadSummary, type Workspace } from '@piteser/core'
 import { Button, cn, Menu, Panel } from '@piteser/ui'
 import { Orb } from './welcome.tsx'
 import { BotAvatar, BotShortcuts, botDraft, coordinator } from './bots.tsx'
-import { type Dispatch, type Tool, tools } from './tools.tsx'
+import type { Dispatch, Tool } from './tools.tsx'
 
-export type Section = 'brief' | 'chats' | 'activity' | 'board' | 'tools'
+export type Section = 'brief' | 'activity' | 'board' | 'tools'
 export type Edit = { action: 'rename' | 'delete'; room: ThreadSummary }
 type Open = (tool: Tool) => void
 type Actions = { edit: (edit: Edit) => void; dispatch: Dispatch }
-
-const sections = [
-  { id: 'brief', label: 'Briefing', icon: Sunrise },
-  { id: 'chats', label: 'Chats', icon: MessagesSquare },
-  { id: 'activity', label: 'Activity', icon: History },
-  { id: 'board', label: 'Board', icon: LayoutList },
-  { id: 'tools', label: 'Tools', icon: Blocks },
-] as const
-
-export function PrimaryNav({
-  section,
-  navigate,
-  pending,
-}: {
-  section: Section
-  navigate: (section: Section) => void
-  pending: number
-}) {
-  return (
-    <nav
-      aria-label="Primary"
-      className="primary-nav grid shrink-0 grid-cols-5 border-t px-1 py-1.5"
-    >
-      {sections.map(({ id, label, icon: Icon }) => (
-        <Button
-          key={id}
-          variant="ghost"
-          aria-current={section === id ? 'page' : undefined}
-          className="text-muted-foreground aria-[current=page]:bg-accent aria-[current=page]:font-semibold aria-[current=page]:text-foreground"
-          onClick={() => navigate(id)}
-        >
-          <span className="relative">
-            <Icon className="size-[21px]" />
-            {id === 'brief' && pending > 0 && (
-              <span
-                aria-hidden
-                className="absolute -top-0.5 -right-1 size-2 rounded-full bg-amber-500"
-              />
-            )}
-          </span>
-          {label}
-        </Button>
-      ))}
-    </nav>
-  )
-}
-
-export function ReviewButton({ pending, open }: { pending: number; open: Open }) {
-  if (!pending) return null
-  return (
-    <Button
-      size="icon"
-      className="relative"
-      variant="ghost"
-      aria-label={'Review approvals, ' + pending + ' pending'}
-      onClick={() => open('approvals')}
-    >
-      <ClipboardCheck className="size-5" />
-      <span className="absolute top-1 right-1 size-2.5 rounded-full border-2 border-background bg-amber-500" />
-    </Button>
-  )
-}
 
 export function RoomMenu({ room, edit, dispatch }: Actions & { room: ThreadSummary }) {
   if (room.running) return null
@@ -103,7 +36,7 @@ export function RoomMenu({ room, edit, dispatch }: Actions & { room: ThreadSumma
           aria-label={'Chat options for ' + room.title}
           size="icon"
           variant="ghost"
-          className="text-muted-foreground"
+          className="size-[44px] text-muted-foreground"
         >
           <Ellipsis className="size-5" />
         </Button>
@@ -223,8 +156,9 @@ export function Sidebar({
   close,
   compact,
   drafts,
-  pending,
-  children,
+  section,
+  navigate,
+  notices,
   ...actions
 }: Actions & {
   state: Workspace
@@ -235,12 +169,13 @@ export function Sidebar({
   close: () => void
   compact: boolean
   drafts: Record<string, string>
-  pending: number
-  children?: ReactNode
+  section: Section | 'chat'
+  navigate: (view: Section) => void
+  notices: ReactNode
 }) {
   const [filter, set] = useState('')
   const query = filter.trim().toLowerCase()
-  const names = new Map(state.bots.map((b) => [b.id, b.name]))
+  const names = new Map(state.bots.map((b) => [b.id, botLabel(b)]))
   const recipient = (room: ThreadSummary) =>
     names.get(room.botId ?? coordinator) ?? room.botName ?? 'Removed bot'
   const chats = state.threads.filter((room) => room.source === 'web')
@@ -258,53 +193,43 @@ export function Sidebar({
   const pendingDrafts = state.bots.filter((b) => drafts[botDraft(b.id)]?.trim())
   const empty = !chats.length && !pendingDrafts.length
   const results = pendingDrafts.filter((b) =>
-    ('new chat ' + b.name + ' ' + drafts[botDraft(b.id)]).toLowerCase().includes(query),
+    ('new chat ' + botLabel(b) + ' ' + drafts[botDraft(b.id)]).toLowerCase().includes(query),
   )
   return (
     <aside className="sidebar flex min-h-0 flex-col" aria-label="Private chats">
       <header className="flex shrink-0 items-center gap-1 px-3 py-2">
-        {!compact && <Orb className="ml-1 size-7" />}
-        {compact ? (
-          <h1 className="mr-auto ml-2 text-[30px] font-semibold tracking-[-.04em]">Chats</h1>
-        ) : (
-          <span className="mr-auto ml-1 text-[19px] font-semibold tracking-tight">Piteser</span>
-        )}
-        {compact && <ReviewButton pending={pending} open={open} />}
-        <Button size="icon" variant="ghost" aria-label="Settings" onClick={() => open('settings')}>
-          <Settings className="size-5" />
+        <Button
+          variant="ghost"
+          aria-label="Piteser home"
+          className="mr-auto h-[44px] min-w-0 shrink gap-[8px] rounded-full px-[8px] text-[17px] font-semibold tracking-tight"
+          onClick={() => navigate('brief')}
+        >
+          <Orb className="size-[27px] shrink-0" />
+          <span className="truncate">Piteser</span>
         </Button>
-        {!compact ? (
-          <Button
-            size="icon"
-            variant="ghost"
-            className="text-muted-foreground"
-            aria-label="Close sidebar"
-            onClick={close}
-          >
-            <PanelLeftClose className="size-[18px]" />
-          </Button>
-        ) : (
-          !empty && (
-            <Button size="icon" aria-label="New chat" onClick={() => begin(coordinator)}>
-              <SquarePen className="size-5" />
-            </Button>
-          )
-        )}
+        <Button size="icon" variant="ghost" aria-label="Settings" onClick={() => open('settings')}>
+          <Settings className="size-[20px]" />
+        </Button>
+        <Button size="icon" variant="ghost" aria-label="Close sidebar" onClick={close}>
+          {compact ? <X className="size-[20px]" /> : <PanelLeftClose className="size-[18px]" />}
+        </Button>
       </header>
-      {!compact && (
-        <div className="flex items-center justify-between px-4 pt-2 pb-3">
-          <h2 className="text-2xl font-semibold tracking-tight">Chats</h2>
-          <Button className="h-10 rounded-full" onClick={() => begin(coordinator)}>
-            <SquarePen />
-            New chat
-          </Button>
-        </div>
-      )}
+      {notices}
+      <div className="flex shrink-0 items-center justify-between gap-1 px-4 pb-3">
+        <h1 className="text-[22px] font-semibold tracking-tight">Chats</h1>
+        <Button
+          className="h-[44px] gap-1.5 rounded-full text-[14px]"
+          onClick={() => begin(coordinator)}
+        >
+          <SquarePen className="size-[17px]" />
+          New chat
+        </Button>
+      </div>
       {!empty && (
-        <div className="relative mx-4 mb-2">
-          <Search className="pointer-events-none absolute top-3.5 left-3.5 size-4 text-muted-foreground" />
+        <div className="relative mx-[16px] mb-2">
+          <Search className="pointer-events-none absolute top-1/2 left-[14px] size-[16px] -translate-y-1/2 text-muted-foreground" />
           <input
-            className="h-11 w-full rounded-2xl bg-secondary pr-3 pl-10 text-sm placeholder:text-muted-foreground"
+            className="h-11 w-full rounded-2xl bg-secondary pr-[12px] pl-[40px] text-base placeholder:text-muted-foreground"
             type="search"
             aria-label="Search chats"
             placeholder="Search chats"
@@ -313,28 +238,51 @@ export function Sidebar({
           />
         </div>
       )}
-      {!query && (
-        <BotShortcuts bots={state.bots} drafts={drafts} begin={begin} manage={() => open('bots')} />
-      )}
       <div className="room-list min-h-0 flex-1 overflow-y-auto overscroll-contain px-2 pb-3">
-        {empty ? (
-          compact ? (
-            <div className="flex min-h-full flex-col items-center justify-center px-4 py-6 text-center">
-              <Orb className="hero-orb mb-5 size-20" />
-              <h2 className="text-2xl font-semibold tracking-tight">Start a conversation</h2>
-              <p className="mt-2 text-sm text-muted-foreground">
-                Your conversations will appear here.
-              </p>
-              <Button size="lg" className="mt-6 rounded-full" onClick={() => begin(coordinator)}>
-                New chat
-                <ArrowRight className="size-5" />
+        {!query && (
+          <>
+            <nav aria-label="Workspace" className="mx-1 mb-2 border-b pb-2">
+              {compact && (
+                <Button
+                  variant="ghost"
+                  className="sidebar-action"
+                  onClick={() => navigate('activity')}
+                >
+                  <Inbox /> Inbox
+                </Button>
+              )}
+              <Button
+                variant="ghost"
+                className="sidebar-action"
+                aria-current={section === 'board' ? 'page' : undefined}
+                onClick={() => navigate('board')}
+              >
+                <LayoutList /> Board
               </Button>
-            </div>
-          ) : (
-            <p className="px-2 py-4 text-sm leading-relaxed text-muted-foreground">
-              Your conversations will appear here.
-            </p>
-          )
+              <Button variant="ghost" className="sidebar-action" onClick={() => open('bots')}>
+                <UsersRound /> Agents
+              </Button>
+              <Button
+                variant="ghost"
+                className="sidebar-action"
+                aria-current={section === 'tools' ? 'page' : undefined}
+                onClick={() => navigate('tools')}
+              >
+                <Blocks /> Tools
+              </Button>
+            </nav>
+            <BotShortcuts
+              bots={state.bots}
+              drafts={drafts}
+              begin={begin}
+              manage={() => open('bots')}
+            />
+          </>
+        )}
+        {empty ? (
+          <p className="px-2 py-4 text-sm leading-relaxed text-muted-foreground">
+            Your conversations will appear here.
+          </p>
         ) : (
           !rooms.length &&
           !results.length && (
@@ -352,13 +300,14 @@ export function Sidebar({
             key={b.id}
             className="flex w-full items-center gap-3 rounded-2xl px-2 py-3 text-left hover:bg-accent"
             onClick={() => begin(b.id)}
-            aria-label={'Resume draft with ' + b.name}
+            aria-label={'Resume draft with ' + botLabel(b)}
           >
-            <span className="grid size-11 shrink-0 place-items-center rounded-full bg-accent">
-              <Pencil className="size-5" />
+            <span className="relative shrink-0">
+              <BotAvatar id={b.id} name={b.name} className="size-[44px]" />
+              <Pencil className="absolute -right-1 -bottom-1 size-[17px] rounded-full bg-background p-0.5" />
             </span>
             <span className="min-w-0">
-              <span className="block truncate text-sm font-semibold">New chat · {b.name}</span>
+              <span className="block truncate text-sm font-semibold">New chat · {botLabel(b)}</span>
               <span className="block truncate text-sm text-muted-foreground">
                 {drafts[botDraft(b.id)]}
               </span>
@@ -435,115 +384,6 @@ export function Sidebar({
             ),
         )}
       </div>
-      {children}
     </aside>
-  )
-}
-
-export function WorkspaceTools({
-  state,
-  open,
-  pending,
-  settings,
-}: {
-  state: Workspace
-  open: Open
-  pending: number
-  settings: boolean
-}) {
-  const openTasks = state.tasks.filter((item) => !item.done).length
-  const descriptions = {
-    bots: state.bots.length + ' bots · Manage roles and models',
-    tasks: openTasks ? openTasks + ' open' : 'Plan and track your work',
-    memory:
-      state.automaticMemory === undefined
-        ? state.memories.length + ' saved'
-        : state.memories.length +
-          (state.automaticMemory ? ' saved · Learning on' : ' saved · Learning paused'),
-    approvals: pending ? pending + ' waiting for review' : 'Review requests and past decisions',
-    search: 'Search your connected apps',
-  }
-  const colors = {
-    bots: 'bg-rose-500/10 text-rose-600 dark:text-rose-300',
-    tasks: 'bg-blue-500/10 text-blue-600 dark:text-blue-300',
-    memory: 'bg-violet-500/10 text-violet-600 dark:text-violet-300',
-    approvals: 'bg-amber-500/15 text-amber-700 dark:text-amber-300',
-    search: 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300',
-  }
-  return (
-    <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
-      <div className="mx-auto max-w-xl px-4 pt-3 pb-6">
-        <div className="mb-4 flex items-center justify-between">
-          <h1 className="text-[30px] font-semibold tracking-[-.04em]">Tools</h1>
-          {settings && (
-            <Button
-              variant="ghost"
-              aria-label="Settings"
-              size="icon"
-              onClick={() => open('settings')}
-            >
-              <Settings className="size-5" />
-            </Button>
-          )}
-        </div>
-        <nav aria-label="Workspace tools">
-          {tools.map(({ key, label, icon: Icon }) => (
-            <button
-              key={key}
-              className="flex w-full items-center gap-3 rounded-2xl px-2 py-3 text-left hover:bg-secondary"
-              aria-label={label}
-              onClick={() => open(key)}
-            >
-              <span
-                className={cn('grid size-11 shrink-0 place-items-center rounded-2xl', colors[key])}
-              >
-                <Icon className="size-[22px]" />
-              </span>
-              <span className="min-w-0 flex-1">
-                <span className="block font-semibold">{label}</span>
-                <span className="text-sm text-muted-foreground">{descriptions[key]}</span>
-              </span>
-              <ChevronRight className="size-4 text-muted-foreground" />
-            </button>
-          ))}
-        </nav>
-        <div className="mt-3 border-t pt-4">
-          <h2 className="section-label mb-1 px-2">Messaging channels</h2>
-          <button
-            className="flex w-full items-center gap-3 rounded-2xl px-2 py-3 text-left hover:bg-secondary"
-            aria-label="Channel files"
-            onClick={() => open('channel-files')}
-          >
-            <span className="grid size-11 shrink-0 place-items-center rounded-2xl bg-indigo-500/10 text-indigo-700 dark:text-indigo-300">
-              <Paperclip className="size-5" />
-            </span>
-            <span className="min-w-0 flex-1">
-              <span className="block font-semibold">Channel files</span>
-              <span className="text-sm text-muted-foreground">Slack and Telegram bot messages</span>
-            </span>
-            <ChevronRight className="size-4 shrink-0 text-muted-foreground" />
-          </button>
-        </div>
-        <div className="mt-3 border-t pt-4">
-          <h2 className="section-label mb-1 px-2">Private account</h2>
-          <button
-            className="flex w-full items-center gap-3 rounded-2xl px-2 py-3 text-left hover:bg-secondary"
-            aria-label="Telegram · Scribe"
-            onClick={() => open('telegram')}
-          >
-            <span className="grid size-11 shrink-0 place-items-center rounded-2xl bg-sky-500/10 text-sky-700 dark:text-sky-300">
-              <Send className="size-5" />
-            </span>
-            <span className="min-w-0 flex-1">
-              <span className="block font-semibold">Telegram · Scribe</span>
-              <span className="text-sm text-muted-foreground">
-                Approve rooms and review each send
-              </span>
-            </span>
-            <ChevronRight className="size-4 shrink-0 text-muted-foreground" />
-          </button>
-        </div>
-      </div>
-    </div>
   )
 }

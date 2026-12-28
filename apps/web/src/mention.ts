@@ -6,6 +6,7 @@ import {
   type SlackRequest,
   type SlackResearch,
   type SlackRule,
+  type Workspace,
 } from '@piteser/core'
 
 export const senderKind = { human: 'Human', bot: 'Agent', owner: 'You' }
@@ -40,6 +41,24 @@ export function mentionParts(text: string) {
 
 export const mentionSubject = (item: SlackRequest) =>
   slackDisplayText(mentionParts(item.text).body, item.userLabels) || 'Mention without text'
+
+// Slack often begins a request with a bold heading. Keep formatting markers
+// on the original and any Board handoff, out of the compact text preview.
+export const mentionPreview = (item: SlackRequest) =>
+  mentionSubject(item).replace(/^\*([^*\n]+)\*(?=\s|$)/, '$1')
+
+// The server marks automatic assignments as delegated. Owner-edited handoffs
+// also share a stable brief ID, but don't carry that flag. Resolve both for
+// display without changing the original request or the Board's provenance.
+export function inboxMentions({ slackRequests, discussions }: Workspace): SlackRequest[] {
+  if (!slackRequests?.length) return []
+  const posts = new Set(discussions.map((post) => post.id))
+  return slackRequests.map((request) =>
+    !request.delegated && posts.has('brief-' + request.id)
+      ? { ...request, delegated: true }
+      : request,
+  )
+}
 
 // Old manual handoffs copied raw tags and sometimes cut through a tag at the
 // title or preview limit. Rebuild only matching excerpts from the full message.

@@ -1,0 +1,134 @@
+import { specialistProject, type Bot, type Service, type Workspace } from '@piteser/core'
+
+export const apps = { github: 'GitHub', notion: 'Notion', gmail: 'Gmail' } satisfies Record<
+  Service,
+  string
+>
+
+export function projectScope(state: Workspace, bot: Bot) {
+  return !bot.coordinator && specialistProject(bot.id)
+    ? state.specialistScopes?.[bot.id]
+    : undefined
+}
+
+function slackAccess(state: Workspace) {
+  if (!state.slack) return 'The Slack bot is off on this server.'
+  if (!state.slackReplies) return 'Owner messages only. Channel mentions are off.'
+  const replies = state.slackWorkspaceReplies
+    ? 'Fixed workspace replies are on. Other channel replies require review.'
+    : 'Channel replies require review unless a sender rule applies.'
+  return 'Owner messages and mentions. ' + replies + ' No workspace search.'
+}
+
+// One projection for both directions of the directory. These relationships
+// describe configured workflows. The host authorizes each use independently.
+export function toolAccess(state: Workspace) {
+  const coordinator = state.bots.filter((bot) => bot.coordinator && bot.id === 'piteser')
+  const specialists = state.bots.filter((bot) => !bot.coordinator)
+  const search = state.connections.map((app) => ({
+    id: app.id,
+    label: apps[app.id],
+    detail: app.available
+      ? app.description +
+        '. Piteser can propose a search. You approve each query. Results stay out of model requests.'
+      : app.description + '. This app is not connected.',
+    agents: app.available ? coordinator : [],
+    mode: 'Approval',
+  }))
+  return [
+    {
+      id: 'git',
+      label: 'Project snapshots',
+      mode: 'Read only',
+      agents: specialists.filter((bot) => projectScope(state, bot)?.repos.length),
+      detail:
+        'Matching paths, revisions and terms in configured Git snapshots. Available in the paired app for private chats, tasks and Board delegations.',
+    },
+    {
+      id: 'aws',
+      label: 'AWS CloudWatch',
+      mode: 'On request',
+      agents: specialists.filter((bot) => projectScope(state, bot)?.aws),
+      detail:
+        'Regional alarm counts only, when you ask about AWS in the paired app. No shell or session access. Off for automatic Slack research and mixed teams.',
+    },
+    {
+      id: 'patch',
+      label: 'Private patches',
+      mode: 'Approval',
+      agents: specialists.filter(
+        (bot) => bot.id.endsWith('-engineer') && projectScope(state, bot)?.workspaces?.length,
+      ),
+      detail:
+        'On a single-project Board run, you approve the files for the lead engineer. The host checks the draft offline. Nothing is published.',
+    },
+    {
+      id: 'slack',
+      label: 'Slack',
+      mode: state.slackReplies ? 'DMs and mentions' : 'DMs',
+      agents: state.slack ? coordinator : [],
+      detail: slackAccess(state),
+    },
+    {
+      id: 'telegram',
+      label: 'Telegram bot',
+      mode: 'DMs',
+      agents: state.telegram ? coordinator : [],
+      detail: state.telegram
+        ? 'Owner commands in private bot chats. Your personal Scribe rooms stay separate.'
+        : 'The Telegram bot is off on this server. Your personal Scribe rooms stay separate.',
+    },
+    {
+      id: 'memory',
+      label: 'Personal memory',
+      mode: 'Chat',
+      agents: coordinator,
+      detail:
+        'Relevant saved memories in coordinator chats.' +
+        (state.automaticMemory === undefined
+          ? ''
+          : state.automaticMemory
+            ? ' Automatic learning is on.'
+            : ' Automatic learning is off.'),
+    },
+    ...search,
+    {
+      id: 'board',
+      label: 'Board discussions',
+      mode: 'Invited or assigned',
+      agents: state.bots,
+      detail:
+        'Agents see the shared post and relevant replies. On delegation, each specialist receives reports from its project. Piteser summarizes the team.' +
+        (state.slackAutoBoard ? ' Actionable Slack mentions can start private research.' : '') +
+        (state.slackVerificationEnabled
+          ? ' For approved single-project assignments the server can verify specific Slack deliveries and share the result with the team.'
+          : ''),
+    },
+    {
+      id: 'tasks',
+      label: 'Task assignments',
+      mode: 'Assigned',
+      agents: state.bots,
+      detail:
+        'Piteser sees up to 30 open tasks and can propose assignments for approval. Specialists receive their assigned task title.',
+    },
+    {
+      id: 'attachments',
+      label: 'File input',
+      mode: 'Selected files',
+      agents: state.bots.filter((bot) =>
+        state.providers.some(
+          (provider) =>
+            provider.id === bot.provider &&
+            provider.available &&
+            provider.models.includes(bot.model) &&
+            provider.attachmentTypes?.[bot.model]?.length,
+        ),
+      ),
+      detail:
+        'Default models that can read at least one file type in chat or an invitation. You choose the files. Supported formats vary by model.',
+    },
+  ]
+}
+
+export type ToolAccess = ReturnType<typeof toolAccess>[number]

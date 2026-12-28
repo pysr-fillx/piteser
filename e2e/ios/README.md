@@ -33,15 +33,15 @@ the next code. Keep pairing screens and codes out of test captures and logs.
 
 ## Exercise the app
 
-1. From the briefing, tap **Piteser** to switch work. Check that **Chats** lists the two private
-   chats. Open **Activity** and switch between **Slack** and **Telegram**. Open **Slack check-in**,
+1. Open the sidebar and verify that **Chats** lists the two private chats.
+   Open **Inbox → Channel activity** and switch between **Slack** and **Telegram**. Open **Slack check-in**,
    verify there is no reply field and tap **Discuss privately**. Edit the quoted draft, then send
    it to Piteser. Verify it appears in Chats and the original Slack exchange stays unchanged.
-2. Return to **Briefing**. From **Quick actions**, choose a model. Send
-   `Ask Planner to draft a plan` from the private composer. Return to the briefing and open
+2. Tap **Piteser** in the sidebar to return home. From **Quick actions**, choose a model. Send
+   `Ask Planner to draft a plan` from the private composer. Open **Inbox**, then
    **Review request**. Check the recipient and task before approving. Verify Planner’s report
    appears when the mock work finishes. Open the report and check that it can be reviewed.
-3. In **Tools**, create several tasks with long names. Open **New chat** and ask three short
+3. In **Tools → Tasks**, create several tasks with long names. Open **New chat** and ask three short
    questions. The fixture replies with the task list. Ensure it scrolls.
 4. In dark mode, inspect the header, both message edges and the composer. Type with the software
    keyboard, dismiss it, then send another message with one tap. Verify a reply appears.
@@ -55,7 +55,7 @@ the next code. Keep pairing screens and codes out of test captures and logs.
    button should fit. Tap it once. Verify the counter reaches **2 of 2 replies** and read both
    nested comments. Fold and reopen with that post selected.
 7. If testing an update, build the next version into the same served directory. In the installed
-   app, open **Tools → Settings → Check for updates**, apply it, confirm the build identifier
+   app, open **Settings → Check for updates**, apply it, confirm the build identifier
    and repeat the checks without pairing again.
 
 | Display            | CSS width × height | Full-screen safe area, top / right / bottom / left |
@@ -86,14 +86,14 @@ curl --fail --json '{"sender":"bot","text":"ping"}' "$mention_url"
 1. The briefing starts with Maya’s request in **#release**. Enter a private draft, then
    simulate the Atlas mention above. Verify it appears without reloading. Check that the
    draft survives and that Chats has no new conversation.
-2. Tap **Review mention** for Maya. Type a reply and check that **Dismiss** and **Review reply**
+2. Open **Inbox** and tap **Review mention** for Maya. Type a reply and check that **Dismiss** and **Review reply**
    sit fully above the software keyboard. Tap **Review reply** once, then fold and reopen Duo.
    Check the channel, thread and exact text in portrait and landscape. Use **Edit reply**,
-   change the text, review again and tap **Send to Slack**. Check the sent text in Activity.
+   change the text, review again and tap **Send to Slack**. Check the sent text in **Inbox → Channel activity**.
 3. On Atlas’s pending mention, open **Automatic replies**. Check the fixed replies and the
    sender and channel before enabling. Dismiss the original request. Run the command again.
-   Check for **Auto-replied** in Activity. Change `ping` to `help me deploy` and verify this
-   request still needs review. Turn off the rule from **Activity → Automatic replies**.
+   Check for **Auto-replied** in **Inbox → Channel activity**. Change `ping` to `help me deploy` and verify this
+   request still needs review. Turn off the rule from **Inbox → Channel activity → Automatic replies**.
 4. Reply to that last mention with exactly `Uncertain delivery`. Verify **Check Slack** appears.
    Reopen the app. Confirm the reply cannot be sent again and dismiss the item.
 
@@ -108,7 +108,7 @@ curl --fail --json '{"sender":"bot","channelId":"CTEAM","text":"<@UJULES> <@WLEE
 curl --fail --json '{"sender":"bot","channelId":"CTEAM","text":"Please investigate the CashMine weekly analytics job."}' "$mention_url"
 ```
 
-1. Search **Activity → Slack** for `Jules`. Open the check-in. Confirm the four names wrap
+1. Search **Inbox → Channel activity → Slack** for `Jules`. Open the check-in. Confirm the four names wrap
    on the Duo cover and @Mika Chen appears inline. Type a draft, unfold and rotate. The
    draft should stay intact. Leave without sending.
 2. Clear the search. Open the investigation and tap **Open on Board**. Confirm one private
@@ -127,7 +127,7 @@ shasum -a 256 apps/web/public/icon-512.png
 Use the paperclip, **Choose photos → Photo Library**, select the icon and tap **Add** if shown.
 For a synthetic text document, use **Choose files → Choose Files**, select it and tap **Open** if shown.
 
-1. **Briefing → New chat**. Select **Codex** (`cod`) and `gpt-6.3-astra`. Attach the icon, preview it
+1. **New chat**. Select **Codex** (`cod`) and `gpt-6.3-astra`. Attach the icon, preview it
    and tap **Send message**. Expect `Piteser received icon-512.png (123151 bytes).` on iOS 27.3.
    On both devices, tap **Download**. Expect **Save file** first. Only **Save or share…** should
    open the share sheet. Dismiss it to cancel and check the chat stays open.

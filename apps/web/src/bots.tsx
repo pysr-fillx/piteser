@@ -3,17 +3,17 @@ import {
   Check,
   ChevronDown,
   ChevronRight,
-  Map,
   MessageCircle,
   Pencil,
   Plus,
-  ScanSearch,
+  Search,
   Trash2,
   UsersRound,
 } from 'lucide-react'
 import { bot, botLabel, type Bot, type Model, type Workspace } from '@piteser/core'
 import { Button, cn, Panel } from '@piteser/ui'
-import { Orb } from './welcome.tsx'
+import { projectScope, toolAccess, type ToolAccess } from './agent-access.ts'
+import { AgentAvatar as BotAvatar } from './agent-avatar.tsx'
 import { ModelPicker } from './model-picker.tsx'
 import type { Dispatch } from './tools.tsx'
 
@@ -31,41 +31,7 @@ export function route(state: Workspace, model: Model) {
   return (provider?.label ?? model.provider) + ' · ' + model.model
 }
 
-export function BotAvatar({
-  id,
-  name,
-  className,
-}: {
-  id: string
-  name: string
-  className?: string
-}) {
-  if (id === coordinator) return <Orb className={cn('size-11', className)} />
-  const planner = id === 'planner'
-  const reviewer = id === 'reviewer'
-  return (
-    <span
-      aria-hidden
-      className={cn(
-        'grid size-11 shrink-0 place-items-center rounded-full text-sm font-semibold',
-        planner
-          ? 'bg-indigo-100 text-indigo-700 dark:bg-indigo-400/20 dark:text-indigo-200'
-          : reviewer
-            ? 'bg-teal-100 text-teal-800 dark:bg-teal-400/20 dark:text-teal-200'
-            : 'bg-orange-100 text-orange-800 dark:bg-orange-400/15 dark:text-orange-200',
-        className,
-      )}
-    >
-      {planner ? (
-        <Map className="size-[49%]" />
-      ) : reviewer ? (
-        <ScanSearch className="size-[49%]" />
-      ) : (
-        Array.from(name)[0]?.toUpperCase()
-      )}
-    </span>
-  )
-}
+export { BotAvatar }
 
 type Start = (id: string) => void
 
@@ -89,7 +55,7 @@ export function BotShortcuts({
         <button
           key={item.id}
           type="button"
-          title={item.name}
+          title={botLabel(item)}
           className="flex w-[63px] shrink-0 flex-col items-center gap-1 rounded-xl px-0.5 py-1.5 text-xs font-medium hover:bg-accent"
           aria-label={'Chat with ' + botLabel(item)}
           onClick={() => begin(item.id)}
@@ -100,7 +66,9 @@ export function BotShortcuts({
               <Pencil className="absolute -right-1 -bottom-1 size-4 rounded-full bg-background p-0.5" />
             )}
           </span>
-          <span className="w-full truncate">{item.name}</span>
+          <span className="w-full overflow-hidden text-[11px] leading-tight text-ellipsis">
+            {botLabel(item)}
+          </span>
         </button>
       ))}
       <button
@@ -313,6 +281,8 @@ export function Bots({
   selected: string
 }) {
   const [manage, setManage] = useState(!choose)
+  const [expanded, expand] = useState('')
+  const [search, filter] = useState('')
   const [editor, edit] = useState<Bot | 'new' | null>(null)
   if (editor)
     return (
@@ -323,57 +293,135 @@ export function Bots({
         close={() => edit(null)}
       />
     )
+
+  const query = search.trim().toLowerCase()
+  const catalog = toolAccess(state)
+  const visible = state.bots
+    .map((item) => ({
+      item,
+      access: catalog.filter((tool) => tool.agents.includes(item)),
+      scope: projectScope(state, item),
+    }))
+    .filter(
+      ({ item, access, scope }) =>
+        !query ||
+        [
+          botLabel(item),
+          item.name,
+          item.model,
+          ...access.map((tool) => tool.label),
+          ...(scope?.repos ?? []),
+        ].some((field) => field.toLowerCase().includes(query)),
+    )
   return (
-    <Panel title={manage ? 'Bots' : 'Choose a bot'} close={close}>
-      <p className="mb-3 text-sm leading-relaxed text-muted-foreground">
-        {manage
-          ? 'Piteser is your Slack coordinator. Chat with one specialist, assign a task or delegate to a team on Board.'
-          : 'Each chat belongs to one bot. Switching keeps your draft with its recipient.'}
-      </p>
-      {state.bots.map((item) => (
-        <div key={item.id} className="flex items-center gap-1 border-t py-1">
-          <button
-            className="flex min-w-0 flex-1 items-start gap-3 rounded-xl px-1 py-3 text-left hover:bg-secondary"
-            aria-label={(manage ? 'Edit ' : 'Chat with ') + botLabel(item)}
-            onClick={() => (manage ? edit(item) : begin(item.id))}
-          >
-            <BotAvatar id={item.id} name={item.name} />
-            <span className="min-w-0 flex-1">
-              <span className="block font-semibold">{botLabel(item)}</span>
-              <span className="mt-0.5 line-clamp-2 text-sm text-muted-foreground">{item.role}</span>
-              <span
-                className={cn(
-                  'mt-1 block text-xs',
-                  available(state, item) ? 'text-muted-foreground' : 'text-destructive',
-                )}
+    <Panel title={manage ? 'Agents' : 'Choose a bot'} close={close}>
+      {manage ? (
+        <>
+          <p className="text-sm text-muted-foreground">
+            Select an agent to see its knowledge and tools.
+          </p>
+          <label className="relative my-3 block">
+            <Search className="pointer-events-none absolute left-3.5 top-3.5 size-4 text-muted-foreground" />
+            <input
+              type="search"
+              className="field h-11 pl-10"
+              aria-label="Find an agent"
+              placeholder="Agent, tool or repository"
+              value={search}
+              onChange={(e) => filter(e.target.value)}
+            />
+          </label>
+        </>
+      ) : (
+        <p className="mb-3 text-sm leading-relaxed text-muted-foreground">
+          Each chat belongs to one bot. Switching keeps your draft with its recipient.
+        </p>
+      )}
+      {!visible.length && (
+        <p role="status" className="py-5 text-center text-sm text-muted-foreground">
+          No matching agents.
+        </p>
+      )}
+      {visible.map(({ item, access, scope }) => {
+        const show = manage && expanded === item.id
+        const label = botLabel(item)
+        return (
+          <div key={item.id} className="border-t">
+            <div className="flex items-center gap-1 py-1">
+              <button
+                className="flex min-w-0 flex-1 items-center gap-2.5 rounded-xl py-2.5 text-left hover:bg-secondary"
+                aria-label={(manage ? 'Access for ' : 'Chat with ') + label}
+                aria-expanded={manage ? show : undefined}
+                onClick={() => (manage ? expand(show ? '' : item.id) : begin(item.id))}
               >
-                {route(state, item)}
-                {!available(state, item) && ' · Unavailable'}
-              </span>
-            </span>
-            {manage ? (
-              <Pencil className="mt-1 size-4 shrink-0 text-muted-foreground" />
-            ) : (
-              selected === item.id && <Check className="mt-1 size-5 shrink-0" />
-            )}
-          </button>
-          {manage && (
-            <Button
-              variant="ghost"
-              size="icon"
-              aria-label={'Start chat with ' + item.name}
-              onClick={() => begin(item.id)}
-            >
-              <MessageCircle className="size-5" />
-            </Button>
-          )}
-        </div>
-      ))}
+                <BotAvatar id={item.id} name={item.name} className="size-10" />
+                <span className="min-w-0 flex-1">
+                  <span className="block text-[15px] font-semibold wrap-anywhere">{label}</span>
+                  <span
+                    className={cn(
+                      'mt-0.5 block text-[13px] leading-snug text-muted-foreground wrap-anywhere',
+                      manage ? 'line-clamp-1' : 'line-clamp-2',
+                    )}
+                  >
+                    {item.role}
+                  </span>
+                  <span
+                    className={cn(
+                      'mt-1 block text-xs wrap-anywhere',
+                      available(state, item) ? 'text-muted-foreground' : 'text-destructive',
+                    )}
+                  >
+                    {show || !manage
+                      ? route(state, item)
+                      : scope
+                        ? scope.repos.length +
+                          (scope.repos.length === 1 ? ' repo' : ' repos') +
+                          (scope.aws ? ' · AWS limited' : ' · AWS off')
+                        : access.length + ' tools'}
+                    {!available(state, item) && ' · Unavailable'}
+                  </span>
+                </span>
+                {manage ? (
+                  <ChevronDown
+                    className={cn('size-4 shrink-0 text-muted-foreground', show && 'rotate-180')}
+                  />
+                ) : (
+                  selected === item.id && <Check className="mt-1 size-5 shrink-0" />
+                )}
+              </button>
+              {manage && (
+                <>
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    aria-label={'Edit ' + label}
+                    onClick={() => edit(item)}
+                  >
+                    <Pencil className="size-4 text-muted-foreground" />
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    aria-label={'Start chat with ' + item.name}
+                    onClick={() => begin(item.id)}
+                  >
+                    <MessageCircle className="size-5" />
+                  </Button>
+                </>
+              )}
+            </div>
+            {show && <AgentAccess state={state} item={item} access={access} />}
+          </div>
+        )
+      })}
       {manage ? (
         <Button
           className="mt-3 h-11 w-full"
           disabled={state.bots.length >= 24}
-          onClick={() => edit('new')}
+          onClick={() => {
+            filter('')
+            edit('new')
+          }}
         >
           <Plus /> {state.bots.length >= 24 ? '24 bot limit reached' : 'New bot'}
         </Button>
@@ -415,5 +463,68 @@ function ProjectAccess({ scope }: { scope: { repos: string[]; aws: boolean } }) 
         </ul>
       </div>
     </details>
+  )
+}
+
+function AgentAccess({
+  state,
+  item,
+  access,
+}: {
+  state: Workspace
+  item: Bot
+  access: ToolAccess[]
+}) {
+  const scope = projectScope(state, item)
+  const chatAccess = item.coordinator
+    ? 'Recent chat messages, relevant memories, open tasks and agent roles. Each search requires your approval. Search results stay out of model requests.'
+    : 'Recent messages in this chat, assigned task titles and shared Board context. Your personal memories and other chats stay private.'
+  return (
+    <section
+      aria-label={botLabel(item) + ' access'}
+      className="mb-3 rounded-2xl bg-secondary px-3.5 py-3 text-[13px] leading-relaxed wrap-anywhere"
+    >
+      <details className="group mb-3 border-b">
+        <summary className="flex min-h-10 cursor-pointer items-center justify-between gap-2 font-semibold [&::-webkit-details-marker]:hidden">
+          Role instructions
+          <ChevronDown className="size-3.5 shrink-0 text-muted-foreground group-open:rotate-180" />
+        </summary>
+        <p className="pb-3 whitespace-pre-wrap text-muted-foreground">{item.role}</p>
+      </details>
+      <h3 className="font-semibold">Knowledge</h3>
+      <p className="mt-1 text-muted-foreground">{chatAccess}</p>
+      {!!scope?.repos.length && (
+        <>
+          <h4 className="mt-3 font-medium">Read-only repositories</h4>
+          <ul className="mt-1 space-y-1 text-xs text-muted-foreground">
+            {scope.repos.map((repo) => (
+              <li key={repo} className="font-mono">
+                {repo}
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+      <h3 className="mt-3 font-semibold">Tools and access</h3>
+      <p className="mb-1 text-xs text-muted-foreground">
+        Roles describe expertise. Only the tools below are configured.
+      </p>
+      {access.map(({ id, label, mode, detail }) => (
+        <details key={id} className="group border-b last:border-0">
+          <summary className="flex min-h-11 cursor-pointer items-center gap-1.5 py-2 [&::-webkit-details-marker]:hidden">
+            <span className="grow font-medium">{label}</span>
+            <span className="text-right text-xs text-muted-foreground">{mode}</span>
+            <ChevronDown className="size-3.5 shrink-0 text-muted-foreground group-open:rotate-180" />
+          </summary>
+          <p className="pb-2 text-xs leading-relaxed text-muted-foreground">{detail}</p>
+          {id === 'patch' &&
+            scope?.workspaces?.map((w) => (
+              <p key={w.repo + w.sha + w.root} className="pb-2 text-xs">
+                {w.repo} · {w.files.length} eligible files
+              </p>
+            ))}
+        </details>
+      ))}
+    </section>
   )
 }

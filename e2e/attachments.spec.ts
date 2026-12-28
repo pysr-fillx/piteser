@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { test as base, expect, type Page, type Request } from '@playwright/test'
 import { serve, type Fixture } from './fixture.ts'
+import { channels, sidebar } from './navigation.ts'
 
 const test = base.extend<{ app: Fixture }>({ app: serve })
 const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true })
@@ -121,8 +122,8 @@ test('Home Screen export stays in chat when cancelled and saves Board files only
   await panel.getByRole('button', { name: 'Close' }).click()
   expect(reads()).toHaveLength(2)
   expect(exports).toHaveLength(1)
-  await button(page, 'Back to chats').click()
-  await button(page, 'Board').click()
+  await button(page, 'Open sidebar').click()
+  await sidebar(page, 'Board')
   await button(page, 'New post').click()
   await page.getByLabel('Title', { exact: true }).fill('Route plan')
   await attach(page, [note, photo])
@@ -150,7 +151,7 @@ test('Home Screen private exports use only each chosen file and close on Scribe 
   const { exports, panel, save } = await homeScreen(page)
   const sent = await connect(page, app)
   await page.setViewportSize({ width: 669, height: 951 })
-  await button(page, 'Tools').click()
+  await sidebar(page, 'Tools')
   await button(page, 'Channel files').click()
   await page.getByRole('button', { name: /Slack owner UOWNER/ }).click()
   await button(page, 'Download slack-notes.txt').click()
@@ -230,11 +231,11 @@ test('a rejected briefing message returns to Piteser and retries on the newly ch
 }) => {
   await firstRun(page, 'reject')
   const sent = await connect(page, app)
-  await button(page, 'Switch work').click()
+  await button(page, 'Open sidebar').click()
   await button(page, 'Chat with Planner').click()
   const planner = page.getByRole('textbox', { name: 'Message Planner' })
   await planner.fill('A specialist draft')
-  await button(page, 'Briefing').click()
+  await sidebar(page, 'Piteser home')
   await input(page).fill('Keep this question private')
   await button(page, 'Send message').click()
   await expect(page.getByText('File not found or expired. Attach it again.')).toBeVisible()
@@ -251,7 +252,7 @@ test('a rejected briefing message returns to Piteser and retries on the newly ch
     provider: 'codeo',
     model: 'deepseek-v4-flash',
   })
-  await button(page, 'Back to chats').click()
+  await button(page, 'Open sidebar').click()
   await button(page, 'Resume draft with Planner').click()
   await expect(planner).toHaveValue('A specialist draft')
 })
@@ -262,7 +263,7 @@ test('a rejected upload returns to the same bot, route and draft until the owner
 }) => {
   await firstRun(page, 'reject')
   const sent = await connect(page, app)
-  await button(page, 'Switch work').click()
+  await button(page, 'Open sidebar').click()
   await button(page, 'Chat with Planner').click()
   await button(page, 'Choose a model').click()
   await button(page, 'deepseek-v4-flash').click()
@@ -304,7 +305,7 @@ test('a delayed rejection cannot replace a newer file draft or change rooms', as
   await expect(input(page)).toHaveValue('')
   await input(page).fill('Newer draft')
   await attach(page, [txt('new.txt')])
-  await button(page, 'Back to chats').click()
+  await button(page, 'Open sidebar').click()
   await button(page, 'Chat with Planner').click()
   const second = page.getByRole('textbox', { name: 'Message Planner' })
   await second.fill('Other room')
@@ -313,7 +314,7 @@ test('a delayed rejection cannot replace a newer file draft or change rooms', as
     page.getByText('File not found or expired. Attach it again.', { exact: true }),
   ).toBeVisible()
   await expect(second).toHaveValue('Other room')
-  await button(page, 'Back to chats').click()
+  await button(page, 'Open sidebar').click()
   await button(page, 'Resume draft with Piteser').click()
   await expect(input(page)).toHaveValue('Newer draft')
   await expect(button(page, 'Remove new.txt')).toBeVisible()
@@ -352,11 +353,11 @@ test('files stay with their bot draft and a supported route sends exactly the ch
   await expect(page.getByRole('dialog', { name: 'File preview' })).toContainText('Bring a map.')
   await button(page, 'Close').click()
   await expect(button(page, 'Send message')).toBeEnabled()
-  await button(page, 'Back to chats').click()
+  await button(page, 'Open sidebar').click()
   await expect(button(page, 'Resume draft with Piteser')).toContainText('route.txt')
   await button(page, 'Chat with Planner').click()
   await expect(button(page, 'Remove route.txt')).toHaveCount(0)
-  await button(page, 'Back to chats').click()
+  await button(page, 'Open sidebar').click()
   await button(page, 'Resume draft with Piteser').click()
   await button(page, 'Choose a model').click()
   await button(page, 'deepseek-v4-flash').click()
@@ -422,7 +423,7 @@ test('a Board post and attachment-only reply share just the selected comment wit
   page,
 }) => {
   await connect(page, app)
-  await button(page, 'Board').click()
+  await sidebar(page, 'Board')
   await button(page, 'New post').click()
   await page.getByLabel('Title', { exact: true }).fill('Route plan')
   await attach(page, [note])
@@ -456,7 +457,7 @@ test('private Scribe download, edit, caption and reviewed file stay out of the w
 }) => {
   await app.restart({ scribe: true })
   const sent = await connect(page, app)
-  await button(page, 'Tools').click()
+  await sidebar(page, 'Tools')
   await button(page, 'Telegram · Scribe').click()
   await button(page, 'Review access to Mali').click()
   await button(page, 'Allow and open').click()
@@ -515,7 +516,7 @@ test('a private upload whose review differs from the chosen bytes cannot be appr
     }
   })
   const sent = await connect(page, app)
-  await button(page, 'Tools').click()
+  await sidebar(page, 'Tools')
   await button(page, 'Telegram · Scribe').click()
   await button(page, 'Review access to Mali').click()
   await button(page, 'Allow and open').click()
@@ -535,7 +536,7 @@ test('Slack and Telegram bot file transfers require individual recipient and fil
 }) => {
   await app.restart({ channelFiles: '1' })
   const sent = await connect(page, app)
-  await button(page, 'Channel activity').click()
+  await channels(page)
   for (const [name, file] of [
     ['Slack', 'slack-notes.txt'],
     ['Telegram', 'telegram-checklist.txt'],
@@ -547,7 +548,8 @@ test('Slack and Telegram bot file transfers require individual recipient and fil
     await button(page, 'Close').click()
     await button(page, 'Back to activity').click()
   }
-  await button(page, 'Tools').click()
+  await button(page, 'Close inbox').click()
+  await sidebar(page, 'Tools')
   await button(page, 'Channel files').click()
   for (const [name, recipient, received] of [
     [
@@ -591,7 +593,7 @@ test('limited Slack scopes are visible and uncertain bot file delivery cannot be
 }) => {
   await app.restart({ channelFiles: 'limited' })
   const sent = await connect(page, app)
-  await button(page, 'Tools').click()
+  await sidebar(page, 'Tools')
   await button(page, 'Channel files').click()
   const dialog = page.getByRole('dialog')
   await expect(dialog).toContainText('files:read and files:write')

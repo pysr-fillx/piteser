@@ -1,5 +1,6 @@
 import { test as base, expect, type Page, type Request } from '@playwright/test'
 import { serve, type Fixture } from './fixture.ts'
+import { sidebar } from './navigation.ts'
 
 const test = base.extend<{ app: Fixture }>({ app: serve })
 const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true })
@@ -14,7 +15,7 @@ async function pair(page: Page, app: Fixture) {
   await page.getByLabel('One-time code').fill(app.code())
   await button(page, 'Connect device').click()
   await page.getByRole('button', { name: /Not now|Continue/ }).click()
-  await button(page, 'Tools').click()
+  await sidebar(page, 'Tools')
   const requests: Request[] = []
   page.on('request', (request) => {
     if (request.url().startsWith(app.origin + '/api/')) requests.push(request)
@@ -61,7 +62,7 @@ test('Scribe setup stays separate from team bots and accepts no account credenti
   await expect.poll(() => sent('telegram').length).toBe(2)
   expect(sent('telegram/events')).toHaveLength(0)
   await button(page, 'Close Scribe').click()
-  await button(page, 'Bots').click()
+  await button(page, 'Agent directory').click()
   await expect(panel).not.toContainText('Scribe')
 })
 

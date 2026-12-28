@@ -2,6 +2,7 @@ import { readFile } from 'node:fs/promises'
 import { expect, test as base, type Page } from '@playwright/test'
 import type { Discussion, Workspace } from '@piteser/core'
 import { serve, type Fixture } from './fixture.ts'
+import { sidebar } from './navigation.ts'
 
 const test = base.extend<{ app: Fixture }>({ app: serve })
 const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true })
@@ -17,7 +18,7 @@ test.beforeEach(async ({ page, app }) => {
   await page.evaluate(async () => {
     await navigator.serviceWorker.ready
   })
-  await button(page, 'Board').click()
+  await sidebar(page, 'Board')
   await button(page, 'Delegate').click()
 })
 

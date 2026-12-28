@@ -1,6 +1,7 @@
 import { expect, test as base, type Page } from '@playwright/test'
 import { slackChecks, slackReplyLimit, type SlackCommand, type Workspace } from '@piteser/core'
 import { serve, type Fixture } from './fixture.ts'
+import { channels } from './navigation.ts'
 import { emitMention } from './mention-fixture.ts'
 
 const test = base.extend<{ app: Fixture }>({ app: serve })
@@ -79,7 +80,7 @@ test('approving an exact reply to a teammate keeps Slack out of private chats', 
   await button(page, 'Close').click()
   await expect(card).toHaveCount(0)
   await expect(draft).toHaveValue('Private release notes')
-  await button(page, 'Channel activity').click()
+  await channels(page)
   const row = button(page, 'Open Slack mention Maya in #release · ' + release)
   await expect(row).toContainText('Sent')
   await row.click()
@@ -139,6 +140,7 @@ test('research stays private through acknowledgment and remains a decision until
   await expect(button(page, 'Check again')).toHaveCount(0)
   await button(page, 'Close').click()
   await expect(card).toHaveCount(0)
+  await button(page, 'Inbox').click()
   await button(page, 'Handled').click()
   await page.getByRole('button', { name: /Sent · Done/ }).click()
   await expect(report).toContainText('Review first')
@@ -199,7 +201,7 @@ test('Activity can research and recheck a sent mention without resending it', as
   await button(page, 'Send to Slack').click()
   await expect(dialog(page).getByRole('status')).toContainText('Sent')
   await button(page, 'Close').click()
-  await button(page, 'Channel activity').click()
+  await channels(page)
   const row = button(page, 'Open Slack mention Maya in #release · ' + release)
   await row.click()
   await button(page, 'Research projects').click()
@@ -246,7 +248,7 @@ test('live agent mentions require review unless an exact check matches an enable
     { type: 'slack.dismiss', id: pending.id, version: pending.version },
   ])
   await button(page, 'Close').click()
-  await button(page, 'Channel activity').click()
+  await channels(page)
   await button(page, 'Slack').click()
   const threadTs = '1737044100.000202'
   await emitMention(app, { sender: 'bot', text: 'help', threadTs })
@@ -335,7 +337,7 @@ test('uncertain delivery offers no retry after reconnecting or reopening the PWA
   expect(sent.map((command) => command.type)).toEqual(['slack.reply', 'slack.dismiss'])
 })
 
-test('Slack alert taps open the briefing and leave an open review draft intact', async ({
+test('Slack alert taps open the Inbox and leave an open review draft intact', async ({
   page,
   app,
 }) => {
@@ -345,7 +347,7 @@ test('Slack alert taps open the briefing and leave an open review draft intact',
         new MessageEvent('message', { data: { open: 'brief' } }),
       ),
     )
-  await button(page, 'Channel activity').click()
+  await channels(page)
   await button(page, 'Open Slack mention Maya in #release · ' + release).click()
   await reply(page).fill('Keep this unsent')
   await notify()
@@ -374,7 +376,7 @@ const readiness = {
 async function openSlackDecisions(page: Page, app: Fixture) {
   await app.restart({ mentions: true, decisions: true, autoBoard: true, specialists: true })
   await page.reload()
-  await button(page, 'Channel activity').click()
+  await channels(page)
   await button(page, 'Slack').click()
 }
 
