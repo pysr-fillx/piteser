@@ -359,7 +359,13 @@ export class DiscussionBoard {
     const specialists = suggestSpecialists(team, route)
     if (!coordinator || !specialists.length)
       throw new AgentError('No team is available for private research.', 422)
-    const title = subject.replace(/\s+/g, ' ').slice(0, 80).toWellFormed()
+    const title = subject
+      .split('\n')[0]!
+      .replace(/\s+/g, ' ')
+      .trim()
+      .replace(/^\*([^*]+)\*$/, '$1')
+      .slice(0, 80)
+      .toWellFormed()
     const body = slackDisplayText(request.text, request.userLabels).trim()
     if (!title || !body || body.length > 12000)
       throw new AgentError('Review this brief manually.', 422)
@@ -501,6 +507,10 @@ export class DiscussionBoard {
       })
       signal.throwIfAborted()
       const { input, parentId } = context(post, run, index, active.automatic)
+      if (active.automatic && post.fromSlack) {
+        const intent = this.store.read('slackRequest', id.slice('brief-'.length))?.intent
+        if (intent === 'readiness' || intent === 'implement') input.slackBrief = intent
+      }
       // A bot may have been removed or changed while an earlier specialist worked.
       if (input.bot) this.recipient(input.bot, input.boardRole === 'coordinator')
       if (!active.automatic && index === 0 && run.delegation && this.slack) {

@@ -233,6 +233,7 @@ test('live agent mentions require review unless an exact check matches an enable
   await button(page, 'Automatic replies').click()
   await expect(dialog(page)).toContainText(slackChecks.ping)
   await expect(dialog(page)).toContainText(slackChecks.help)
+  await expect(button(page, 'Enable workspace replies')).toHaveCount(0)
   expect(sent).toEqual([])
   await button(page, 'Enable automatic replies').click()
   const off = button(page, 'Turn off automatic replies for Atlas in #release')
@@ -359,4 +360,149 @@ test('Slack alert taps open the briefing and leave an open review draft intact',
   await expect(button(page, 'Review mention')).toBeVisible()
   await expect(page).toHaveURL(app.origin + '/')
   expect((await state(page, app)).slackRequests![0]!.status).toBe('pending')
+})
+
+const readiness = {
+  reviewOnly: true,
+  researchOnly: true,
+  text: [
+    '*A3: readiness check before the first task* <@UJULES> <@WLEE> <@UMINA> <@UDOM>',
+    'Please answer five questions about your role, actual capabilities, agreements, pins and approvals. End with `DONE`, `NEED: what, from whom` or `BLOCKED: why`.',
+  ].join('\n\n'),
+} as const
+
+async function openSlackDecisions(page: Page, app: Fixture) {
+  await app.restart({ mentions: true, decisions: true, autoBoard: true, specialists: true })
+  await page.reload()
+  await button(page, 'Channel activity').click()
+  await button(page, 'Slack').click()
+}
+
+test('readiness stays an editable draft until workspace consent covers a new mention', async ({
+  page,
+  app,
+}) => {
+  await openSlackDecisions(page, app)
+  const sent = commands(page, app)
+  const status = dialog(page).getByRole('status')
+  await emitMention(app, { ...readiness, sender: 'bot', channelId: 'CTEAM' })
+  const original = page.getByRole('button', { name: /Open Slack mention Atlas.*A3/ })
+  await expect(original).toContainText('On Board')
+  await original.click()
+  await expect(status).toContainText('Needs review · Readiness check · On Board')
+  await expect(dialog(page).locator('blockquote bdi')).toHaveText([
+    '@Jules',
+    '@Lee',
+    '@Mina',
+    '@Dom',
+  ])
+  await expect(reply(page)).toHaveValue('')
+  await button(page, 'Use suggested reply').click()
+  const answer = await reply(page).inputValue()
+  expect(answer).toContain('CashMine Engineer and CashMine Maintainer')
+  expect(answer).toMatch(/NEED: role confirmation from my owner\.$/)
+  expect(answer.match(/^[1-5][.)] /gm)).toHaveLength(5)
+  await reply(page).fill('Owner edits stay private.')
+  await expect(button(page, 'Use suggested reply')).toBeDisabled()
+  await button(page, 'Review reply').click()
+  await expect(dialog(page)).toContainText('Owner edits stay private.')
+  await button(page, 'Edit reply').click()
+  await button(page, 'Automatic replies').click()
+  await expect(button(page, 'Enable workspace replies')).toBeVisible()
+  await expect(reply(page)).toHaveValue('Owner edits stay private.')
+  await button(page, 'Close').click()
+  expect(sent).toEqual([])
+
+  await button(page, 'Automatic replies').click()
+  const settings = page.getByRole('region', { name: 'Workspace replies' })
+  await expect(settings).toContainText('one fixed reply per thread')
+  await expect(settings).toContainText('after private Board work succeeds')
+  await page.setViewportSize({ width: 320, height: 568 })
+  expect(await settings.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1)
+  await button(page, 'Enable workspace replies').click()
+  await expect(button(page, 'Turn off workspace replies')).toBeVisible()
+  await button(page, 'Close').click()
+  await emitMention(app, readiness)
+  const fresh = page.getByRole('button', { name: /Open Slack mention Maya.*A3/ })
+  await expect(fresh).toContainText('Auto-replied · On Board')
+  await fresh.click()
+  await expect(status).toContainText('Auto-replied · Readiness check · On Board')
+  await expect(status).toContainText('NEED: role confirmation from my owner.')
+  await expect(status).not.toContainText('CashMine')
+  await expect(reply(page)).toHaveCount(0)
+  await expect(button(page, 'Open on Board')).toBeVisible()
+  const after = await state(page, app)
+  expect(after.slackRules).toEqual([])
+  expect(after.slackWorkspaceReplies).toBe(true)
+  expect(after.slackRequests?.find((item) => item.sender === 'bot')).toMatchObject({
+    status: 'pending',
+    automatic: false,
+    suggestion: answer,
+  })
+  expect(after.slackRequests?.filter((item) => item.status === 'sent')).toMatchObject([
+    { sender: 'human', automatic: true, intent: 'readiness', delegated: true },
+  ])
+  expect(after.discussions).toHaveLength(2)
+  expect(sent).toEqual([{ type: 'slack.workspace', enabled: true, expected: expect.any(String) }])
+})
+
+test('workspace replies acknowledge Board investigations and leave implementation private', async ({
+  page,
+  app,
+}) => {
+  await openSlackDecisions(page, app)
+  const sent = commands(page, app)
+  await button(page, 'Automatic replies').click()
+  await button(page, 'Enable workspace replies').click()
+  await expect(button(page, 'Turn off workspace replies')).toBeVisible()
+  await button(page, 'Close').click()
+  const channel = { sender: 'bot', channelId: 'CTEAM' } as const
+  await emitMention(app, {
+    ...channel,
+    text: 'Please investigate the missing weekly analytics job.',
+  })
+  const investigation = page.getByRole('button', { name: /Open Slack mention Atlas.*investigate/ })
+  await expect(investigation).toContainText('Auto-replied · On Board')
+  await emitMention(app, { ...channel, text: 'Please implement a new weekly report.' })
+  const change = page.getByRole('button', { name: /Open Slack mention Atlas.*implement/ })
+  await expect(change).toContainText('Needs review · On Board')
+  await change.click()
+  await expect(dialog(page).getByRole('status')).toContainText('Implementation request')
+  await button(page, 'Automatic replies').click()
+  await button(page, 'Enable ping and help').click()
+  const off = button(page, 'Turn off automatic replies for Atlas in #cashmine-team-ai')
+  await expect(off).toBeVisible()
+  await button(page, 'Turn off workspace replies').click()
+  await expect(button(page, 'Enable workspace replies')).toBeVisible()
+  await expect(off).toBeVisible()
+  await button(page, 'Close').click()
+  await emitMention(app, { ...channel, text: 'ping' })
+  await expect(button(page, 'Open Slack mention Atlas in #cashmine-team-ai · ping')).toContainText(
+    'Auto-replied',
+  )
+  await emitMention(app, { text: 'ping' })
+  await expect(button(page, 'Open Slack mention Maya in #release · ping')).toContainText(
+    'Needs review',
+  )
+  await investigation.click()
+  await expect(dialog(page).getByRole('status')).toContainText('Investigation')
+  await button(page, 'Open on Board').click()
+  await expect(button(page, 'View summary')).toBeVisible()
+  const after = await state(page, app)
+  expect(after.slackWorkspaceReplies).toBe(false)
+  const delivered = after.slackRequests!.filter((item) => item.status === 'sent')
+  expect(delivered).toHaveLength(2)
+  expect(delivered.find((item) => item.intent === 'investigate')).toMatchObject({
+    automatic: true,
+    delegated: true,
+  })
+  expect(delivered.find((item) => item.check === 'ping')?.reply).toBe(slackChecks.ping)
+  expect(sent).toEqual([
+    { type: 'slack.workspace', enabled: true, expected: expect.any(String) },
+    {
+      type: 'slack.allow',
+      id: after.slackRequests?.find((item) => item.intent === 'implement')?.id,
+    },
+    { type: 'slack.workspace', enabled: false, expected: expect.any(String) },
+  ])
 })

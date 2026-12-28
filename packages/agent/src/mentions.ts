@@ -12,6 +12,9 @@ import {
 } from '@piteser/core'
 import { AgentError, Store } from './store.ts'
 import { MentionResearch, type ResearchSource } from './research.ts'
+import { canClassifySlack } from './slack-decision.ts'
+import { SlackRouting } from './slack-routing.ts'
+import type { Models } from './index.ts'
 import { isSlackTask } from './slack-action.ts'
 import { belongs, slackHandoffs, type Delegate } from './slack-handoffs.ts'
 
@@ -27,9 +30,13 @@ function visible<T extends { ownerId: string }>({ ownerId: _owner, ...record }: 
   return record
 }
 
-// Public replies are independent of the private Board. Only these two exact,
-// pre-authorized checks can ever leave the inbox automatically.
-function triage(mention: SlackMention, rule: SlackRule | undefined, attempted: boolean) {
+// Existing per-sender grants only cover the two literal, unformatted checks.
+function triage(
+  mention: SlackMention,
+  rule: SlackRule | undefined,
+  attempted: boolean,
+  workspace: boolean,
+) {
   if (mention.reviewOnly)
     return {
       reason: 'Shared, formatted or attached content needs review. Only the message text is shown.',
@@ -37,21 +44,25 @@ function triage(mention: SlackMention, rule: SlackRule | undefined, attempted: b
   const text = mention.text.trim().toLowerCase()
   if (text !== 'ping' && text !== 'help')
     return {
-      reason:
-        'Only simple connection checks can be answered automatically. Review before replying.',
+      reason: 'Review this mention before replying.',
     }
   const check: keyof typeof slackChecks = text
-  if (!rule || mention.sender === 'owner')
+  if (!workspace && (!rule || mention.sender === 'owner'))
     return { check, reason: 'Automatic replies were off when this mention arrived.' }
   // Socket Mode can deliver an old event after a grant or re-grant. Check the
   // original post time, even for new replies in an older thread.
-  if (Math.floor(Number(mention.messageTs) * 1000) <= rule.createdAt)
+  if (!workspace && rule && Math.floor(Number(mention.messageTs) * 1000) <= rule.createdAt)
     return { check, reason: 'This message predates the current automatic reply rule.' }
   if (attempted) return { check, reason: 'Automatic replies are limited to one per Slack thread.' }
   return {
     check,
-    reason: 'You allowed this fixed reply for this sender in this channel.',
-    reply: slackChecks[check],
+    reason: workspace
+      ? 'You enabled automatic workspace replies.'
+      : 'You allowed this fixed reply for this sender in this channel.',
+    reply:
+      workspace && check === 'help'
+        ? 'Mention me to check my capabilities or request private research. My owner approves changes.'
+        : slackChecks[check],
   }
 }
 
@@ -61,11 +72,20 @@ export class SlackInbox {
   private readonly research: MentionResearch
   private readonly delegate: Delegate
   private autoBoard = false
+  private readonly models: Models | undefined
+  private routing?: SlackRouting
   private stopHandoffs?: () => Promise<void>
   private transport?: SlackMentionTransport
   private readonly sending = new Set<Promise<string>>()
 
-  constructor(store: Store, shutdown: AbortSignal, delegate: Delegate, source?: ResearchSource) {
+  constructor(
+    store: Store,
+    shutdown: AbortSignal,
+    delegate: Delegate,
+    source?: ResearchSource,
+    models?: Models,
+  ) {
+    this.models = models
     this.store = store
     this.shutdown = shutdown
     this.research = new MentionResearch(store, shutdown, source)
@@ -76,10 +96,29 @@ export class SlackInbox {
     }
   }
 
-  bind(transport: SlackMentionTransport, autoBoard = false) {
+  bind(transport: SlackMentionTransport, autoBoard = false, decisions = autoBoard) {
     if (this.transport) throw new Error('Slack is already connected.')
     this.transport = transport
     this.autoBoard = autoBoard
+    // A restart must not create a new opportunity to send an old answer.
+    for (const request of this.store.list('slackRequest')) {
+      if (belongs(request, transport) && request.deciding && request.status === 'pending')
+        this.store.commit(null, {
+          type: 'slack.review_requested',
+          slackRequest: {
+            ...request,
+            deciding: false,
+            reason: 'Automatic review was interrupted. No reply sent.',
+          },
+        })
+    }
+    if (autoBoard && decisions && this.models)
+      this.routing = new SlackRouting(
+        this.store,
+        this.models,
+        this.shutdown,
+        (request, suggestion, grant) => this.answer(transport, request, suggestion, grant),
+      )
     this.stopHandoffs = slackHandoffs(
       this.store,
       transport,
@@ -132,7 +171,57 @@ export class SlackInbox {
       slackReplies: !this.shutdown.aborted,
       slackResearchEnabled: this.research.enabled,
       slackAutoBoard: this.autoBoard,
+      slackDecisions: !!this.routing,
+      slackWorkspaceReplies: !!this.workspace(account),
+      ...(this.routing ? { slackWorkspaceVersion: this.workspaceVersion(account) } : {}),
     }
+  }
+
+  private workspaceVersion(account: Account) {
+    const id = receipt('workspace', account.teamId, account.appId, account.ownerId)
+    return this.store.read('slackWorkspace', id)?.grant ?? id
+  }
+
+  private workspace(account: Account) {
+    if (!this.routing) return
+    const id = receipt('workspace', account.teamId, account.appId, account.ownerId)
+    const rule = this.store.read('slackWorkspace', id)
+    return rule?.enabled && belongs(rule, account) ? rule : undefined
+  }
+
+  private answer(
+    account: SlackMentionTransport,
+    request: Stored,
+    suggestion: string,
+    grant: string | undefined,
+  ) {
+    const { teamId, appId, channelId, threadTs } = request
+    const key = receipt('automatic', teamId, appId, channelId, threadTs)
+    const attempted = this.store.has(key)
+    const silent =
+      /\b(?:no (?:repl(?:y|ies)|responses?|answers?)|(?:no need to|do not|don['’]t|never|please avoid) (?:respond|reply|answer|send|post)|keep (?:this|it) private|stay silent)\b|ไม่ต้องตอบ/iu.test(
+        request.text.normalize('NFKC').replace(/\s+/gu, ' '),
+      )
+    if (
+      grant &&
+      this.workspace(account)?.grant === grant &&
+      !attempted &&
+      !silent &&
+      !this.shutdown.aborted
+    ) {
+      const reason = 'You enabled automatic workspace replies.'
+      void this.send(account, key, { ...request, reason }, suggestion, true)
+      return
+    }
+    const reason = silent
+      ? 'The sender asked for no reply.'
+      : attempted
+        ? 'Automatic replies are limited to one per Slack thread.'
+        : 'Review this suggested reply before sending.'
+    this.store.commit(null, {
+      type: 'slack.review_requested',
+      slackRequest: { ...request, reason, suggestion, deciding: false, updatedAt: Date.now() },
+    })
   }
 
   private ruleFor(account: Account, sender: SlackMention | SlackRequest) {
@@ -161,10 +250,16 @@ export class SlackInbox {
     // The claim receipt survives manual retries and dismissals. Even a different
     // bot replying in the same thread cannot start an automatic conversation.
     const autoKey = receipt('automatic', teamId, appId, channelId, threadTs)
+    const workspace = this.workspace(account)
+    const grant =
+      workspace && Math.floor(Number(messageTs) * 1000) > workspace.changedAt
+        ? workspace.grant
+        : undefined
     const { reply, ...decision } = triage(
       mention,
       this.ruleFor(account, mention),
       this.store.has(autoKey),
+      !!grant,
     )
     const now = Date.now()
     const slackRequest: Stored = {
@@ -180,8 +275,15 @@ export class SlackInbox {
     }
     const incoming = { type: 'slack.mention_received' as const, slackRequest }
     if (!reply) {
+      if (this.routing && !decision.check && canClassifySlack(mention)) {
+        slackRequest.deciding = true
+        slackRequest.reason = 'Checking the request privately.'
+        this.store.commit(key, incoming, { type: 'slack.decision_requested', slackRequest })
+        this.routing.enqueue(mention, id, grant)
+        return
+      }
       const review = { type: 'slack.review_requested' as const, slackRequest }
-      if (this.autoBoard && isSlackTask(mention))
+      if (this.autoBoard && !this.routing && isSlackTask(mention))
         this.store.commit(key, incoming, review, {
           type: 'slack.delegation_requested',
           slackWork: { id },
@@ -196,11 +298,38 @@ export class SlackInbox {
   async dispatch(key: string, cmd: SlackCommand) {
     const account = this.transport
     if (!account || this.shutdown.aborted) throw new AgentError('Slack is unavailable.', 503)
+    if (cmd.type === 'slack.workspace') {
+      if (!this.routing) throw new AgentError('Slack decisions are unavailable.', 409)
+      const { teamId, appId, ownerId } = account
+      const id = receipt('workspace', teamId, appId, ownerId)
+      if (
+        this.workspaceVersion(account) !== cmd.expected ||
+        Boolean(this.workspace(account)) === cmd.enabled
+      )
+        throw new AgentError('Workspace replies have already changed.', 409)
+      this.store.commit(key, {
+        type: 'slack.workspace_changed',
+        slackWorkspace: {
+          id,
+          teamId,
+          appId,
+          ownerId,
+          enabled: cmd.enabled,
+          changedAt: Date.now(),
+          grant: randomUUID(),
+        },
+      })
+      return cmd.enabled
+        ? 'Workspace replies enabled for new mentions.'
+        : 'Workspace replies turned off.'
+    }
     if (cmd.type === 'slack.revoke') {
       const rule = this.store.read('slackRule', cmd.id)
       if (!rule || !belongs(rule, account)) throw new AgentError('Rule not found.', 404)
       this.store.commit(key, { type: 'slack.rule_revoked', id: rule.id })
-      return 'Automatic replies turned off.'
+      return this.workspace(account)
+        ? 'Sender rule removed. Workspace replies are still on.'
+        : 'Automatic replies turned off.'
     }
 
     const request = this.store.read('slackRequest', cmd.id)
@@ -241,6 +370,7 @@ export class SlackInbox {
         slackRequest: {
           ...request,
           status: 'dismissed',
+          deciding: false,
           version: request.version + 1,
           updatedAt: Date.now(),
         },
@@ -260,6 +390,7 @@ export class SlackInbox {
     const claim: Stored = {
       ...request,
       status: 'sending',
+      deciding: false,
       reply,
       automatic,
       updatedAt: Date.now(),
@@ -312,6 +443,7 @@ export class SlackInbox {
       Promise.allSettled(this.sending),
       this.research.close(),
       this.stopHandoffs?.(),
+      this.routing?.close(),
     ])
   }
 }

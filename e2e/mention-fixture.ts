@@ -7,7 +7,12 @@ import type { SlackMention } from '@piteser/core'
 import type { Fixture } from './fixture.ts'
 
 type Input = Pick<SlackMention, 'text'> &
-  Partial<Pick<SlackMention, 'sender' | 'senderId' | 'channelId' | 'threadTs'>>
+  Partial<
+    Pick<
+      SlackMention,
+      'sender' | 'senderId' | 'channelId' | 'threadTs' | 'reviewOnly' | 'researchOnly'
+    >
+  >
 
 // Only the standalone test server imports this. Run the control on its own
 // loopback port so the production HTTP handler has no test routes.
@@ -37,9 +42,18 @@ export async function syntheticMentions(agent: Agent, directory: string) {
       },
     },
     process.env.PITESER_TEST_AUTO_BOARD === '1',
+    process.env.PITESER_TEST_DECISIONS === '1',
   )
   function inject(
-    { text, sender = 'human', senderId, channelId = 'CRELEASE', threadTs }: Input,
+    {
+      text,
+      sender = 'human',
+      senderId,
+      channelId = 'CRELEASE',
+      threadTs,
+      reviewOnly,
+      researchOnly,
+    }: Input,
     sequence: number,
   ) {
     // Stable seed across restarts, then fresh posts after any grants.
@@ -55,6 +69,8 @@ export async function syntheticMentions(agent: Agent, directory: string) {
       sender,
       senderId: senderId ?? (sender === 'bot' ? 'BATLAS' : sender === 'owner' ? 'UOWNER' : 'UMAYA'),
       senderLabel: sender === 'bot' ? 'Atlas' : sender === 'human' ? 'Maya' : 'Owner',
+      reviewOnly,
+      researchOnly,
       text,
     })
   }

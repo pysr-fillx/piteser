@@ -94,7 +94,11 @@ async function start(webOnly: boolean) {
         await createSlackChannel(slack, handle, {
           ...(files ? { files } : {}),
           onMentionTransport: (transport) =>
-            agent.slackInbox.bind(transport, !!web && env.PITESER_SLACK_AUTO_BOARD === '1'),
+            agent.slackInbox.bind(
+              transport,
+              !!web && env.PITESER_SLACK_AUTO_BOARD === '1',
+              env.PITESER_SLACK_DECISIONS !== '0',
+            ),
           onMention: (mention) => agent.slackInbox.receive(mention),
         }),
       )

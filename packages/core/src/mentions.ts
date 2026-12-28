@@ -2,6 +2,24 @@ import { z } from 'zod'
 import { id } from './contracts.ts'
 
 export const slackReplyLimit = 3000
+export const slackIntent = z.enum([
+  'connection',
+  'capabilities',
+  'readiness',
+  'investigate',
+  'implement',
+  'review',
+  'ignore',
+])
+export type SlackIntent = z.infer<typeof slackIntent>
+
+// Recognize status examples and a bare Markdown filename, never a path or a command.
+export function stripSlackStatusMarkup(text: string) {
+  return text.replace(
+    /`(DONE|NEED: (?:what, from whom|\.\.\.|…)|BLOCKED: (?:why|\.\.\.|…)|[a-zA-Z][\w-]{0,63}\.md)`/gu,
+    '$1',
+  )
+}
 export const slackChecks = {
   ping: 'Pong! Slack is connected.',
   help: 'Mention me with ping to test the connection. Other requests go to the owner for review.',
@@ -88,6 +106,9 @@ export const slackRequest = z.strictObject({
   reason: z.string(),
   reply: reply.optional(),
   automatic: z.boolean(),
+  intent: slackIntent.optional(),
+  deciding: z.boolean().optional(),
+  suggestion: reply.optional(),
   check: z.enum(['ping', 'help']).optional(),
 })
 // Join the independently versioned investigation only in the owner's view.
@@ -121,6 +142,7 @@ export function matchesRule(request: SlackMention | SlackRequest, rule: SlackRul
 // An owner can authorize text for a specific revision, never supply a Slack
 // destination or impersonate an incoming sender through the web command API.
 export const slackCommand = z.discriminatedUnion('type', [
+  z.strictObject({ type: z.literal('slack.workspace'), enabled: z.boolean(), expected: id }),
   z.strictObject({ type: z.literal('slack.research'), id, version }),
   z.strictObject({ type: z.literal('slack.resolve'), id, version, runId: id }),
   z.strictObject({ type: z.literal('slack.reply'), id, version, text: reply }),

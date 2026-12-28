@@ -2,12 +2,22 @@ import {
   slackDisplayText,
   slackUserTag,
   type DiscussionSummary,
+  type SlackIntent,
   type SlackRequest,
   type SlackResearch,
   type SlackRule,
 } from '@piteser/core'
 
 export const senderKind = { human: 'Human', bot: 'Agent', owner: 'You' }
+export const intentLabel: Record<SlackIntent, string> = {
+  connection: 'Connection check',
+  capabilities: 'Capabilities',
+  readiness: 'Readiness check',
+  investigate: 'Investigation',
+  implement: 'Implementation request',
+  review: 'Owner review',
+  ignore: 'No action requested',
+}
 export const senderName = (item: SlackRequest | SlackRule) => item.senderLabel || item.senderId
 export const channelName = (item: SlackRequest | SlackRule) =>
   '#' + (item.channelLabel || item.channelId)
@@ -77,7 +87,7 @@ export function researchTitle(report: SlackResearch) {
 export function mentionStatus(item: SlackRequest) {
   switch (item.status) {
     case 'pending':
-      return 'Needs review'
+      return item.deciding ? (item.intent ? 'Checking…' : 'Classifying…') : 'Needs review'
     case 'sending':
       return 'Sending…'
     case 'sent':

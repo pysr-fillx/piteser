@@ -92,6 +92,7 @@ export class Agent {
       this.shutdown.signal,
       (request) => this.board.fromSlack(request, this.running.size + this.team.assignments.running),
       services.research,
+      models,
     )
     // A terminated process cannot confirm a partially completed action.
     for (const approval of store.list('approval')) {
@@ -160,6 +161,7 @@ export class Agent {
       case 'slack.resolve':
       case 'slack.dismiss':
       case 'slack.allow':
+      case 'slack.workspace':
       case 'slack.revoke':
         if (source !== 'web' || !session)
           throw new AgentError('Review Slack mentions in the paired app.', 403)

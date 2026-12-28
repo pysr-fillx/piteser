@@ -52,7 +52,7 @@ export function brief(state: Pick<Workspace, 'tasks' | 'approvals' | 'threads' |
       (value.status === 'sent' && (!value.research || value.resolved))
     )
       handled.push(item)
-    else if (value.status === 'sending') following.push(item)
+    else if (value.status === 'sending' || value.deciding) following.push(item)
     else decisions.push(item)
   }
   return {

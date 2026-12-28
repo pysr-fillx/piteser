@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { slackMention, type SlackMention } from '@piteser/core'
+import { slackMention, stripSlackStatusMarkup, type SlackMention } from '@piteser/core'
 import type { SlackSettings } from './config.ts'
 
 type Identity = Pick<SlackSettings, 'teamId' | 'ownerId' | 'appId'> & {
@@ -165,16 +165,22 @@ export function normalize(body: unknown, identity: Identity): SlackMessage | und
 
 const botId = z.string().regex(/^B[A-Z0-9]+$/)
 const appId = z.string().regex(/^A[A-Z0-9]+$/)
-const mentionCallback = envelope.extend({
+const channelFlags = {
   is_ext_shared_channel: z.boolean().optional(),
+  is_shared_channel: z.boolean().optional(),
+}
+const mentionCallback = envelope.extend({
+  ...channelFlags,
   event: z.object({
     type: z.literal('app_mention'),
     subtype: z.enum(['bot_message', 'file_share']).optional(),
-    is_ext_shared_channel: z.boolean().optional(),
+    ...channelFlags,
+    is_share: z.boolean().optional(),
     hidden: z.literal(false).optional(),
     edited: z.never().optional(),
     deleted_ts: z.never().optional(),
     team: id.optional(),
+    team_id: id.optional(),
     user_team: id.optional(),
     source_team: id.optional(),
     user_profile: z
@@ -244,13 +250,14 @@ const visibleBlock = z.strictObject({
   elements: z.tuple([visibleSection]),
 })
 
-function matchingText(blocks: unknown[], fallback: string, botUserId: string) {
+function matchingRichText(blocks: unknown[], fallback: string, botUserId: string) {
   if (blocks.length !== 1) return
   const block = visibleBlock.safeParse(blocks[0])
   if (!block.success) return
   const parts = block.data.elements[0].elements
   const users = parts.filter((part) => part.type === 'user')
-  if (users.filter((part) => part.user_id === botUserId).length !== 1) return
+  const installed = users.filter((part) => part.user_id === botUserId)
+  if (installed.length !== 1 || Object.values(installed[0]?.style ?? {}).some(Boolean)) return
   const rendered = parts
     .map((part) => {
       if (part.type === 'user') return '<@' + part.user_id + '>'
@@ -270,20 +277,69 @@ function matchingText(blocks: unknown[], fallback: string, botUserId: string) {
   return 'plain'
 }
 
+const sections = z
+  .array(
+    z.strictObject({
+      type: z.literal('section'),
+      block_id: z.string().optional(),
+      text: z.strictObject({
+        type: z.literal('mrkdwn'),
+        text: z.string().min(1).max(3000),
+        verbatim: z.boolean().optional(),
+      }),
+    }),
+  )
+  .min(1)
+  .max(50)
+
+function folded(text: string) {
+  return text.replace(/[ \t\r\n]+/gu, ' ').trim()
+}
+
+const visibleHttps = /<https:\/\/[^<>|\s]+>/gu
+
+// In mrkdwn, a literal tag inside a link label or open emphasis is
+// ambiguous. Complete headings and visible URLs before the tag are fine.
+function unstyledPrefix(before: string) {
+  if (before.lastIndexOf('<') > before.lastIndexOf('>')) return false
+  const plain = before.replace(visibleHttps, ' ').replace(/\*[^*_\n]+\*|_[^*_\n]+_/gu, ' ')
+  return !/[*_~\\]/u.test(plain)
+}
+
+// Some apps flatten section breaks in the notification fallback. Compare all
+// the words but keep the visible lines, including which recipient owns a task.
+function matchingSections(blocks: unknown[], fallback: string) {
+  const parsed = sections.safeParse(blocks)
+  if (!parsed.success) return
+  const lines = parsed.data.map((block) => block.text.text)
+  const visible = lines.join('\n')
+  if (folded(visible) !== folded(fallback)) return
+  for (const line of lines) {
+    // Only literal user references and unlabelled HTTPS links can use angle
+    // brackets. A labelled link or a strike can conceal the actual request.
+    if (!line.trim() || /[\\~]/u.test(line)) return
+    const content = line.replace(visibleHttps, ' ')
+    if (/[<>]/u.test(content.replace(/<@[UW][A-Z0-9]{1,63}>/gu, ' '))) return
+  }
+  return visible
+}
+
 export function normalizeMention(body: unknown, identity: Identity): SlackMention | undefined {
   const parsed = mentionCallback.safeParse(body)
   if (!parsed.success || !authorized(parsed.data, identity, true)) return
-  const { event, event_id, is_ext_shared_channel } = parsed.data
+  const { event, event_id } = parsed.data
   const { teamId, appId, botUserId, ownerId } = identity
   const profile = event.bot_profile
   const bot = event.bot_id ?? profile?.id
   const fromBot = Boolean(bot || event.app_id)
   const teams = [
     event.team,
+    event.team_id,
     event.user_team,
     event.source_team,
     event.user_profile?.team,
     profile?.team_id,
+    ...(parsed.data.authorizations ?? []).map((authorization) => authorization.team_id),
   ]
   if (
     event.user === botUserId ||
@@ -299,25 +355,38 @@ export function normalizeMention(body: unknown, identity: Identity): SlackMentio
     return
 
   const tag = '<@' + botUserId + '>'
-  const at = event.text.indexOf(tag)
+  const sectionsText = event.blocks && matchingSections(event.blocks, event.text)
+  const source = sectionsText ?? event.text
+  const at = source.indexOf(tag)
   if (at === -1) return
-  const before = event.text.slice(0, at).trim()
-  const after = event.text.slice(at + tag.length).trim()
-  const text = [before, after]
+  const before = source.slice(0, at)
+  const after = source.slice(at + tag.length)
+  const lineBreak = sectionsText && (/\n\s*$/u.test(before) || /^\s*\n/u.test(after))
+  const text = [before.trim(), after.trim()]
     .filter(Boolean)
-    .join(' ')
+    .join(lineBreak ? '\n' : ' ')
     .replaceAll('&lt;', '<')
     .replaceAll('&gt;', '>')
     .replaceAll('&amp;', '&')
-  const format = event.blocks ? matchingText(event.blocks, event.text, botUserId) : 'plain'
+  const format = sectionsText
+    ? 'research'
+    : event.blocks
+      ? matchingRichText(event.blocks, event.text, botUserId)
+      : 'plain'
   const restricted =
-    is_ext_shared_channel ||
+    parsed.data.is_ext_shared_channel ||
+    parsed.data.is_shared_channel ||
     event.is_ext_shared_channel ||
+    event.is_shared_channel ||
+    event.is_share ||
     event.attachments?.length ||
     event.files?.length ||
     event.subtype === 'file_share' ||
+    source.lastIndexOf(tag) !== at ||
+    /\p{Cf}|&lt;@/u.test(source) ||
+    ((!event.blocks || sectionsText) && !unstyledPrefix(before)) ||
     /^\s*>/m.test(text) ||
-    text.includes('`')
+    (sectionsText ? stripSlackStatusMarkup(sectionsText) : text).includes('`')
   const name = fromBot
     ? profile?.name
     : event.user_profile?.display_name || event.user_profile?.name

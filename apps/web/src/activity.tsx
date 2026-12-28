@@ -20,6 +20,7 @@ import { Conversation } from './chat.tsx'
 import {
   boardStatus,
   channelName,
+  intentLabel,
   mentionStatus,
   mentionSubject,
   mentionText,
@@ -49,6 +50,18 @@ const time = new Intl.DateTimeFormat(undefined, {
   hour: 'numeric',
   minute: '2-digit',
 })
+
+function description(filter: (typeof filters)[number], state: Workspace) {
+  if (filter === 'Slack' && state.slackDecisions)
+    return state.slackWorkspaceReplies
+      ? 'Workspace replies are on. Piteser posts fixed replies and keeps Board work private.'
+      : 'Review Slack requests here. Manage workspace and sender rules in Automatic replies.'
+  if (filter === 'Slack' && state.slackAutoBoard)
+    return 'Piteser starts private Board research for actionable mentions. You approve any reply to those requests.'
+  return state.slackRequests
+    ? 'Your Slack mentions, direct messages and Telegram bot exchanges.'
+    : 'Your Slack and Telegram bot exchanges, separate from private chats.'
+}
 
 function quote(text: string) {
   // Bound the formatted excerpt, including the extra prefixes on blank lines.
@@ -177,6 +190,7 @@ export function Activity(props: Props) {
               item.text,
               mentionText(item),
               boardStatus(item),
+              item.intent && intentLabel[item.intent],
               item.reply,
               mentionStatus(item),
               item.research && researchTitle(item.research),
@@ -191,11 +205,7 @@ export function Activity(props: Props) {
     <section aria-label="Channel activity" className="reading-column flex min-h-0 flex-1 flex-col">
       <h1 className="pt-3 text-[28px] font-semibold tracking-[-.04em]">Activity</h1>
       <p className="mt-1 text-sm leading-relaxed text-muted-foreground">
-        {filter === 'Slack' && state.slackAutoBoard
-          ? 'Piteser starts private Board research for actionable mentions. You approve any reply to those requests.'
-          : state.slackRequests
-            ? 'Your Slack mentions, direct messages and Telegram bot exchanges.'
-            : 'Your Slack and Telegram bot exchanges, separate from private chats.'}
+        {description(filter, state)}
       </p>
       <div
         role="group"
@@ -222,6 +232,7 @@ export function Activity(props: Props) {
             onClick={() => manage(true)}
           >
             <SlidersHorizontal />
+            <span className="hidden min-[360px]:inline sm:hidden">Replies</span>
             <span className="hidden sm:inline">Automatic replies</span>
           </Button>
         )}
