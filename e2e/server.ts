@@ -258,8 +258,7 @@ agent.store.subscribe(({ type }) => {
 })
 // Reproduce chats from before automatic learning, including the original
 // owner command receipts. Going through agent.run would learn the facts now.
-const pastChats = process.env.PITESER_TEST_PAST_CHATS
-if (pastChats === 'sample' || pastChats === 'many') {
+function seedPastChats(pastChats: 'sample' | 'many') {
   const chats: Record<string, string[]> = {
     product: ['Harbor is our app.', 'What is shipping this week?'],
     details: ['Launch means a release notice.', 'I prefer concise replies.'],
@@ -297,6 +296,19 @@ if (pastChats === 'sample' || pastChats === 'many') {
         thread: { ...thread, running: false, turns },
       })
     }
+  }
+}
+const pastChats = process.env.PITESER_TEST_PAST_CHATS
+if (pastChats === 'sample' || pastChats === 'many') {
+  // The batch fixture commits 204 events before the server can listen. Keep
+  // every receipt, but skip per-commit disk flushes for this disposable seed.
+  const { db } = agent.store
+  const previous = Number(db.prepare('PRAGMA synchronous').get()!.synchronous)
+  db.exec('PRAGMA synchronous = OFF')
+  try {
+    seedPastChats(pastChats)
+  } finally {
+    db.exec('PRAGMA synchronous = ' + previous)
   }
 }
 // Mirror a direct message for each synthetic file destination, without ever
