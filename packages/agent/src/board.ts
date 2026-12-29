@@ -41,6 +41,7 @@ type Active = {
   id: string
   controller: AbortController
   automatic: boolean
+  maintainerAccess: ChatContext['maintainerAccess']
   request: (SlackRequest & { ownerId: string }) | undefined
   evidence?: AnswerEvidence
   workflow?: { questionId: string; target?: SlackVerificationTarget }
@@ -152,6 +153,16 @@ function context(post: Discussion, run: DiscussionRun, index: number, automatic:
         id: item.id,
         parentId: item.parentId,
         author: item.author?.name ?? 'Owner',
+        // The private coordinator can check both bases and the payment
+        // status even when a specialist omits them from their prose.
+        ...(!specialist && delegation && item.projectChecks?.some((c) => c.cup || c.github?.example)
+          ? {
+              hostChecks: item.projectChecks.map(({ cup, github }) => ({
+                cup,
+                policyExample: github?.example,
+              })),
+            }
+          : {}),
         // Only the selected engineer receives the approved files. Their
         // comments can quote source, so pass only host-computed test facts.
         body:
@@ -171,6 +182,7 @@ function context(post: Discussion, run: DiscussionRun, index: number, automatic:
       input.projectQuery = [post.title, post.body, ownerComment?.body].filter(Boolean).join('\n')
       input.allowAws =
         !automatic &&
+        !post.fromSlack &&
         !ownerComment &&
         !!project &&
         delegation.specialists.every((bot) => specialistProject(bot.id) === project)
@@ -517,16 +529,38 @@ export class DiscussionBoard {
         updatedAt: Date.now(),
       },
     })
+    // Freeze the audience before any model call. Public bot answers get only
+    // the separate primary-snapshot evidence, never a live connector.
+    const request =
+      post.fromSlack && plan.delegation && !plan.delegation.workspace
+        ? this.store.read('slackRequest', post.id.slice('brief-'.length))
+        : undefined
+    const team = plan.delegation?.specialists
+    const scope = this.projects?.scopes['cashmine-maintainer']
+    let maintainerAccess: ChatContext['maintainerAccess']
+    if (
+      !workflow &&
+      !plan.delegation?.workspace &&
+      team?.some((bot) => bot.id === 'cashmine-maintainer') &&
+      team.every((bot) => specialistProject(bot.id) === 'cashmine')
+    ) {
+      if (!post.fromSlack && session) maintainerAccess = 'paired'
+      else if (
+        post.fromSlack &&
+        request?.status === 'pending' &&
+        request.intent === 'investigate' &&
+        scope?.privateResearch &&
+        (scope.aws || scope.github) &&
+        (mentionId ? !request.agentQuestion : !request.deciding)
+      )
+        maintainerAccess = 'privateSlack'
+    }
     this.active.set(post.id, {
       id: run.id,
       controller: new AbortController(),
       automatic: !!mentionId,
-      // Keep the scope fixed if the owner sends or dismisses mid-run. The
-      // draft commit separately checks the latest request and its version.
-      request:
-        post.fromSlack && plan.delegation && !plan.delegation.workspace
-          ? this.store.read('slackRequest', post.id.slice('brief-'.length))
-          : undefined,
+      request,
+      maintainerAccess,
       ...(workflow ? { workflow } : {}),
     })
     try {
@@ -643,14 +677,37 @@ export class DiscussionBoard {
       signal.throwIfAborted()
       const { input, parentId, shared } = context(post, run, index, active.automatic)
       const { request } = active
-      const gitOnly = request?.status === 'pending' && request.intent === 'investigate'
-      if (gitOnly || (active.workflow && input.projectQuery)) input.allowAws = false
+      if (active.workflow && input.projectQuery) input.allowAws = false
+      if (input.bot?.id === 'cashmine-maintainer' && active.maintainerAccess) {
+        // Never start a live check for a dismissed or superseded request.
+        const latest = request && this.store.read('slackRequest', request.id)
+        if (active.maintainerAccess === 'paired') input.maintainerAccess = 'paired'
+        else if (latest?.status === 'pending' && latest.version === request?.version) {
+          // Directory labels belong in the human brief. They cannot select
+          // a live lookup, a reference number or an operational check.
+          const brief = privateBrief(latest)
+          if (brief) {
+            const comment =
+              run.parentId && post.comments.find((c) => c.id === run.parentId && !c.author)
+            input.projectQuery = [brief.current, brief.earlier, comment && comment.body]
+              .filter(Boolean)
+              .join('\n')
+            input.maintainerAccess = 'privateSlack'
+            input.allowAws = true
+          }
+        }
+      }
       const drafting =
         request?.status === 'pending' && researchReply(request) && !asksForSilence(request.text)
       if (drafting) {
         input.slackBrief = 'investigate'
         const model = run.delegation!.coordinator.model
-        if (active.automatic && request.agentQuestion && request.deciding) {
+        if (
+          active.automatic &&
+          request.agentQuestion &&
+          request.deciding &&
+          !active.maintainerAccess
+        ) {
           // Reuse one bounded snapshot for the whole run. Do not invoke the
           // private project reader, pass directory labels or mix teams.
           const team = run.delegation!.specialists
@@ -683,7 +740,7 @@ export class DiscussionBoard {
       if (input.bot) this.recipient(input.bot, input.boardRole === 'coordinator', post.project)
       if (
         !active.automatic &&
-        !gitOnly &&
+        !post.fromSlack &&
         !run.parentId &&
         index === 0 &&
         run.delegation &&

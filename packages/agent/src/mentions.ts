@@ -15,7 +15,7 @@ import {
 import { AgentError, Store } from './store.ts'
 import { MentionResearch, type ResearchSource } from './research.ts'
 import { canClassifySlack, privateBrief, privateFollowup } from './slack-decision.ts'
-import { asksForSilence } from './slack-draft.ts'
+import { asksForSilence, verificationQuestion } from './slack-draft.ts'
 import { agentQuestion } from './agent-answer.ts'
 import { SlackRouting } from './slack-routing.ts'
 import type { Models } from './index.ts'
@@ -77,6 +77,7 @@ export class SlackInbox {
   private readonly shutdown: AbortSignal
   private readonly research: MentionResearch
   private readonly delegate: Delegate
+  private readonly privateChecks: boolean
   private autoBoard = false
   private readonly models: Models | undefined
   private routing?: SlackRouting
@@ -90,7 +91,9 @@ export class SlackInbox {
     delegate: Delegate,
     source?: ResearchSource,
     models?: Models,
+    privateChecks = false,
   ) {
+    this.privateChecks = privateChecks
     this.models = models
     this.store = store
     this.shutdown = shutdown
@@ -367,7 +370,10 @@ export class SlackInbox {
     const autoKey = receipt('automatic', teamId, appId, channelId, threadTs)
     // Inline source references may be researched but never trigger a template.
     const inline = mention.researchOnly && stripSlackStatusMarkup(mention.text).includes('`')
-    const policy = this.workspace(account)
+    // Private verification must never inherit a workspace acknowledgment or a
+    // direct bot answer grant. Normal screening and classification still apply.
+    const privateChecks = this.privateChecks && verificationQuestion(mention.text)
+    const policy = privateChecks ? undefined : this.workspace(account)
     const ownerOnly =
       !!policy?.agentSince && sender === 'bot' && !followup && !agentQuestion(mention)
     const workspace = followup || inline || ownerOnly ? undefined : policy
@@ -377,7 +383,7 @@ export class SlackInbox {
         : undefined
     const { reply, ...decision } = triage(
       mention,
-      followup || ownerOnly ? undefined : this.ruleFor(account, mention),
+      followup || privateChecks || ownerOnly ? undefined : this.ruleFor(account, mention),
       this.store.has(autoKey),
       !!grant,
     )
@@ -399,7 +405,12 @@ export class SlackInbox {
         slackRequest.deciding = true
         slackRequest.reason = 'Checking the request privately.'
         this.store.commit(key, incoming, { type: 'slack.decision_requested', slackRequest })
-        this.routing.enqueue(mention, id, grant, this.agentGrant(account, mention))
+        this.routing.enqueue(
+          mention,
+          id,
+          grant,
+          privateChecks ? undefined : this.agentGrant(account, mention),
+        )
         return
       }
       const review = { type: 'slack.review_requested' as const, slackRequest }

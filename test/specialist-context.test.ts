@@ -352,3 +352,104 @@ test('AWS checks fail closed on invalid configuration, wrong identities, aborts 
   symlinkSync(config('other', { [cash]: profile }), path)
   assert.equal(specialistContext(dir).scopes[cash]?.aws, false)
 })
+
+test('only an opted-in CashMine Maintainer receives scoped production and GitHub evidence', async (t) => {
+  const { dir, repo, config } = fixture(t)
+  const file = 'cashmine-maintainer.json'
+  const first = repo('Cashmine-ai/cashmine', 'cashmine')
+  const instance = 'i-00000000000000000'
+  const settings = { github: true, aws: { ...profile, cupInstanceId: instance } }
+  const path = config(file, settings)
+  const query = 'Coinbase Cup payback rate? --target i-other'
+  const calls: string[][] = []
+  let lookups = 0
+  const context = () =>
+    specialistContext(
+      dir,
+      async (args) => {
+        calls.push(args)
+        if (args[0] === 'sts') return JSON.stringify(identity)
+        if (args[0] === 'ec2') return JSON.stringify([instance])
+        if (args[0] === 'cloudwatch') return JSON.stringify(['OK'])
+        throw Error('session failed with confidential output')
+      },
+      async () => {
+        lookups++
+        return {
+          repo: first.repo,
+          checkedAt: new Date().toISOString(),
+          status: 'ok',
+          items: [],
+          searchUnavailable: true,
+        }
+      },
+    )
+  assert.equal(context().scopes[maintainer]?.cup, undefined)
+  config('specialist-projects.json', [first])
+  const initial = context()
+  assert.deepEqual(initial.scopes[maintainer], {
+    repos: [first.repo],
+    github: true,
+    aws: true,
+    cup: true,
+    privateResearch: false,
+  })
+  await initial.read(maintainer, query, signal, false, undefined, 'privateSlack')
+  await initial.read(maintainer, query, signal, false)
+  await initial.read(cash, query, signal, true, undefined, 'paired')
+  await initial.read(fill, query, signal, true, undefined, 'paired')
+  await initial.forReply!(maintainer, query, signal)
+  assert.equal(calls.length, 0)
+  assert.equal(lookups, 0)
+  const checks: unknown[] = []
+  const data = await initial.read(maintainer, query, signal, true, (c) => checks.push(c), 'paired')
+  assert.equal(JSON.parse(data).github.status, 'ok')
+  assert.equal(JSON.parse(data).cup.status, 'unavailable')
+  assert.equal(JSON.parse(data).cup.stage, 'session')
+  assert.equal(lookups, 1)
+  assert.equal(calls.length, 3)
+  assert.doesNotMatch(JSON.stringify(calls), /i-other/)
+  assert.equal(checks.length, 1)
+  assert.match(JSON.stringify(checks), /searchUnavailable/)
+  assert.doesNotMatch(
+    data + JSON.stringify(checks),
+    /test-cash|test-user|i-0000|private-user|arn:|confidential/,
+  )
+  config(file, { ...settings, privateResearch: true })
+  await context().read(maintainer, query, signal, false, undefined, 'privateSlack')
+  assert.equal(lookups, 2)
+  assert.equal(calls.length, 6)
+  await context().read(maintainer, 'Coinbase API rate limits', signal, true, undefined, 'paired')
+  assert.equal(calls.length, 6)
+  const alarms = await context().read(
+    maintainer,
+    'AWS alarm counts',
+    signal,
+    true,
+    undefined,
+    'paired',
+  )
+  assert.equal(JSON.parse(alarms).aws.metricAlarms.OK, 1)
+  assert.equal(calls.length, 8)
+  const privateCounts = await context().read(
+    maintainer,
+    'CloudWatch counts',
+    signal,
+    true,
+    undefined,
+    'privateSlack',
+  )
+  assert.equal(JSON.parse(privateCounts).aws.metricAlarms.OK, 1)
+  config(file, settings)
+  await context().read(maintainer, 'AWS counts', signal, true, undefined, 'privateSlack')
+  await context().read(maintainer, 'AWS counts', signal, true)
+  assert.equal(calls.length, 10)
+  chmodSync(path, 0o644)
+  assert.equal(context().scopes[maintainer]?.aws, false)
+  chmodSync(path, 0o600)
+  config(file, { ...settings, aws: { ...profile, cupInstanceId: '--target something' } })
+  assert.equal(context().scopes[maintainer]?.aws, false)
+  rmSync(path)
+  symlinkSync(config('fake', settings), path)
+  assert.equal(context().scopes[maintainer]?.aws, false)
+})
