@@ -14,11 +14,13 @@ export function projectScope(state: Workspace, bot: Bot) {
 function slackAccess(state: Workspace) {
   if (!state.slack) return 'The Slack bot is off on this server.'
   if (!state.slackReplies) return 'Owner messages only. Channel mentions are off.'
-  const replies = state.slackWorkspaceReplies
-    ? 'Fixed workspace replies are on. Other channel replies require review.'
-    : 'Channel replies require review unless a sender rule applies.'
+  const replies = state.slackAgentReplies
+    ? 'Fixed replies and checked read-only answers to direct bot questions are on in joined internal channels.'
+    : state.slackWorkspaceReplies
+      ? 'Fixed workspace replies are on. Other channel replies require review.'
+      : 'Channel replies require review unless a sender rule applies.'
   const monitoring = state.slackMonitoring?.enabled
-    ? ' Monitors joined internal channels. Follow-ups and recovered mentions always require reply approval.'
+    ? ' Monitors joined internal channels. Indirect and recovered mentions always require reply approval.'
     : ''
   return 'Owner messages and mentions. ' + replies + monitoring + ' No workspace search.'
 }

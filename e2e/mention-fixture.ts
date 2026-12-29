@@ -39,6 +39,7 @@ export async function syntheticMentions(agent: Agent, directory: string) {
     {
       ...identity,
       ownerId: 'UOWNER',
+      confirmDirect: async () => true,
       async lookupLabel(id) {
         return directoryLabels.get(id)
       },

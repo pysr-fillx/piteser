@@ -309,6 +309,59 @@ function label(node: ts.Node | undefined) {
   return name && identifier(name) ? name : undefined
 }
 
+// Read bounded integer controls only. Do not expose example values, strings,
+// identifiers, or expressions used to calculate a default.
+function integerQuery(schema?: ts.Node): ApiRoute['query'] {
+  if (!schema) return
+  type Integer = NonNullable<ApiRoute['query']>['integers'][number]
+  const integers: Integer[] = []
+  let node = schema
+  for (
+    let i = 0;
+    i < 24 && ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression);
+    i++
+  ) {
+    const name = literal(node.arguments[0])
+    let value = node.arguments[1]
+    const method = node.expression.name.text
+    node = node.expression.expression
+    if (
+      method !== 'prop' ||
+      !name ||
+      !/^(?:days|hours|months|weeks|limit|offset|page|page_?size|count|interval|range|size)$/i.test(
+        name,
+      )
+    )
+      continue
+    const parameter: Integer = { name }
+    for (
+      let j = 0;
+      j < 8 &&
+      value &&
+      ts.isCallExpression(value) &&
+      ts.isPropertyAccessExpression(value.expression);
+      j++
+    ) {
+      const op = value.expression.name.text
+      const arg = value.arguments[0]
+      if (op === 'integer') {
+        integers.unshift(parameter)
+        break
+      }
+      if (
+        (op === 'minimum' || op === 'maximum' || op === 'default') &&
+        parameter[op] === undefined &&
+        arg &&
+        ts.isNumericLiteral(arg) &&
+        /^\d{1,6}$/.test(arg.text)
+      )
+        parameter[op] = Number(arg.text)
+      value = value.expression.expression
+    }
+  }
+  if (integers.length) return { at: location(schema), integers }
+}
+
 class Shapes {
   readonly project: Snapshot
   remaining = 240
@@ -508,6 +561,8 @@ class Shapes {
       })
     }
     const schema = await this.project.resolve(field(options, 'schema'))
+    const query = integerQuery(await this.project.resolve(field(schema, 'querystring')))
+    if (query) info.query = query
     const response = await this.project.resolve(field(schema, 'response'))
     const declared = await this.schema(field(response, /^2(?:\d\d|xx)$/i))
     const handlerNode = await this.project.resolve(handler)

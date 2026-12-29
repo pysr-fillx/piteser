@@ -247,6 +247,7 @@ export type Workspace = MessagingChannels & {
   slackAutoBoard?: boolean
   slackDecisions?: boolean
   slackWorkspaceReplies?: boolean
+  slackAgentReplies?: boolean
   slackWorkspaceVersion?: string
   slackMonitoring?: {
     enabled: boolean
@@ -263,7 +264,8 @@ export type Workspace = MessagingChannels & {
 export type ChatContext = {
   slackBrief?: 'readiness' | 'implement' | 'investigate'
   // Verified by the host for this Slack-originated research run only.
-  slackResearch?: { model: string; owner?: string }
+  slackResearch?: { model: string; owner?: string; direct?: true }
+  slackAnswerCheck?: true
   slackDecision?: true
   slackFollowup?: true
   attachments?: AttachmentContent[]

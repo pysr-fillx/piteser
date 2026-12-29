@@ -448,6 +448,31 @@ test('readiness stays an editable draft until workspace consent covers a new men
   expect(sent).toEqual([{ type: 'slack.workspace', enabled: true, expected: expect.any(String) }])
 })
 
+test('direct bot answers require a separate grant and turn off with workspace replies', async ({
+  page,
+  app,
+}) => {
+  await openSlackDecisions(page, app)
+  await button(page, 'Automatic replies').click()
+  await expect(button(page, 'Enable direct agent replies')).toHaveCount(0)
+  await button(page, 'Enable workspace replies').click()
+  const section = page.getByRole('region', { name: 'Direct replies to agents' })
+  await expect(section).toContainText('Changes, payouts, credentials and commitments')
+  expect((await state(page, app)).slackAgentReplies).toBe(false)
+  await page.setViewportSize({ width: 320, height: 568 })
+  await button(page, 'Enable direct agent replies').click()
+  await expect(button(page, 'Turn off direct agent replies')).toBeVisible()
+  expect(await section.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1)
+  expect((await state(page, app)).slackAgentReplies).toBe(true)
+  await button(page, 'Turn off direct agent replies').click()
+  await button(page, 'Enable direct agent replies').click()
+  await expect(button(page, 'Turn off direct agent replies')).toBeVisible()
+  await button(page, 'Turn off workspace replies').click()
+  await button(page, 'Enable workspace replies').click()
+  await expect(button(page, 'Enable direct agent replies')).toBeVisible()
+  expect((await state(page, app)).slackAgentReplies).toBe(false)
+})
+
 test('workspace replies acknowledge Board investigations and leave implementation private', async ({
   page,
   app,

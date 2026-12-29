@@ -170,13 +170,14 @@ test('API research follows registered plugins, response schemas and typed callba
       "  r.addHook('preHandler',r.authenticate)",
       "  r.get('/preferences',{schema:{response:{200: payload}}},async()=>({wrong:1}))",
       '  r.register(async account=>{',
-      "    account.get('/by/:id/balance-history', (req,reply)=>wrap(req,reply,()=>daily()))",
+      "    account.get('/by/:id/balance-history', {schema:{querystring:controls}}, (req,reply)=>wrap(req,reply,()=>daily()))",
       "    account.get('/portfolio',{preHandler:[account.enabled]},async()=>({data:{totalUsd:3}}))",
       "  },{prefix:'/accounts'})",
       "  r.route({url:'/watchlist',method:'GET',handler:async()=>({tickers:[]})})",
       "  r.get('/profile',{schema:{response:{200:S.object().prop('name',S.string()).prop('items',S.array().items(S.object().prop('qty',S.integer())))}}}, handler)",
       "  r.get('/news?private=value', handler)",
       '}',
+      "const controls=S.object().prop('days', S.integer().minimum(1).maximum(60).default(14)).prop('secret', S.integer().default(5111)).prop('limit', S.integer().default(computeValue())).prop('filter',S.string().default('unpublished'))",
     ].join('\n'),
     'backend/src/history.ts': 'export interface Point {date:string; balanceUsd:number}',
     'backend/src/schema.ts':
@@ -214,6 +215,10 @@ test('API research follows registered plugins, response schemas and typed callba
   assert.ok(api.gaps.withheldFiles && api.gaps.unresolved)
   const route = (name: string) => api.routes.find((r) => r.route === 'GET ' + name)!
   assert.match(route('/user/preferences').at, /routes.ts:9$/)
+  assert.deepEqual(route('/user/accounts/by/:id/balance-history').query, {
+    at: 'backend/src/routes.ts:18',
+    integers: [{ name: 'days', minimum: 1, maximum: 60, default: 14 }, { name: 'limit' }],
+  })
   assert.equal(route('/user/preferences').basis, 'response schema')
   assert.equal(route('/user/preferences').returns, '{ timeZone, updatedAt }')
   assert.equal(route('/user/profile').returns, '{ name, items: [{ qty }] }')

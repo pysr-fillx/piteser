@@ -25,6 +25,7 @@ import type { SpecialistContext } from './specialist-context.ts'
 import { preparePatch, type Report } from './prepare-patch.ts'
 import { checkSupport } from './files.ts'
 import { asksForSilence, draftReview, readDraft, researchReply } from './slack-draft.ts'
+import { answerEvidence, publicAnswer, type AnswerEvidence } from './agent-answer.ts'
 import { privateBrief, privateFollowup } from './slack-decision.ts'
 import { AgentError, type DomainEvent, type Store } from './store.ts'
 
@@ -33,6 +34,7 @@ type Active = {
   controller: AbortController
   automatic: boolean
   request: (SlackRequest & { ownerId: string }) | undefined
+  evidence?: AnswerEvidence
   verification?: SlackVerification | undefined
 }
 type Plan = Pick<DiscussionRun, 'participants' | 'rounds' | 'parentId' | 'delegation'>
@@ -164,7 +166,7 @@ function context(post: Discussion, run: DiscussionRun, index: number, automatic:
         delegation.specialists.every((bot) => specialistProject(bot.id) === project)
     }
   }
-  return { input, parentId }
+  return { input, parentId, shared }
 }
 
 export class DiscussionBoard {
@@ -370,8 +372,9 @@ export class DiscussionBoard {
     // Select from the request itself before falling back to the source channel.
     // A display name that happens to contain a project name has no routing power.
     const followup = privateFollowup(request)
-    const brief = followup ? privateBrief(request) : undefined
-    if (followup && !brief) throw new AgentError('Review this brief manually.', 422)
+    const screened = followup || request.agentQuestion
+    const brief = screened ? privateBrief(request) : undefined
+    if (screened && !brief) throw new AgentError('Review this brief manually.', 422)
     const subject = brief?.current ?? request.text.replace(slackUserTag, ' ').trim()
     const route =
       [subject, brief?.earlier].find((text) => text && projectRecipients(text).length) ??
@@ -481,6 +484,36 @@ export class DiscussionBoard {
     return { body: body.trim(), takeaway: boardTakeaway(body) }
   }
 
+  // A separate, stateless check sees the question, public answer and selected
+  // source facts only. A timeout, refusal or malformed verdict requires review.
+  private async checkAnswer(
+    input: ChatContext,
+    question: string,
+    reply: string,
+    evidence: AnswerEvidence,
+    signal: AbortSignal,
+  ) {
+    try {
+      const result = await this.report(
+        {
+          slackAnswerCheck: true,
+          selection: input.selection,
+          runId: randomUUID(),
+          threadId: randomUUID(),
+          history: [],
+          tasks: [],
+          memories: [],
+          prompt: JSON.stringify({ question, reply, evidence }),
+        },
+        AbortSignal.any([signal, AbortSignal.timeout(30000)]),
+      )
+      return result.body === 'SEND'
+    } catch {
+      signal.throwIfAborted()
+      return false
+    }
+  }
+
   // Only paired delegations can reach this point. Match the original brief
   // against the host policy before seeing a single word of model output.
   private async verifySlack(post: Discussion, run: DiscussionRun, signal: AbortSignal) {
@@ -536,7 +569,7 @@ export class DiscussionBoard {
         discussion: { ...post, run: { ...run, nextTurn: index + 1 } },
       })
       signal.throwIfAborted()
-      const { input, parentId } = context(post, run, index, active.automatic)
+      const { input, parentId, shared } = context(post, run, index, active.automatic)
       const { request } = active
       const gitOnly = request?.status === 'pending' && request.intent === 'investigate'
       if (gitOnly) input.allowAws = false
@@ -544,10 +577,29 @@ export class DiscussionBoard {
         request?.status === 'pending' && researchReply(request) && !asksForSilence(request.text)
       if (drafting) {
         input.slackBrief = 'investigate'
-        const owner = this.store.read('slackLabels', request.id)?.userLabels[request.ownerId]
-        input.slackResearch = {
-          model: run.delegation!.coordinator.model,
-          ...(owner ? { owner } : {}),
+        const model = run.delegation!.coordinator.model
+        if (active.automatic && request.agentQuestion && request.deciding) {
+          // Reuse one bounded snapshot for the whole run. Do not invoke the
+          // private project reader, pass directory labels or mix teams.
+          const team = run.delegation!.specialists
+          const first = team[0]!
+          const project = specialistProject(first.id)
+          if (!active.evidence) {
+            const single = project && team.every((b) => specialistProject(b.id) === project)
+            active.evidence = answerEvidence(
+              single ? await this.projects?.forReply?.(first.id, post.body, signal) : undefined,
+            )
+          }
+          delete input.projectQuery
+          input.slackResearch = { model, direct: true }
+          input.prompt = JSON.stringify({
+            question: post.body,
+            reports: shared.map((comment) => comment.body),
+            evidence: active.evidence,
+          })
+        } else {
+          const owner = this.store.read('slackLabels', request.id)?.userLabels[request.ownerId]
+          input.slackResearch = { model, ...(owner ? { owner } : {}) }
         }
       } else if (
         active.automatic &&
@@ -593,6 +645,13 @@ export class DiscussionBoard {
       signal.throwIfAborted()
       const draft =
         drafting && input.boardRole === 'coordinator' ? readDraft(output.body) : undefined
+      let checked = false
+      let suggestion = draft?.suggestion
+      if (active.evidence && suggestion) {
+        suggestion = publicAnswer(suggestion, active.evidence)
+        if (suggestion)
+          checked = await this.checkAnswer(input, post.body, suggestion, active.evidence, signal)
+      }
       const report = draft?.report ?? output
       // Owner votes and comments can arrive while the model is generating.
       const latest = this.store.read('discussion', id)
@@ -627,7 +686,7 @@ export class DiscussionBoard {
       if (done) {
         const review =
           draft && request
-            ? draftReview(this.store, request.id, request.version, draft.suggestion)
+            ? draftReview(this.store, request.id, request.version, suggestion, checked)
             : []
         this.store.commit(null, reply, { type: 'discussion.completed', discussion }, ...review)
         this.active.delete(id)

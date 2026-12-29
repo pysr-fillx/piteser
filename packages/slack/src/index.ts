@@ -172,10 +172,32 @@ export async function createSlackConnector(
   const identity = await checkInstallation(settings, fetchImpl)
   options.onFilePermissions?.(identity.files)
   const controller = new AbortController()
-  options.onHistory?.(slackHistory(settings, identity, fetchImpl, controller.signal))
-  options.onMentionTransport?.(
-    mentionTransport(settings, fetchImpl, controller.signal, identity.directory),
-  )
+  const history = slackHistory(settings, identity, fetchImpl, controller.signal)
+  options.onHistory?.(history)
+  options.onMentionTransport?.({
+    ...mentionTransport(settings, fetchImpl, controller.signal, identity.directory),
+    async confirmDirect(request) {
+      // Recheck membership, unshared status and the live, unedited tag before
+      // publishing findings. Names and a saved notification are insufficient.
+      const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(30000)])
+      const current = await history.replay(request, signal)
+      const folded = (s: string) => s.trim().replace(/\s+/gu, ' ')
+      return (
+        !signal.aborted &&
+        !!current &&
+        current.observed === 'direct' &&
+        current.researchOnly === true &&
+        current.sender === 'bot' &&
+        current.senderId === request.senderId &&
+        current.teamId === request.teamId &&
+        current.appId === request.appId &&
+        current.channelId === request.channelId &&
+        current.threadTs === request.threadTs &&
+        current.messageTs === request.messageTs &&
+        folded(current.text) === folded(request.text)
+      )
+    },
+  })
   const app = new App({
     token: settings.botToken,
     appToken: settings.appToken,

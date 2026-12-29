@@ -48,6 +48,11 @@ function screened(text: string) {
   const words = body
     .toLowerCase()
     .replace(/\s+/gu, ' ')
+    // Describes account coverage. A request for a key still fails screening.
+    .replace(
+      /\b(?:connected|linked) (?:with|by|via) (?:a |an )?read-only api keys?\b(?=,? or |\?)/gu,
+      'connected account',
+    )
     // Describing approval requirements or safe storage is not a request
     // for values. Leave every other occurrence in place for screening.
     .replace(

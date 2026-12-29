@@ -60,6 +60,8 @@ const time = new Intl.DateTimeFormat(undefined, {
 })
 
 function description(filter: (typeof filters)[number], state: Workspace) {
+  if (filter === 'Slack' && state.slackDecisions && state.slackAgentReplies)
+    return 'Piteser answers direct read-only bot questions in joined internal channels. Manage this in Automatic replies.'
   if (filter === 'Slack' && state.slackDecisions)
     return state.slackWorkspaceReplies
       ? 'Workspace replies are on. Piteser posts fixed replies and keeps Board work private.'

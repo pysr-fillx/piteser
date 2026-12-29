@@ -8,12 +8,18 @@ import type { Workspace } from '@piteser/core'
 import { loadWorkspaces } from './patch-workspaces.ts'
 import { isolatedCheck } from './isolated-check.ts'
 import type { PatchTools } from './prepare-patch.ts'
-import { safeSpecialistPath, searchProjects, type Project } from './project-search.ts'
+import {
+  safeSpecialistPath,
+  searchProjects,
+  type Project,
+  type SearchResult,
+} from './project-search.ts'
 import { readProjects } from './research.ts'
 
 export type SpecialistContext = {
   scopes: NonNullable<Workspace['specialistScopes']>
   patch?: PatchTools
+  forReply?: (botId: string, text: string, signal: AbortSignal) => Promise<SearchResult | undefined>
   read: (botId: string, text: string, signal: AbortSignal, allowAws?: boolean) => Promise<string>
 }
 
@@ -147,6 +153,13 @@ export function specialistContext(directory: string, aws: AwsCommand = cli): Spe
         },
       ]),
     ),
+    async forReply(botId, text, signal) {
+      const primary = access
+        .get(botId)
+        ?.projects.filter((p) => !p.ref?.startsWith('refs/piteser/reviewed/'))
+      if (!primary?.length) return
+      return searchProjects(text, primary, signal, 'specialist')
+    },
     async read(botId, text, signal, allowAws = true) {
       signal.throwIfAborted()
       const scope = access.get(botId)
