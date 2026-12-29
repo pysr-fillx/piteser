@@ -22,7 +22,7 @@ For an installed iPhone app, first open your **HTTPS** site in Safari. Open the 
 
 ## Your private briefing
 
-Home keeps a private composer beside the next decision. Tap **+** to attach files, pick a model or open more tools. The sidebar opens your projects, Board, workflows, schedules, timeline, agents, tools and private chats. Open **Settings** for updates and [per-device quiet hours and morning digests](docs/notifications.md).
+Home brings together decisions, unanswered questions, unread results and work in progress. Select a row to review it or start a private chat in the composer. Tap **+** to attach files, pick a model or open more tools. Use the sidebar to switch workspaces and find chats. Open **Settings** for updates and [per-device quiet hours and morning digests](docs/notifications.md).
 
 - **Inbox** ranks decisions and shows why each one needs you. Uncertain Slack deliveries stay first. Snooze an ordinary decision, check **Following up** for work in progress or open **Handled** for recent outcomes. **Review mention → Agent discussion** shows private findings. A Slack acknowledgment can leave an investigation waiting for review. [Review work, approvals and receipts](docs/review.md).
 - **Since you left** opens unread answers and Board results on any paired device. Reading a result leaves decisions open. Search the text of private chats from the sidebar, quote a match into the original chat, or queue one editable text follow-up during a reply. [Resume private work](docs/private-chats.md).

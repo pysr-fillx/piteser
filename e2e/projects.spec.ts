@@ -57,8 +57,16 @@ test('project chats isolate unsent drafts, rosters, approvals and tasks from Hom
   await button(page, 'Open sidebar').click()
   await button(page, 'Resume draft with Piteser · CashMine').click()
   await expect(field(page)).toHaveValue('Ask later about CashMine')
+  await field(page).evaluate((node: HTMLTextAreaElement) => node.setSelectionRange(4, 9))
   await page.setViewportSize({ width: 951, height: 669 })
+  // A remount on unfold can discard the first edit and send the old draft.
+  await expect(button(page, 'Close sidebar')).toBeVisible()
+  await expect(field(page)).toHaveJSProperty('selectionStart', 4)
+  await expect(field(page)).toHaveJSProperty('selectionEnd', 9)
   await send(page, 'Add a task: Check the CashMine brief')
+  await expect(page.getByRole('article').first()).toContainText(
+    'Add a task: Check the CashMine brief',
+  )
   await expect(button(page, 'Create task')).toBeVisible()
   await expect.poll(async () => (await state(page, app)).approvals[0]?.project).toBe('cashmine')
   await page.reload()

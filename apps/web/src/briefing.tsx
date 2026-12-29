@@ -36,6 +36,7 @@ import { Button, Menu, Panel } from '@piteser/ui'
 import { brief, itemTime, type BriefItem } from './brief.ts'
 import { BotAvatar } from './bots.tsx'
 import { AgentDiscussion } from './agent-discussion.tsx'
+import { Questions } from './workflows.tsx'
 import { MorningDigest } from './notification-preferences.tsx'
 import { OpenBoard } from './handoff.tsx'
 import {
@@ -66,7 +67,7 @@ export type ReviewProps = {
 
 type Props = ReviewProps &
   (
-    | { mode: 'home'; split: boolean; showAll: () => void }
+    | { mode: 'home'; split: boolean; showAll: () => void; results: ReactNode }
     | {
         mode: 'inbox'
         open: (key: Tool) => void
@@ -268,6 +269,7 @@ function reviewTitle(item: BriefItem) {
 function Decision({
   item,
   featured,
+  compact,
   review,
   discuss,
   dispatch,
@@ -277,6 +279,7 @@ function Decision({
   item: BriefItem
   review: () => void
   featured: boolean
+  compact: boolean
   record: InboxRecord | undefined
   enabled: boolean
 }) {
@@ -286,6 +289,24 @@ function Decision({
   const bot = item.kind === 'task' && item.value.work?.bot
   const followup = item.kind === 'mention' && followupLabel(item.value)
   const snippet = detail?.slice(0, 480).toWellFormed()
+  if (compact) {
+    return (
+      <button type="button" className="brief-work-row brief-next" onClick={review}>
+        <CircleAlert className="size-4 text-[var(--brand)]" />
+        <span className="min-w-0 flex-1">
+          <span className="block truncate text-sm font-medium">
+            {item.kind === 'task' ? title : snippet || title}
+          </span>
+          <span className="block truncate text-xs text-muted-foreground">
+            {project && projectNames[project] + ' · '}
+            {source} · {item.kind !== 'task' && title + ' · '}
+            {reason}
+          </span>
+        </span>
+        <ChevronRight className="size-4 text-muted-foreground" />
+      </button>
+    )
+  }
   return (
     <article className="brief-decision" aria-label={title} data-priority={priority(item, record)}>
       <button className="block w-full text-left" onClick={review}>
@@ -308,7 +329,7 @@ function Decision({
           <ChevronRight className="size-3.5" />
         </span>
         {item.kind === 'mention' ? (
-          <span className="flex flex-wrap items-center gap-x-2 gap-y-1 text-lg leading-tight font-semibold tracking-[-.032em]">
+          <span className="flex flex-wrap items-center gap-x-2 gap-y-1 text-base leading-tight font-semibold tracking-tight">
             <bdi className="max-w-full truncate">{senderName(item.value)}</bdi>
             <span className="shrink-0 rounded-full bg-secondary px-2 py-0.5 text-xs font-medium tracking-normal text-muted-foreground">
               {senderKind[item.value.sender]}
@@ -320,11 +341,11 @@ function Decision({
             )}
           </span>
         ) : (
-          <span className="line-clamp-2 text-lg leading-tight font-semibold tracking-[-.032em]">
+          <span className="line-clamp-2 text-base leading-tight font-semibold tracking-tight">
             {title}
           </span>
         )}
-        <span className="mt-1 line-clamp-2 text-[.9375rem] leading-snug">
+        <span className="mt-0.5 line-clamp-2 text-sm leading-snug">
           {snippet && item.kind === 'task' && item.value.work?.report ? (
             <Suspense fallback={snippet}>
               <Markdown text={snippet} preview />
@@ -339,7 +360,7 @@ function Decision({
           <AgentDiscussion id={'brief-' + item.value.id} />
         </div>
       )}
-      <div className="brief-actions mt-2 flex flex-wrap items-center gap-x-2">
+      <div className="brief-actions mt-1 flex flex-wrap items-center gap-x-1">
         <button className="brief-review" onClick={review}>
           <span>
             {item.kind === 'mention'
@@ -438,6 +459,7 @@ function WorkRow({
   show: () => void
 }) {
   const { owner, title } = workSummary(item)
+  const project = item.kind === 'mention' ? item.assignment?.project : item.value.project
   return (
     <button onClick={show} className="brief-work-row">
       {group === 'handled' && item.kind === 'mention' && item.value.assessment ? (
@@ -449,9 +471,10 @@ function WorkRow({
       )}
       <span className="min-w-0">
         <span className="block truncate text-xs text-muted-foreground">
+          {project && projectNames[project] + ' · '}
           {owner} · {group === 'snoozed' ? decision(item, record).reason : workLabel(item, graph)}
         </span>
-        <span className="mt-1 line-clamp-2 text-sm leading-snug font-medium">{title}</span>
+        <span className="line-clamp-2 text-sm leading-snug font-medium">{title}</span>
       </span>
     </button>
   )
@@ -496,8 +519,11 @@ export function Briefing(props: Props) {
   const selected = current && findItem(inbox, current)
   const sourceId = selected?.kind === 'approval' && selected.value.threadId
   const source = sourceId && state.threads.find((thread) => thread.id === sourceId)
-  const featured = props.mode === 'home'
-  const cards = featured ? (props.split ? [] : decisions.slice(0, 1)) : decisions
+  const home = props.mode === 'home' && !props.split
+  const cards = props.mode === 'inbox' ? decisions : home ? decisions.slice(0, 3) : []
+  const [more, expand] = useState(false)
+  const following = summary.following
+  const memoryCount = state.memoryConflicts?.length ?? 0
   return (
     <>
       {props.mode === 'inbox' && (
@@ -530,12 +556,12 @@ export function Briefing(props: Props) {
           </p>
         </details>
       )}
-      {featured && !cards.length ? null : (
-        <div className={featured ? 'py-3' : 'brief-decisions'}>
-          {featured && (
-            <div className="flex items-center gap-2 pt-1 text-sm">
-              <h2 className="text-2xl font-semibold tracking-tight">Needs you</h2>
-              {actionable > 1 && props.mode === 'home' && (
+      {(home ? actionable > 0 : cards.length > 0) && (
+        <div className="brief-decisions">
+          {home && (
+            <div className="flex min-h-11 items-center gap-2 text-sm">
+              <h2 className="text-xl font-semibold tracking-tight">Needs you</h2>
+              {actionable > 1 && (
                 <button
                   type="button"
                   className="ml-auto inline-flex min-h-11 items-center gap-1 px-2 text-sm font-medium text-[var(--brand)]"
@@ -546,11 +572,12 @@ export function Briefing(props: Props) {
               )}
             </div>
           )}
-          {cards.map((item) => (
+          {cards.map((item, index) => (
             <Decision
-              key={item.kind + item.value.id}
+              key={inboxKey(item)}
               item={item}
-              featured={featured}
+              featured={home}
+              compact={home && index > 0}
               dispatch={dispatch}
               enabled={!!state.inbox}
               record={summary.records.get(inboxKey(item))}
@@ -558,6 +585,56 @@ export function Briefing(props: Props) {
               discuss={discuss}
             />
           ))}
+          {home && <Questions state={state} dispatch={dispatch} />}
+          {home && memoryCount > 0 && (
+            <button
+              type="button"
+              className="brief-work-row brief-next text-sm font-medium"
+              onClick={props.showAll}
+            >
+              <ClipboardCheck className="size-4 text-[var(--brand)]" />
+              Review memory changes
+              <span className="ml-auto text-xs tabular-nums text-muted-foreground">
+                {memoryCount}
+              </span>
+              <ChevronRight className="size-4 text-muted-foreground" />
+            </button>
+          )}
+        </div>
+      )}
+      {home && (!!props.results || following.length > 0) && (
+        <div className="home-results">
+          {props.results}
+          {following.length > 0 && (
+            <section aria-label="Following up" className="min-w-0 py-1">
+              <h3 className="flex items-center gap-2 px-1 pb-1">
+                Following up
+                <span className="rounded-full bg-indigo-500/10 px-2 py-0.5 text-xs text-indigo-700 tabular-nums dark:text-indigo-300">
+                  {following.length}
+                </span>
+              </h3>
+              {(more ? following : following.slice(0, 5)).map((item) => (
+                <WorkRow
+                  key={inboxKey(item)}
+                  item={item}
+                  group="following"
+                  graph={graph}
+                  record={summary.records.get(inboxKey(item))}
+                  show={() => choose(item)}
+                />
+              ))}
+              {following.length > 5 && (
+                <Button
+                  variant="ghost"
+                  className="min-h-11 px-2 text-sm"
+                  aria-expanded={more}
+                  onClick={() => expand(!more)}
+                >
+                  {more ? 'Show fewer' : 'Show all ' + following.length + ' items'}
+                </Button>
+              )}
+            </section>
+          )}
         </div>
       )}
       {props.mode === 'inbox' && (

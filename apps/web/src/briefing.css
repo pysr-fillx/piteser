@@ -11,19 +11,15 @@
 }
 .brief-decision {
   letter-spacing: -0.012em;
-  border: 1px solid var(--line);
-  border-radius: 18px;
-  background: var(--surface);
-  padding: 4px 14px 10px;
+  padding: 3px 4px 4px;
   min-width: 0;
 }
 .brief-decisions {
   display: grid;
-  gap: 10px;
-  padding-bottom: 14px;
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
 }
 .brief-ranking {
-  padding-block: 5px;
   color: var(--muted);
   font-size: 0.8125rem;
 }
@@ -42,8 +38,8 @@
   line-height: 1.5;
 }
 .brief-reason {
-  border-radius: 8px;
-  padding: 3px 7px;
+  border-radius: 5px;
+  padding: 2px 6px;
   background: var(--brand-surface);
   color: var(--brand);
   font-size: 0.74rem;
@@ -54,8 +50,31 @@
   background: color-mix(in srgb, var(--destructive) 9%, transparent);
   color: var(--destructive);
 }
+:is(.brief-decisions, .inbox-content) > .workflow-questions {
+  border: 0;
+  background: transparent;
+  border-radius: 0;
+  padding-inline: 0;
+}
+:is(.brief-decisions, .inbox-content) > .workflow-questions > button {
+  gap: 9px;
+  padding: 8px 4px;
+  min-height: 44px;
+}
+:is(.brief-decisions, .inbox-content) > .workflow-questions > button > span > span {
+  margin-block: 1px;
+}
 .brief-stage .brief-decision {
-  margin-top: 10px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  border-radius: 12px;
+  padding-inline: 12px;
+}
+.inbox-content .brief-decision + .brief-decision,
+.inbox-content > .brief-decisions + .workflow-questions,
+.brief-stage .brief-next + :is(.brief-next, .workflow-questions),
+.brief-stage .workflow-questions + .brief-next {
+  border-top: 1px solid var(--line);
 }
 .brief-source,
 .brief-work-row,
@@ -71,6 +90,7 @@
   flex: none;
 }
 .brief-source {
+  min-height: 32px;
   gap: 6px;
   color: var(--muted);
   font-size: 0.8125rem;
@@ -80,14 +100,14 @@ button:hover > .brief-source {
 }
 .brief-review {
   min-height: 44px;
-  border-radius: 24px;
+  border-radius: 9px;
 }
 .brief-review > span {
   display: flex;
   align-items: center;
   gap: 7px;
-  border-radius: 24px;
-  padding: 9px 15px;
+  border-radius: 9px;
+  padding: 7px 11px;
   font-weight: 550;
   font-size: 0.84375rem;
   line-height: 1.4;
@@ -98,13 +118,16 @@ button:hover > .brief-source {
   opacity: 0.88;
 }
 .brief-group-title {
-  padding-block: 10px;
+  padding-block: 6px;
   font-size: 0.875rem;
   font-weight: 500;
 }
 .brief-work-row {
   align-items: flex-start;
-  padding: 10px 2px;
+  padding: 6px 4px;
+}
+.brief-work-row.brief-next {
+  align-items: center;
 }
 .brief-work-row:hover,
 .brief-group-title:hover {

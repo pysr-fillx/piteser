@@ -330,7 +330,7 @@ function Progress({
     setBusy(false)
   }
   return (
-    <div className="flex items-center gap-3 rounded-2xl bg-secondary p-3">
+    <div className="flex min-w-0 flex-1 items-center gap-2">
       {live && (
         <Person
           id={member?.id ?? participantId(next, bots)}
@@ -409,25 +409,27 @@ function Comments({
             <article
               id={comment.boardRole === 'coordinator' ? 'summary-' + comment.runId : undefined}
               tabIndex={comment.boardRole === 'coordinator' ? -1 : undefined}
-              className="space-y-2 py-3"
+              className="space-y-1.5 py-2.5"
               aria-label={'Comment by ' + (comment.author?.name ?? 'you')}
             >
-              {comment.boardRole && (
-                <div className="text-xs font-medium text-indigo-700 dark:text-indigo-300">
-                  {comment.boardRole === 'coordinator' ? 'Summary' : 'Specialist report'}
-                </div>
-              )}
-              <Byline
-                agentId={
-                  comment.author &&
-                  participantId(
-                    comment.author,
-                    comment.runId === post.run?.id ? participants : bots,
-                  )
-                }
-                at={comment.createdAt}
-                author={comment.author}
-              />
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                <Byline
+                  agentId={
+                    comment.author &&
+                    participantId(
+                      comment.author,
+                      comment.runId === post.run?.id ? participants : bots,
+                    )
+                  }
+                  at={comment.createdAt}
+                  author={comment.author}
+                />
+                {comment.boardRole && (
+                  <div className="text-xs font-medium text-indigo-700 dark:text-indigo-300">
+                    {comment.boardRole === 'coordinator' ? 'Summary' : 'Specialist report'}
+                  </div>
+                )}
+              </div>
               <div
                 data-result={comment.id}
                 tabIndex={-1}
@@ -532,19 +534,14 @@ function Detail({
   }
   return (
     <>
-      <header className="board-column flex shrink-0 items-center justify-between py-2">
-        <Button
-          variant="ghost"
-          className="-ml-2 rounded-full"
-          aria-label="Back to Board"
-          onClick={back}
-        >
+      <header className="board-column flex shrink-0 items-center justify-between py-1">
+        <Button variant="ghost" className="rounded-lg" aria-label="Back to Board" onClick={back}>
           <ArrowLeft />
           Board
         </Button>
         {post?.body && (
           <Button
-            className="ml-auto mr-2 h-11 rounded-full"
+            className="board-delegate ml-auto mr-2 h-11 rounded-lg"
             disabled={post.running}
             onClick={() => act({ kind: 'delegate' })}
           >
@@ -556,7 +553,7 @@ function Detail({
           size="icon"
           variant="ghost"
           aria-label="Delete post"
-          className="-mr-2 text-muted-foreground"
+          className="text-muted-foreground"
           disabled={!post || post.running}
           onClick={() => act({ kind: 'delete' })}
         >
@@ -565,8 +562,8 @@ function Detail({
       </header>
       {post && display ? (
         <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain" ref={pane}>
-          <div className="board-column pb-8">
-            <article className="space-y-3 pt-2 pb-4">
+          <div className="board-column board-discussion pb-6">
+            <article className="space-y-1.5 pt-2 pb-2">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <Byline at={post.createdAt} fromSlack={post.fromSlack} />
                 {post.project && (
@@ -608,16 +605,18 @@ function Detail({
               </div>
             </article>
             {post.run && (
-              <Progress
-                run={post.run}
-                bots={state.bots}
-                id={post.id}
-                dispatch={dispatch}
-                again={continueRun}
-              />
+              <div className="board-progress">
+                <Progress
+                  run={post.run}
+                  bots={state.bots}
+                  id={post.id}
+                  dispatch={dispatch}
+                  again={continueRun}
+                />
+                <SaveWorkflow state={state} dispatch={dispatch} post={post} />
+              </div>
             )}
-            <SaveWorkflow state={state} dispatch={dispatch} post={post} />
-            <h2 className="mt-5 border-t pt-5 pb-1 text-base font-semibold">
+            <h2 className="mt-3 border-t pt-3 text-base font-semibold">
               Comments{' '}
               <span className="ml-1 text-sm font-medium text-muted-foreground">
                 {post.commentCount}
@@ -735,7 +734,7 @@ export function Board({
         />
       ) : (
         <>
-          <header className="board-column board-header flex shrink-0 items-center gap-2 pt-4 pb-3">
+          <header className="board-column board-header flex shrink-0 items-center gap-2 pt-2 pb-1">
             <h1 className="flex items-center gap-2 text-2xl font-semibold tracking-tight">
               Board <LockKeyhole aria-label="Private" className="size-4 text-muted-foreground" />
             </h1>
@@ -752,19 +751,36 @@ export function Board({
               Delegate
             </Button>
           </header>
-          {state.projects && (
-            <div className="board-column board-scope">
-              <ProjectFilter
-                value={project}
-                change={changeProject}
-                label="Filter Board by project"
-              />
-              {project && <span>New posts will open in {projectNames[project]}.</span>}
-            </div>
-          )}
+          <div className="board-column board-scope">
+            {posts.length > 0 && (
+              <div className="board-sort flex shrink-0 gap-1" role="group" aria-label="Sort posts">
+                {orders.map((item) => (
+                  <button
+                    key={item.label}
+                    className="flex h-11 min-w-0 items-center justify-center gap-1.5 border-b-2 border-transparent px-3 text-sm font-medium text-muted-foreground hover:text-foreground aria-pressed:border-foreground aria-pressed:text-foreground"
+                    aria-pressed={item === order}
+                    onClick={() => sort(item)}
+                  >
+                    <item.icon className="size-4" />
+                    {item.label}
+                  </button>
+                ))}
+              </div>
+            )}
+            {state.projects && (
+              <>
+                <ProjectFilter
+                  value={project}
+                  change={changeProject}
+                  label="Filter Board by project"
+                />
+                {project && <span>New posts will open in {projectNames[project]}.</span>}
+              </>
+            )}
+          </div>
           {!posts.length ? (
-            <div className="flex min-h-0 flex-1 flex-col items-center justify-center overflow-y-auto px-6 pb-10 text-center">
-              <div className="mb-4 flex items-center -space-x-2" aria-hidden="true">
+            <div className="board-column flex min-h-0 flex-col items-center overflow-y-auto px-3 py-8 text-center">
+              <div className="mb-2 flex items-center -space-x-2" aria-hidden="true">
                 <Person id="planner" name="Planner" size="size-10" />
                 <Person id="reviewer" name="Reviewer" size="size-14" />
                 <Person name="Builder" size="size-10" />
@@ -783,29 +799,12 @@ export function Board({
               </Button>
             </div>
           ) : (
-            <>
-              <div
-                className="board-column flex shrink-0 gap-1 border-b"
-                role="group"
-                aria-label="Sort posts"
-              >
-                {orders.map((item) => (
-                  <button
-                    key={item.label}
-                    className="flex h-11 min-w-0 items-center justify-center gap-1.5 border-b-2 border-transparent px-3 text-sm font-medium text-muted-foreground hover:text-foreground aria-pressed:border-foreground aria-pressed:text-foreground"
-                    aria-pressed={item === order}
-                    onClick={() => sort(item)}
-                  >
-                    <item.icon className="size-4" />
-                    {item.label}
-                  </button>
-                ))}
-              </div>
-              <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
-                <div className="board-column divide-y pb-8">
-                  {posts.toSorted(order.compare).map((post) => (
-                    <article key={post.id} className="py-5" aria-label={post.title}>
-                      <div className="mb-2 flex items-center justify-between gap-2">
+            <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
+              <div className="board-column divide-y pb-6">
+                {posts.toSorted(order.compare).map((post) => (
+                  <article key={post.id} className="board-row" aria-label={post.title}>
+                    <div className="min-w-0">
+                      <div className="mb-1 flex flex-wrap items-center gap-x-3 gap-y-1">
                         <Byline at={post.createdAt} fromSlack={post.fromSlack} />
                         {discussionProject(post) && (
                           <span className="text-xs text-[var(--brand)]">
@@ -821,29 +820,32 @@ export function Board({
                       </div>
                       <h2>
                         <button
-                          className="block w-full text-left text-lg leading-snug font-semibold tracking-tight hover:underline"
+                          aria-label={post.title}
+                          className="group flex min-h-11 w-full flex-col justify-center gap-0.5 text-left"
                           onClick={() => select(post.id)}
                         >
-                          {post.title}
+                          <span className="text-base leading-snug font-semibold tracking-tight group-hover:underline">
+                            {post.title}
+                          </span>
+                          {!(post.fromSlack && post.preview === post.title) && (
+                            <span className="line-clamp-2 text-sm text-muted-foreground">
+                              {post.preview}
+                            </span>
+                          )}
                         </button>
                       </h2>
-                      {!(post.fromSlack && post.preview === post.title) && (
-                        <p className="mt-1 line-clamp-3 text-[15px] leading-relaxed text-muted-foreground">
-                          {post.preview}
-                        </p>
-                      )}
-                      <div className="board-actions mt-3">
-                        <Votes post={post} dispatch={dispatch} />
-                        <Button variant="secondary" onClick={() => select(post.id)}>
-                          <MessageCircle />
-                          {post.commentCount} {post.commentCount === 1 ? 'comment' : 'comments'}
-                        </Button>
-                      </div>
-                    </article>
-                  ))}
-                </div>
+                    </div>
+                    <div className="board-actions">
+                      <Votes post={post} dispatch={dispatch} />
+                      <Button variant="secondary" onClick={() => select(post.id)}>
+                        <MessageCircle />
+                        {post.commentCount} {post.commentCount === 1 ? 'comment' : 'comments'}
+                      </Button>
+                    </div>
+                  </article>
+                ))}
               </div>
-            </>
+            </div>
           )}
           {writing === 'post' && (
             <Write

@@ -337,7 +337,7 @@ export function Sidebar({
           />
         )}
         {empty ? (
-          <p className="px-2 py-4 text-sm leading-relaxed text-muted-foreground">
+          <p className="px-2 py-2 text-sm text-muted-foreground">
             Your conversations will appear here.
           </p>
         ) : (
@@ -355,12 +355,12 @@ export function Sidebar({
         {results.map(({ bot: b, project, key, value, title }) => (
           <button
             key={key}
-            className="flex w-full items-center gap-3 rounded-2xl px-2 py-3 text-left hover:bg-accent"
+            className="flex w-full items-center gap-2 rounded-lg px-2 py-2 text-left hover:bg-accent"
             onClick={() => begin(b.id, project)}
             aria-label={'Resume draft with ' + title}
           >
             <span className="relative shrink-0">
-              <BotAvatar id={b.id} name={b.name} className="size-[44px]" />
+              <BotAvatar id={b.id} name={b.name} className="room-avatar" />
               <Pencil className="absolute -right-1 -bottom-1 size-[17px] rounded-full bg-background p-0.5" />
             </span>
             <span className="min-w-0">
@@ -373,7 +373,7 @@ export function Sidebar({
           ({ label, items }) =>
             items.length > 0 && (
               <section key={label} aria-label={label}>
-                <h3 className="section-label flex items-center gap-1 px-2 pt-3 pb-1">
+                <h3 className="section-label flex items-center gap-1 px-2 pt-1.5 pb-0.5">
                   {label === 'Pinned' && <Pin className="size-3.5" />}
                   {label}
                 </h3>
@@ -384,13 +384,13 @@ export function Sidebar({
                     <div
                       key={room.id}
                       className={cn(
-                        'flex items-center rounded-2xl hover:bg-accent',
+                        'flex items-center rounded-lg hover:bg-accent',
                         selected && 'bg-accent',
                       )}
                     >
                       <button
                         type="button"
-                        className="flex min-w-0 flex-1 items-center gap-2.5 rounded-2xl py-3 pl-2 text-left"
+                        className="flex min-w-0 flex-1 items-center gap-2 rounded-lg py-2 pl-1.5 text-left"
                         onClick={() => {
                           set('')
                           select(room.id)

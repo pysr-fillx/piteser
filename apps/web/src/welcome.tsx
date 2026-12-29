@@ -207,11 +207,11 @@ export function Pair({ onPaired }: { onPaired: () => void }) {
     <Welcome>
       <Horizon />
       <h1>Welcome to Piteser</h1>
-      <p className="mt-3 text-[15px] leading-relaxed text-muted-foreground">
+      <p className="mt-2 text-sm text-muted-foreground">
         Pair this device with your personal agent.
       </p>
       <form
-        className="mt-8 space-y-4 text-left"
+        className="mt-5 space-y-3 text-left"
         onSubmit={(event) => {
           event.preventDefault()
           void submit()
@@ -223,7 +223,7 @@ export function Pair({ onPaired }: { onPaired: () => void }) {
           </label>
           <input
             id="code"
-            className="field h-[54px] text-center font-mono text-xl tracking-wider uppercase placeholder:text-muted-foreground/60"
+            className="field h-12 text-center font-mono text-xl tracking-wider uppercase placeholder:text-muted-foreground/60"
             autoComplete="one-time-code"
             autoCapitalize="characters"
             autoCorrect="off"
@@ -246,9 +246,9 @@ export function Pair({ onPaired }: { onPaired: () => void }) {
           )}
         </Button>
       </form>
-      <div className="my-6 rounded-2xl bg-secondary/80 p-4 text-left text-sm leading-relaxed">
+      <div className="my-4 border-t pt-3 text-left text-sm">
         <p className="mb-2 text-muted-foreground">In the Piteser folder on your computer, run</p>
-        <div className="flex items-center justify-between rounded-xl border bg-background pl-3">
+        <div className="flex items-center justify-between rounded-lg bg-secondary pl-3">
           <code>npm run pair</code>
           <Button
             size="icon"

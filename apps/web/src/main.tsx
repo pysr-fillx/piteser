@@ -312,7 +312,6 @@ function Desk({
   paused: boolean
 }) {
   const compact = useMedia('(max-width: 759px)')
-  const inlineComposer = useMedia('(min-width: 550px)')
   const [collapsed, collapse] = useState(false)
   const [initial] = useState(() => restore(state))
   const [view, setView] = useState<View>(initial.view)
@@ -325,7 +324,7 @@ function Desk({
   const sidebar = compact ? drawer : !collapsed && !inbox
   const showMain = !compact || (!drawer && !inbox)
   const chat = showMain && (view === privateView || split)
-  const { decisions, actionable } = useBrief(state)
+  const { following, actionable } = useBrief(state)
   const unread = unreadResults(state)
   const [focus, setFocus] = useState<InboxFocus>()
   const [inboxProject, filterInbox] = useState<ProjectKey>()
@@ -1089,7 +1088,7 @@ function Desk({
               />
             ) : briefing ? (
               <Home
-                decisions={decisions.length}
+                following={following.length}
                 pending={actionable}
                 unread={unread.length}
                 resume={openResult}
@@ -1136,7 +1135,6 @@ function Desk({
                       Connect a model on your server to start chatting. Tasks and memory are ready.
                     </p>
                   )}
-                  {inlineComposer && <div className="mt-7 w-full">{composer}</div>}
                   {project ? (
                     <div className="suggestions home-actions">
                       <button type="button" onClick={() => section('projects', project)}>
@@ -1153,9 +1151,8 @@ function Desk({
                     <Suggestions open={open} />
                   )}
                 </div>
-                {!inlineComposer && (
-                  <div className="composer-wrap reading-column mx-auto">{composer}</div>
-                )}
+                {/* Keep the live textarea and selection intact across folding and rotation. */}
+                <div className="composer-wrap reading-column mx-auto">{composer}</div>
               </div>
             ) : (
               <>

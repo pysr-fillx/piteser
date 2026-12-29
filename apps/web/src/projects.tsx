@@ -18,6 +18,7 @@ import {
   type LucideIcon,
 } from 'lucide-react'
 import {
+  activeRuns,
   botLabel,
   describeAction,
   projectKey,
@@ -83,7 +84,7 @@ function Settings({
   return (
     <Panel title={projectNames[project] + ' settings'} close={close}>
       <form
-        className="space-y-5"
+        className="space-y-3"
         onSubmit={(e) => {
           e.preventDefault()
           void save()
@@ -183,7 +184,7 @@ function AddTask({
   return (
     <Panel title={'Add a task to ' + projectNames[project]} close={close}>
       <form
-        className="space-y-4"
+        className="space-y-3"
         onSubmit={(e) => {
           e.preventDefault()
           void save()
@@ -238,54 +239,61 @@ function ProjectTile({ id, state, open }: { id: ProjectKey; state: Workspace; op
   const scope = projectWork(state, id)
   const { decisions } = useBrief(scope)
   const pending = decisions.length + (scope.questions?.length ?? 0)
+  const running = activeRuns(scope)
+  const unread = scope.unread?.length ?? 0
   const brief = state.projects?.find((p) => p.id === id)?.brief
   const team = projectMembers(id, state.bots, state.projects)
   const jobs = scope.workflows?.length ?? 0
   const tasks = scope.tasks.filter((t) => !t.done).length
   const discussions = scope.discussions.length
   const highlights = [
+    running && count(running, 'active run'),
     tasks && count(tasks, 'open task'),
+    scope.threads.length && count(scope.threads.length, 'chat'),
     discussions && count(discussions, 'discussion'),
     jobs && count(jobs, 'workflow'),
   ].filter(Boolean)
+  const summary = highlights.length
+    ? highlights.join(' · ')
+    : brief
+      ? 'No open work'
+      : 'Start a chat or add a brief'
+  const status = [pending && pending + ' to review', unread && unread + ' unread']
+    .filter(Boolean)
+    .join(' · ')
   return (
     <button
       data-project={id}
       className="project-tile"
       onClick={open}
       aria-label={'Open ' + projectNames[id]}
+      aria-description={[status, summary, count(team.length, 'agent')].filter(Boolean).join('. ')}
     >
-      <span className="flex items-center gap-3">
-        <span className="project-icon">
-          <FolderKanban />
-        </span>
-        <strong>{projectNames[id]}</strong>
-        <ArrowUpRight className="ml-auto size-5 text-muted-foreground" />
+      <span className="project-icon">
+        <FolderKanban />
       </span>
-      {brief && (
-        <span className="line-clamp-2 text-sm leading-relaxed text-muted-foreground">{brief}</span>
-      )}
-      <span className="flex flex-wrap items-center gap-2 text-[13px] text-muted-foreground">
+      <span className="min-w-0">
+        <span className="flex flex-wrap items-center gap-x-3 gap-y-1">
+          <strong>{projectNames[id]}</strong>
+          {status && <span className="project-flag">{status}</span>}
+        </span>
+        {brief && <span className="mt-1 line-clamp-2 text-sm text-muted-foreground">{brief}</span>}
+        <span className="project-summary">{summary}</span>
+      </span>
+      <span className="project-members">
         <span aria-hidden className="flex -space-x-1.5">
           {team.slice(0, 4).map((bot) => (
             <BotAvatar
               key={bot.id}
               id={bot.id}
               name={bot.name}
-              className="size-6 ring-2 ring-[var(--surface)]"
+              className="size-6 ring-2 ring-[var(--background)]"
             />
           ))}
         </span>
         {count(team.length, 'agent')}
-        {pending > 0 && <span className="project-flag">{pending} to review</span>}
       </span>
-      <span className="project-summary">
-        {highlights.length
-          ? highlights.join(' · ')
-          : scope.threads.length
-            ? count(scope.threads.length, 'chat')
-            : 'Start a chat or add a brief'}
-      </span>
+      <ChevronRight className="size-4 text-muted-foreground" />
     </button>
   )
 }
@@ -307,7 +315,7 @@ function Row({
       <span className="min-w-0 flex-1">
         <span className="line-clamp-2 font-medium">{title}</span>
         {detail && (
-          <span className="mt-0.5 block truncate text-xs text-muted-foreground">{detail}</span>
+          <span className="mt-0.5 line-clamp-2 text-xs text-muted-foreground">{detail}</span>
         )}
       </span>
       <ChevronRight />
@@ -369,7 +377,6 @@ export function Projects({
         <div className="page-content">
           <header className="page-heading">
             <h1>Projects</h1>
-            <p>Open a project to see its team, private chats and work in progress.</p>
           </header>
           <div className="project-grid">
             {projectKey.options.map((id) => (
@@ -403,17 +410,23 @@ export function Projects({
   return (
     <section className="workspace-page" aria-label={name + ' project'} data-project={project}>
       <div className="page-content">
-        <header className="page-heading">
-          <h1 className="flex items-center gap-3">
+        <header className="page-heading project-heading">
+          <h1 className="flex items-center gap-2">
             <span className="project-icon">
               <FolderKanban />
             </span>
             {name}
           </h1>
           <div className="flex flex-wrap gap-2">
-            <Button variant="outline" className="h-11" onClick={() => show('settings')}>
+            <Button
+              variant="outline"
+              className="h-11"
+              aria-label="Project settings"
+              title="Project settings"
+              onClick={() => show('settings')}
+            >
               <Settings2 />
-              Project settings
+              <span className="project-settings-label">Project settings</span>
             </Button>
             <Button className="h-11" onClick={() => begin(coordinator, project)}>
               <SquarePen />
@@ -425,189 +438,197 @@ export function Projects({
           <span className="mb-1 flex items-center gap-2 text-sm font-semibold">
             Project brief <Pencil className="size-3.5" />
           </span>
-          <span className="line-clamp-4 text-sm leading-relaxed whitespace-pre-wrap">
+          <span className="line-clamp-4 text-sm whitespace-pre-wrap">
             {profile?.brief || 'Add goals and terminology for this project’s chats.'}
           </span>
-          <span className="mt-2 block text-xs text-muted-foreground">
+          <span className="mt-1 block text-xs text-muted-foreground">
             Personal memory is off in project chats. Agent access comes from your host.
           </span>
         </button>
-        {!!pending && (
-          <Group
-            title="Needs you"
-            action={
-              <button onClick={() => review(project)}>
-                Project inbox <ArrowUpRight />
-              </button>
-            }
-          >
-            {questions.map((q) => (
+        <div className="project-layout">
+          <div>
+            {!!pending && (
+              <Group
+                title="Needs you"
+                action={
+                  <button onClick={() => review(project)}>
+                    Project inbox <ArrowUpRight />
+                  </button>
+                }
+              >
+                {questions.map((q) => (
+                  <Row
+                    key={q.id}
+                    icon={Inbox}
+                    title={q.workflow.title}
+                    detail="Review brief or answer questions"
+                    open={() => review(project)}
+                  />
+                ))}
+                {decisions.map((item) => (
+                  <Row
+                    key={item.kind + item.value.id}
+                    icon={Inbox}
+                    title={decisionTitle(item)}
+                    detail={
+                      item.kind === 'mention'
+                        ? 'Slack'
+                        : item.kind === 'task'
+                          ? 'Task report'
+                          : 'Approval'
+                    }
+                    open={() => review(project, { kind: item.kind, id: item.value.id })}
+                  />
+                ))}
+              </Group>
+            )}
+            {delivery && (
+              <Group title="Last verified Slack delivery">
+                <Row
+                  icon={CheckCircle2}
+                  title={delivery.title}
+                  detail={'Posted ' + delivery.date + ' · View the original receipt'}
+                  open={() => openBoard(delivery.id, delivery.entryId)}
+                />
+              </Group>
+            )}
+            <Group
+              title="Project tasks"
+              action={
+                <button onClick={() => show('task')}>
+                  <Plus /> Add task
+                </button>
+              }
+            >
+              {!tasks.length && (
+                <p>Keep tasks here to include them in {name} chats with Piteser.</p>
+              )}
+              {tasks.map((task) => (
+                <Row
+                  key={task.id}
+                  title={task.title}
+                  icon={task.done ? CheckCircle2 : Circle}
+                  detail={[
+                    task.botName,
+                    graph.blocked(task) && !task.done
+                      ? 'Blocked by a dependency'
+                      : task.done
+                        ? 'Done'
+                        : (task.work?.status ?? 'Ready'),
+                    !task.project && 'Linked by specialist',
+                  ]
+                    .filter(Boolean)
+                    .join(' · ')}
+                  open={() => openTask(task.id)}
+                />
+              ))}
+            </Group>
+            <Group
+              title="Board"
+              action={
+                <button onClick={() => navigate('board', project)}>
+                  Open Board <ArrowUpRight />
+                </button>
+              }
+            >
+              {posts.length === 0 && (
+                <p>Start a discussion or delegate work to this project’s agents.</p>
+              )}
+              {posts.map((post) => (
+                <Row
+                  key={post.id}
+                  icon={MessagesSquare}
+                  title={post.title}
+                  detail={[
+                    unread.has('discussion:' + post.id) && 'Unread',
+                    post.assignment?.status ??
+                      (post.running ? 'In progress' : count(post.commentCount, 'comment')),
+                    post.fromSlack && 'Slack',
+                  ]
+                    .filter(Boolean)
+                    .join(' · ')}
+                  open={() => openBoard(post.id)}
+                />
+              ))}
+            </Group>
+            {direct.length > 0 && (
+              <Group title="Chats">
+                {direct.map((thread) => (
+                  <Row
+                    key={thread.id}
+                    icon={MessageCircle}
+                    title={thread.title}
+                    detail={[
+                      unread.has('thread:' + thread.id) && 'Unread',
+                      thread.botName,
+                      !thread.project && 'Linked by specialist',
+                    ]
+                      .filter(Boolean)
+                      .join(' · ')}
+                    open={() => select(thread.id)}
+                  />
+                ))}
+              </Group>
+            )}
+          </div>
+          <div>
+            <Group title="Team">
+              <div className="project-team">
+                {team.map((bot) => (
+                  <button
+                    type="button"
+                    key={bot.id}
+                    onClick={() => begin(bot.id, project)}
+                    aria-label={'Start ' + name + ' chat with ' + botLabel(bot)}
+                  >
+                    <BotAvatar id={bot.id} name={bot.name} className="size-7 shrink-0" />
+                    <span className="min-w-0">
+                      <span className="block truncate">{botLabel(bot)}</span>
+                      <span className="block text-xs text-muted-foreground">
+                        {projectAccess(state, bot.id) ||
+                          (bot.coordinator ? 'Coordinator' : 'Chat and reports')}
+                      </span>
+                    </span>
+                  </button>
+                ))}
+              </div>
+            </Group>
+            <Group
+              title="Workflows"
+              action={
+                <button onClick={() => navigate('workflows', project)}>
+                  Manage workflows <ArrowUpRight />
+                </button>
+              }
+            >
+              {jobs.map((job) => (
+                <Row
+                  key={job.id}
+                  title={job.title}
+                  icon={Workflow}
+                  detail={job.finish}
+                  open={() => navigate('workflows', project, job.id)}
+                />
+              ))}
               <Row
-                key={q.id}
-                icon={Inbox}
-                title={q.workflow.title}
-                detail="Review brief or answer questions"
+                icon={CalendarClock}
+                title="Schedules"
+                detail={
+                  schedules.length
+                    ? count(schedules.filter((job) => job.enabled).length, 'active schedule')
+                    : 'Prepare a brief by time or event'
+                }
+                open={() => navigate('schedules', project)}
+              />
+              <Row
+                icon={ListChecks}
+                title="Review history"
+                detail="Decisions, snoozes and completed work"
                 open={() => review(project)}
               />
-            ))}
-            {decisions.map((item) => (
-              <Row
-                key={item.kind + item.value.id}
-                icon={Inbox}
-                title={decisionTitle(item)}
-                detail={
-                  item.kind === 'mention'
-                    ? 'Slack'
-                    : item.kind === 'task'
-                      ? 'Task report'
-                      : 'Approval'
-                }
-                open={() => review(project, { kind: item.kind, id: item.value.id })}
-              />
-            ))}
-          </Group>
-        )}
-        {delivery && (
-          <Group title="Last verified Slack delivery">
-            <Row
-              icon={CheckCircle2}
-              title={delivery.title}
-              detail={'Posted ' + delivery.date + ' · View the original receipt'}
-              open={() => openBoard(delivery.id, delivery.entryId)}
-            />
-          </Group>
-        )}
-        <Group title="Team">
-          <div className="project-team">
-            {team.map((bot) => (
-              <button
-                type="button"
-                key={bot.id}
-                onClick={() => begin(bot.id, project)}
-                aria-label={'Start ' + name + ' chat with ' + botLabel(bot)}
-              >
-                <BotAvatar id={bot.id} name={bot.name} className="size-8" />
-                <span className="min-w-0">
-                  <span className="block truncate">{botLabel(bot)}</span>
-                  <span className="block text-xs text-muted-foreground">
-                    {projectAccess(state, bot.id) ||
-                      (bot.coordinator ? 'Coordinator' : 'Chat and reports')}
-                  </span>
-                </span>
-              </button>
-            ))}
+            </Group>
           </div>
-        </Group>
-        <Group
-          title="Project tasks"
-          action={
-            <button onClick={() => show('task')}>
-              <Plus /> Add task
-            </button>
-          }
-        >
-          {!tasks.length && <p>Keep tasks here to include them in {name} chats with Piteser.</p>}
-          {tasks.map((task) => (
-            <Row
-              key={task.id}
-              title={task.title}
-              icon={task.done ? CheckCircle2 : Circle}
-              detail={[
-                task.botName,
-                graph.blocked(task) && !task.done
-                  ? 'Blocked by a dependency'
-                  : task.done
-                    ? 'Done'
-                    : (task.work?.status ?? 'Ready'),
-                !task.project && 'Linked by specialist',
-              ]
-                .filter(Boolean)
-                .join(' · ')}
-              open={() => openTask(task.id)}
-            />
-          ))}
-        </Group>
-        <Group
-          title="Board"
-          action={
-            <button onClick={() => navigate('board', project)}>
-              Open Board <ArrowUpRight />
-            </button>
-          }
-        >
-          {posts.length === 0 && (
-            <p>Start a discussion or delegate work to this project’s agents.</p>
-          )}
-          {posts.map((post) => (
-            <Row
-              key={post.id}
-              icon={MessagesSquare}
-              title={post.title}
-              detail={[
-                unread.has('discussion:' + post.id) && 'Unread',
-                post.assignment?.status ??
-                  (post.running ? 'In progress' : count(post.commentCount, 'comment')),
-                post.fromSlack && 'Slack',
-              ]
-                .filter(Boolean)
-                .join(' · ')}
-              open={() => openBoard(post.id)}
-            />
-          ))}
-        </Group>
-        {direct.length > 0 && (
-          <Group title="Chats">
-            {direct.map((thread) => (
-              <Row
-                key={thread.id}
-                icon={MessageCircle}
-                title={thread.title}
-                detail={[
-                  unread.has('thread:' + thread.id) && 'Unread',
-                  thread.botName,
-                  !thread.project && 'Linked by specialist',
-                ]
-                  .filter(Boolean)
-                  .join(' · ')}
-                open={() => select(thread.id)}
-              />
-            ))}
-          </Group>
-        )}
-        <Group
-          title="Workflows"
-          action={
-            <button onClick={() => navigate('workflows', project)}>
-              Manage workflows <ArrowUpRight />
-            </button>
-          }
-        >
-          {jobs.map((job) => (
-            <Row
-              key={job.id}
-              title={job.title}
-              icon={Workflow}
-              detail={job.finish}
-              open={() => navigate('workflows', project, job.id)}
-            />
-          ))}
-          <Row
-            icon={CalendarClock}
-            title="Schedules"
-            detail={
-              schedules.length
-                ? count(schedules.filter((job) => job.enabled).length, 'active schedule')
-                : 'Prepare a brief at a chosen time or after an event'
-            }
-            open={() => navigate('schedules', project)}
-          />
-          <Row
-            icon={ListChecks}
-            title="Review history"
-            detail="Open project decisions, snoozed items and completed work"
-            open={() => review(project)}
-          />
-        </Group>
+        </div>
         {panel === 'settings' && (
           <Settings
             state={state}

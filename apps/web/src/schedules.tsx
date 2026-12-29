@@ -13,7 +13,7 @@ import {
 } from '@piteser/core'
 import { Button, Panel } from '@piteser/ui'
 import type { Dispatch } from './tools.tsx'
-import { Questions } from './workflows.tsx'
+import { QuestionRow } from './workflows.tsx'
 
 const days = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday']
 const cadence = { daily: 'Every day', weekdays: 'Weekdays', weekly: 'Weekly' }
@@ -99,7 +99,7 @@ function Editor({
   return (
     <Panel title={item ? 'Edit schedule' : 'New schedule'} close={close}>
       <form
-        className="grid gap-4"
+        className="flow-form"
         onSubmit={(e) => {
           e.preventDefault()
           void save()
@@ -221,17 +221,21 @@ function Editor({
             </p>
           </>
         )}
-        <div className="rounded-xl bg-[var(--surface-subtle)] p-3 text-sm leading-relaxed">
-          {item && (
-            <p className="text-muted-foreground">
-              Previously · {item.title} · {description(item.trigger)}
-            </p>
-          )}
+        <div className="border-t pt-2 text-sm">
+          {item &&
+            (!trigger ||
+              job?.id !== item.workflowId ||
+              job.version !== item.workflowVersion ||
+              description(trigger) !== description(item.trigger)) && (
+              <p className="text-muted-foreground">
+                Previously · {item.title} · {description(item.trigger)}
+              </p>
+            )}
           {trigger && <strong>{description(trigger)}</strong>}
           {next && trigger && <p>Next when enabled · {format(next, trigger)}</p>}
-          <p className="mt-2">
-            Prepare one private brief in Inbox. Missed runs combine into one reminder. No model
-            runs, lookups or messages until you review the brief and start work.
+          <p className="mt-1 text-xs text-muted-foreground">
+            Missed runs combine into one private Inbox brief. No model runs, lookups or messages
+            until you review the brief and start work.
           </p>
           {item && !item.enabled && <p className="mt-2">This schedule will stay paused.</p>}
         </div>
@@ -260,45 +264,55 @@ function Row({ item, state, dispatch, edit }: Props & { item: Schedule; edit: ()
     setBusy(false)
   }
   return (
-    <article className="min-w-0 rounded-2xl border bg-background p-4 sm:p-5">
-      <div className="flex items-center gap-2 text-xs font-medium text-[var(--brand)]">
-        <Icon className="size-4" />
-        {item.enabled ? 'Active' : 'Paused'} {item.project && ' · ' + projectNames[item.project]}
+    <article className="flow-row">
+      <div>
+        <div className="flow-title">
+          <h2>{item.title}</h2>
+          <span>
+            <Icon className="size-3.5" />
+            {item.enabled ? 'Active' : 'Paused'}{' '}
+            {item.project && ' · ' + projectNames[item.project]}
+          </span>
+        </div>
+        <p className="mt-0.5">{description(item.trigger)}</p>
       </div>
-      <h2 className="mt-2 text-lg font-semibold tracking-tight">{item.title}</h2>
-      <p className="mt-1 text-sm">{description(item.trigger)}</p>
-      <div className="my-3 space-y-1 text-sm text-muted-foreground">
-        {item.blocked ? (
-          <p className="text-[var(--warning)]">
-            Paused because the workflow or team changed. Edit to review it.
-          </p>
-        ) : (
-          item.enabled && (
-            <p>
-              {item.nextAt
-                ? 'Next · ' + format(item.nextAt, item.trigger)
-                : 'Waiting for the next matching event'}
+      <div>
+        <div className="flex flex-wrap items-baseline gap-x-3 text-muted-foreground">
+          {item.blocked ? (
+            <p className="text-[var(--warning)]">
+              Paused because the workflow or team changed. Edit to review it.
             </p>
-          )
-        )}
-        {last ? (
-          <details>
-            <summary className="cursor-pointer">
-              Last · {format(last.at, item.trigger)} · {outcomes[last.outcome]}
-            </summary>
-            <ol className="mt-2 divide-y rounded-xl bg-[var(--surface-subtle)] px-3">
-              {item.history.map((run, index) => (
-                <li key={index} className="py-2 text-xs">
-                  {format(run.at, item.trigger)} · {reasons[run.reason]} · {outcomes[run.outcome]}
-                </li>
-              ))}
-            </ol>
-          </details>
-        ) : (
-          <p>No runs yet</p>
+          ) : (
+            item.enabled && (
+              <p>
+                {item.nextAt
+                  ? 'Next · ' + format(item.nextAt, item.trigger)
+                  : 'Waiting for the next matching event'}
+              </p>
+            )
+          )}
+          {last ? (
+            <details className="basis-full">
+              <summary className="cursor-pointer py-1.5 hover:text-foreground pointer-coarse:py-3">
+                Last · {format(last.at, item.trigger)} · {outcomes[last.outcome]}
+              </summary>
+              <ol className="divide-y border-l pl-3">
+                {item.history.map((run, index) => (
+                  <li key={index} className="py-1.5 text-xs">
+                    {format(run.at, item.trigger)} · {reasons[run.reason]} · {outcomes[run.outcome]}
+                  </li>
+                ))}
+              </ol>
+            </details>
+          ) : (
+            <p className="text-xs">No runs yet</p>
+          )}
+        </div>
+        {pending && (
+          <QuestionRow key={pending.id} item={pending} state={state} dispatch={dispatch} inline />
         )}
       </div>
-      <div className="flex flex-wrap gap-1">
+      <div className="flow-actions">
         <Button
           variant="outline"
           className="h-11"
@@ -317,28 +331,25 @@ function Row({ item, state, dispatch, edit }: Props & { item: Schedule; edit: ()
             </>
           )}
         </Button>
-        {item.enabled && !pending && (
-          <Button
-            variant="ghost"
-            className="h-11"
-            disabled={busy}
-            onClick={() => void change('schedule.prepare')}
-          >
-            Prepare now
+        <div>
+          {item.enabled && !pending && (
+            <Button
+              variant="ghost"
+              className="h-11"
+              disabled={busy}
+              onClick={() => void change('schedule.prepare')}
+            >
+              Prepare now
+            </Button>
+          )}
+          <Button variant="ghost" className="h-11" disabled={busy} onClick={edit}>
+            Edit
           </Button>
-        )}
-        <Button variant="ghost" className="h-11" disabled={busy} onClick={edit}>
-          Edit
-        </Button>
-        <Button variant="ghost" className="h-11" disabled={busy} onClick={() => ask(true)}>
-          Delete
-        </Button>
-      </div>
-      {pending && (
-        <div className="mt-3">
-          <Questions state={state} dispatch={dispatch} questionId={pending.id} />
+          <Button variant="ghost" className="h-11" disabled={busy} onClick={() => ask(true)}>
+            Delete
+          </Button>
         </div>
-      )}
+      </div>
       {confirm && (
         <Panel title="Delete schedule?" close={() => ask(false)}>
           <p className="mb-4 text-sm">
@@ -366,30 +377,30 @@ export function Schedules({ state, dispatch, project, openWorkflows }: Props) {
     <section className="workspace-page" aria-label="Schedules">
       <div className="page-content">
         <header className="page-heading">
-          <div>
-            <h1>Schedules</h1>
-            <p>Prepare a private workflow brief when it’s due or when work changes.</p>
-          </div>
+          <h1>Schedules</h1>
           {!!jobs.length && (
             <Button className="h-11" onClick={() => edit('new')}>
               <Plus /> New schedule
             </Button>
           )}
         </header>
-        <div className="grid gap-3">
+        <div className="flow-list">
           {!schedules.length && (
-            <article className="rounded-2xl border bg-background p-5">
-              <CalendarClock className="mb-4 size-6 text-[var(--brand)]" />
-              <h2 className="font-semibold">
-                {jobs.length ? 'Choose when to prepare a brief' : 'Start with a workflow'}
-              </h2>
-              <p className="mt-1 text-sm leading-relaxed text-muted-foreground">
-                {jobs.length
-                  ? 'Set a weekly review or follow up after a task fails. A reminder waits for you in Inbox before any agent starts.'
-                  : 'Save a private brief and team in Workflows, then come back to choose when to prepare it.'}
-              </p>
+            <article>
+              <div>
+                <h2>{jobs.length ? 'Choose when to prepare a brief' : 'Start with a workflow'}</h2>
+                <p className="mt-0.5 text-muted-foreground">
+                  {jobs.length
+                    ? 'Set a time or choose an event. Review each draft in Inbox before any agent starts.'
+                    : 'Save a brief and team in Workflows, then choose when to prepare the draft.'}
+                </p>
+              </div>
               {!jobs.length && openWorkflows && (
-                <Button className="mt-4 h-11" variant="outline" onClick={openWorkflows}>
+                <Button
+                  className="h-11 justify-self-start"
+                  variant="outline"
+                  onClick={openWorkflows}
+                >
                   Open Workflows
                 </Button>
               )}

@@ -229,7 +229,7 @@ export function Inbox(props: Props) {
           }}
         />
       ) : (
-        <div className="reading-column min-h-0 flex-1 overflow-y-auto overscroll-contain pb-3">
+        <div className="inbox-content reading-column min-h-0 flex-1 overflow-y-auto overscroll-contain pb-3">
           <Briefing
             key={props.project}
             mode="inbox"

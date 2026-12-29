@@ -88,7 +88,7 @@ function Call({ call, index }: { call: ModelCall; index: number }) {
   const context = evidence(call)
   const { usage } = call
   return (
-    <li className="space-y-1 py-3 text-xs text-muted-foreground">
+    <li className="space-y-0.5 py-2 text-xs text-muted-foreground">
       <div className="flex flex-wrap items-center gap-x-2">
         <strong className="text-sm text-foreground">
           {index + 1}. {call.model}
@@ -142,60 +142,68 @@ export function Timeline({ state, dispatch, openThread, openBoard }: Props) {
       <div className="page-content">
         <header className="page-heading">
           <h1>Timeline</h1>
-          <p>
-            Chat, Board and task runs recorded on this server. Open a run for model calls and
-            context.
-          </p>
-        </header>
-        <div
-          role="status"
-          className="mb-5 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs tabular-nums text-muted-foreground"
-        >
-          <span className="flex gap-1" aria-hidden>
-            {Array.from({ length: runLimit }, (_, i) => (
-              <span
-                key={i}
-                className={cn(
-                  'h-2 w-5 rounded-full',
-                  i < active ? 'bg-[var(--brand)]' : 'bg-muted-foreground/20',
-                )}
-              />
-            ))}
-          </span>
-          <span>
-            {active} of {runLimit} runs active ·{' '}
-            {available === 0
-              ? 'All slots in use'
-              : available + (available === 1 ? ' slot available' : ' slots available')}
-          </span>
-        </div>
-        <div className="timeline-filters" role="group" aria-label="Run type">
-          {(Object.keys(categories) as (keyof typeof categories)[]).map((key) => (
-            <button key={key} type="button" aria-pressed={kind === key} onClick={() => filter(key)}>
-              {categories[key]}
-            </button>
-          ))}
-        </div>
-        {runs.length > 0 && (
-          <div className="timeline-stats">
-            <div>
-              <strong>{numbers.format(runs.length)}</strong>Runs shown
-            </div>
-            <div>
-              <strong>{numbers.format(calls.length)}</strong>Model calls
-            </div>
-            <div>
-              <strong>{counts.length ? numbers.format(total) : '—'}</strong>Reported tokens
-            </div>
-            {!!calls.length && counts.length < calls.length && (
-              <p>
-                {counts.length === 0
-                  ? 'Token usage unavailable for these calls.'
-                  : 'Only ' + counts.length + ' of ' + calls.length + ' calls reported usage.'}
-              </p>
-            )}
+          <div
+            role="status"
+            className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs tabular-nums text-muted-foreground"
+          >
+            <span className="flex gap-1" aria-hidden>
+              {Array.from({ length: runLimit }, (_, i) => (
+                <span
+                  key={i}
+                  className={cn(
+                    'h-2 w-5 rounded-full',
+                    i < active ? 'bg-[var(--brand)]' : 'bg-muted-foreground/20',
+                  )}
+                />
+              ))}
+            </span>
+            <span>
+              {active} of {runLimit} runs active ·{' '}
+              {available === 0
+                ? 'All slots in use'
+                : available + (available === 1 ? ' slot available' : ' slots available')}
+            </span>
           </div>
-        )}
+        </header>
+        <div className="timeline-toolbar">
+          <div className="timeline-filters" role="group" aria-label="Run type">
+            {(Object.keys(categories) as (keyof typeof categories)[]).map((key) => (
+              <button
+                key={key}
+                type="button"
+                aria-pressed={kind === key}
+                onClick={() => filter(key)}
+              >
+                {categories[key]}
+              </button>
+            ))}
+          </div>
+          {runs.length > 0 && (
+            <div className="timeline-stats">
+              <span>
+                <strong>{numbers.format(runs.length)}</strong> {runs.length === 1 ? 'run' : 'runs'}{' '}
+                shown
+              </span>
+              <span>
+                <strong>{numbers.format(calls.length)}</strong>{' '}
+                {calls.length === 1 ? 'model call' : 'model calls'}
+              </span>
+              {counts.length > 0 && (
+                <span>
+                  <strong>{numbers.format(total)}</strong>{' '}
+                  {total === 1 ? 'reported token' : 'reported tokens'}
+                </span>
+              )}
+              {!!calls.length && counts.length < calls.length && (
+                <span>
+                  {counts.length === 0
+                    ? 'Token usage unavailable for these calls.'
+                    : 'Only ' + counts.length + ' of ' + calls.length + ' calls reported usage.'}
+                </span>
+              )}
+            </div>
+          )}
+        </div>
         {timeline.isPending ? (
           <p className="timeline-empty" role="status">
             <LoaderCircle className="size-5 animate-spin" /> Loading runs…
@@ -244,30 +252,29 @@ export function Timeline({ state, dispatch, openThread, openBoard }: Props) {
               <li key={run.revision}>
                 <details className="group">
                   <summary>
-                    <span className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+                    <span className="timeline-source">
                       <RunStatus run={run} />
                       <span>{label}</span>
-                      <time
-                        dateTime={new Date(run.startedAt).toISOString()}
-                        className="ml-auto tabular-nums"
-                      >
-                        {formatter.format(run.startedAt)}
-                      </time>
-                      <ChevronDown className="size-4 shrink-0 group-open:rotate-180" />
                     </span>
-                    <strong className="mt-1 line-clamp-2 text-[15px]">{title}</strong>
-                    <span className="mt-1 block truncate text-xs text-muted-foreground">
-                      {[
-                        elapsed,
-                        run.calls.length + (run.calls.length === 1 ? ' call' : ' calls'),
-                        ...models,
-                      ]
-                        .filter(Boolean)
-                        .join(' · ')}
+                    <span className="timeline-message">
+                      <strong className="line-clamp-2 text-sm text-foreground">{title}</strong>
+                      <span className="block truncate">
+                        {[
+                          elapsed,
+                          run.calls.length + (run.calls.length === 1 ? ' call' : ' calls'),
+                          ...models,
+                        ]
+                          .filter(Boolean)
+                          .join(' · ')}
+                      </span>
                     </span>
+                    <time dateTime={new Date(run.startedAt).toISOString()} className="tabular-nums">
+                      {formatter.format(run.startedAt)}
+                    </time>
+                    <ChevronDown className="size-4 shrink-0 group-open:rotate-180" />
                   </summary>
-                  <div className="px-4 pb-3">
-                    <div className="flex flex-wrap justify-between gap-2 border-t pt-3 text-xs text-muted-foreground">
+                  <div className="timeline-details">
+                    <div className="flex flex-wrap justify-between gap-x-2 gap-y-1 border-t pt-2 text-xs text-muted-foreground">
                       <code>Run {run.runId.slice(0, 8)}</code>
                       {run.finishedAt !== undefined && (
                         <span>Ended {formatter.format(run.finishedAt)}</span>
@@ -283,7 +290,7 @@ export function Timeline({ state, dispatch, openThread, openBoard }: Props) {
                     )}
                     <Button
                       variant="outline"
-                      className="min-h-11 rounded-full"
+                      className="min-h-11"
                       onClick={() => {
                         if (run.kind === 'discussion') openBoard(run.id)
                         else if (run.kind === 'thread') openThread(run.id, run.runId)

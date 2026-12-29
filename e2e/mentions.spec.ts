@@ -1,5 +1,5 @@
 import { expect, test as base, type Page } from '@playwright/test'
-import { slackChecks, slackReplyLimit, type SlackCommand, type Workspace } from '@piteser/core'
+import { slackChecks, slackReplyLimit, type Command, type Workspace } from '@piteser/core'
 import { serve, type Fixture } from './fixture.ts'
 import { channels } from './navigation.ts'
 import { emitMention } from './mention-fixture.ts'
@@ -17,7 +17,7 @@ async function state(page: Page, app: Fixture): Promise<Workspace> {
 }
 
 function commands(page: Page, app: Fixture) {
-  const sent: SlackCommand[] = []
+  const sent: Command[] = []
   page.on('request', (request) => {
     if (request.url() === app.origin + '/api/commands') sent.push(request.postDataJSON().command)
   })
@@ -631,8 +631,12 @@ test('workspace replies acknowledge Board investigations and leave implementatio
   )
   await investigation.click()
   await expect(dialog(page).getByRole('status')).toContainText('Investigation')
+  const before = await state(page, app)
+  const id = 'brief-' + before.slackRequests!.find((item) => item.intent === 'investigate')!.id
+  const mark = before.unread?.find((item) => item.kind === 'discussion' && item.id === id)
+  expect(mark).toBeDefined()
   await button(page, 'Open on Board').click()
-  await expect(button(page, 'View summary')).toBeVisible()
+  await button(page, 'View summary').click()
   const after = await state(page, app)
   expect(after.slackWorkspaceReplies).toBe(false)
   const delivered = after.slackRequests!.filter((item) => item.status === 'sent')
@@ -642,12 +646,15 @@ test('workspace replies acknowledge Board investigations and leave implementatio
     delegated: true,
   })
   expect(delivered.find((item) => item.check === 'ping')?.reply).toBe(slackChecks.ping)
-  expect(sent).toEqual([
-    { type: 'slack.workspace', enabled: true, expected: expect.any(String) },
-    {
-      type: 'slack.allow',
-      id: after.slackRequests?.find((item) => item.intent === 'implement')?.id,
-    },
-    { type: 'slack.workspace', enabled: false, expected: expect.any(String) },
-  ])
+  await expect
+    .poll(() => sent)
+    .toEqual([
+      { type: 'slack.workspace', enabled: true, expected: expect.any(String) },
+      {
+        type: 'slack.allow',
+        id: after.slackRequests?.find((item) => item.intent === 'implement')?.id,
+      },
+      { type: 'slack.workspace', enabled: false, expected: expect.any(String) },
+      { type: 'result.seen', kind: 'discussion', id, revision: mark!.revision },
+    ])
 })

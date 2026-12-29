@@ -26,6 +26,7 @@ import { BotAvatar } from './bots.tsx'
 import { WorkflowReview } from './delegation.tsx'
 import { OpenBoard } from './handoff.tsx'
 import type { Dispatch } from './tools.tsx'
+import './workflows.css'
 
 type Props = { state: Workspace; dispatch: Dispatch }
 type Job = Extract<Workflow, { kind: 'research' }>
@@ -116,7 +117,7 @@ function Editor({
   return (
     <Panel title={job ? 'Edit workflow' : post ? 'Save as workflow' : 'New workflow'} close={close}>
       <form
-        className="board-form grid gap-3"
+        className="board-form flow-form"
         onSubmit={(event) => {
           event.preventDefault()
           void save()
@@ -128,31 +129,33 @@ function Editor({
             original run.
           </p>
         )}
-        <label className="section-label">
-          Workflow name
-          <input
-            required
-            className={field}
-            value={title}
-            maxLength={200}
-            onChange={(e) => name(e.target.value)}
-          />
-        </label>
-        <label className="section-label">
-          Project
-          <select
-            className={field}
-            value={scope ?? ''}
-            onChange={(e) => chooseScope(projectKey.safeParse(e.target.value).data)}
-          >
-            <option value="">No project</option>
-            {projectKey.options.map((id) => (
-              <option key={id} value={id}>
-                {projectNames[id]}
-              </option>
-            ))}
-          </select>
-        </label>
+        <div className="flow-name">
+          <label className="section-label">
+            Workflow name
+            <input
+              required
+              className={field}
+              value={title}
+              maxLength={200}
+              onChange={(e) => name(e.target.value)}
+            />
+          </label>
+          <label className="section-label">
+            Project
+            <select
+              className={field}
+              value={scope ?? ''}
+              onChange={(e) => chooseScope(projectKey.safeParse(e.target.value).data)}
+            >
+              <option value="">No project</option>
+              {projectKey.options.map((id) => (
+                <option key={id} value={id}>
+                  {projectNames[id]}
+                </option>
+              ))}
+            </select>
+          </label>
+        </div>
         <label className="section-label">
           Brief
           <textarea
@@ -204,34 +207,36 @@ function Editor({
               Remove unavailable specialists
             </Button>
           )}
-          {team.map((bot) => {
-            const i = ids.indexOf(bot.id)
-            return (
-              <button
-                key={bot.id}
-                type="button"
-                aria-pressed={i >= 0}
-                disabled={i < 0 && ids.length >= 3}
-                className="flex min-h-12 w-full items-center gap-2 border-b py-2 text-left text-sm disabled:opacity-50"
-                onClick={() =>
-                  select(i >= 0 ? ids.filter((id) => id !== bot.id) : [...ids, bot.id])
-                }
-              >
-                <BotAvatar id={bot.id} name={bot.name} className="size-7" />
-                {botLabel(bot)}
-                <span className="ml-auto grid size-6 place-items-center rounded-full border empty:bg-transparent bg-[var(--brand-surface)] text-xs font-semibold text-[var(--brand)]">
-                  {i >= 0 && i + 1}
-                </span>
-              </button>
-            )
-          })}
+          <div className="flow-team">
+            {team.map((bot) => {
+              const i = ids.indexOf(bot.id)
+              return (
+                <button
+                  key={bot.id}
+                  type="button"
+                  aria-pressed={i >= 0}
+                  disabled={i < 0 && ids.length >= 3}
+                  className="flex min-h-11 items-center gap-2 border-b py-1 text-left text-sm disabled:opacity-50"
+                  onClick={() =>
+                    select(i >= 0 ? ids.filter((id) => id !== bot.id) : [...ids, bot.id])
+                  }
+                >
+                  <BotAvatar id={bot.id} name={bot.name} className="size-7" />
+                  {botLabel(bot)}
+                  <span className="ml-auto grid size-6 shrink-0 place-items-center rounded-full border empty:bg-transparent bg-[var(--brand-surface)] text-xs font-semibold text-[var(--brand)]">
+                    {i >= 0 && i + 1}
+                  </span>
+                </button>
+              )
+            })}
+          </div>
           {!team.length && (
             <p className="py-2 text-sm text-muted-foreground">Add a specialist in Agents.</p>
           )}
         </fieldset>
-        <p className="text-xs leading-relaxed text-muted-foreground">
-          Piteser summarizes the reports. Every run needs a fresh review of the models and evidence.
-          Custom workflows never check live Slack history.
+        <p className="text-xs text-muted-foreground">
+          Review the models and evidence before each run. Piteser summarizes the reports. Custom
+          workflows never check live Slack history.
         </p>
         {job && state.questions?.some((q) => q.workflow.id === job.id) && (
           <p role="alert" className="text-sm text-[var(--warning)]">
@@ -349,7 +354,7 @@ function Brief({ job, state, dispatch, close }: Props & { job: Workflow; close: 
   return (
     <Panel title={job.title} close={close}>
       <form
-        className="grid gap-4"
+        className="flow-form"
         onSubmit={(event) => {
           event.preventDefault()
           void save()
@@ -396,7 +401,7 @@ function Brief({ job, state, dispatch, close }: Props & { job: Workflow; close: 
         <p className="text-sm text-muted-foreground">
           <strong>Done when</strong> {job.finish}
         </p>
-        <p className="text-xs leading-relaxed text-muted-foreground">
+        <p className="text-xs text-muted-foreground">
           {current
             ? 'This brief expires ' + new Date(current.expiresAt).toLocaleString() + '.'
             : 'Save a draft in Inbox for seven days and answer on any paired device.'}{' '}
@@ -415,28 +420,43 @@ function Brief({ job, state, dispatch, close }: Props & { job: Workflow; close: 
   )
 }
 
-function QuestionRow({ item, ...props }: Props & { item: Question }) {
+export function QuestionRow({
+  item,
+  inline,
+  ...props
+}: Props & { item: Question; inline?: boolean }) {
   const [open, show] = useState(false)
   const label = item.workflow.inputs.find((_, i) => !item.answers[i])
+  const action = label ? 'Answer · ' + label : 'Review brief and team'
   return (
     <>
-      <button
-        className="flex min-h-16 w-full items-center gap-3 py-3 text-left text-sm hover:text-[var(--brand)]"
-        onClick={() => show(true)}
-      >
-        <CircleHelp className="size-5 shrink-0 text-[var(--brand)]" />
-        <span className="min-w-0 flex-1">
-          <span className="mb-1 block text-xs text-muted-foreground">
-            {item.scheduleId ? 'Schedule' : item.threadId ? 'Private chat' : 'Workflow'}
-            {item.workflow.project && ' · ' + projectNames[item.workflow.project]}
+      {inline ? (
+        <button
+          className="flex min-h-11 items-center gap-2 text-left text-sm font-medium text-[var(--brand)] hover:underline"
+          onClick={() => show(true)}
+        >
+          <CircleHelp className="size-4 shrink-0" />
+          <span className="sr-only">{item.workflow.title}</span>
+          {action}
+          <ArrowRight className="size-4 shrink-0" />
+        </button>
+      ) : (
+        <button
+          className="flex min-h-16 w-full items-center gap-3 py-3 text-left text-sm hover:text-[var(--brand)]"
+          onClick={() => show(true)}
+        >
+          <CircleHelp className="size-5 shrink-0 text-[var(--brand)]" />
+          <span className="min-w-0 flex-1">
+            <span className="mb-1 block text-xs text-muted-foreground">
+              {item.scheduleId ? 'Schedule' : item.threadId ? 'Private chat' : 'Workflow'}
+              {item.workflow.project && ' · ' + projectNames[item.workflow.project]}
+            </span>
+            <strong>{item.workflow.title}</strong>
+            <span className="mt-1 block text-xs text-muted-foreground">{action}</span>
           </span>
-          <strong>{item.workflow.title}</strong>
-          <span className="mt-1 block text-xs text-muted-foreground">
-            {label ? 'Answer · ' + label : 'Review brief and team'}
-          </span>
-        </span>
-        <ArrowRight className="size-4 shrink-0" />
-      </button>
+          <ArrowRight className="size-4 shrink-0" />
+        </button>
+      )}
       {open && <Brief {...props} job={item.workflow} close={() => show(false)} />}
     </>
   )
@@ -459,7 +479,7 @@ export function Questions({ questionId, ...props }: Props & { questionId?: strin
   if (!items?.length) return null
   return (
     <section
-      className="divide-y rounded-2xl border bg-background px-4"
+      className="workflow-questions divide-y rounded-2xl border bg-background px-4"
       aria-label="Workflow questions"
     >
       {items.map((item) => (
@@ -496,25 +516,22 @@ export function Workflows({
     <section className="workspace-page" aria-label="Workflows">
       <div className="page-content">
         <header className="page-heading">
-          <div>
-            <h1>Workflows</h1>
-            <p>Reuse a private Board brief and review each run.</p>
-          </div>
+          <h1>Workflows</h1>
           <Button className="h-11" onClick={() => act({ kind: 'create' })}>
             <Plus /> New workflow
           </Button>
         </header>
-        <div className="grid gap-3">
+        <div className="flow-list">
           {!jobs.some((job) => job.kind === 'research') && (
-            <article className="rounded-2xl border bg-background p-5">
-              <WorkflowIcon className="mb-4 size-6 text-[var(--brand)]" />
-              <h2 className="font-semibold">Investigate and review</h2>
-              <p className="mt-1 text-sm text-muted-foreground">
-                Collect the symptoms, ask one specialist to trace the cause and another to check the
-                evidence.
-              </p>
+            <article>
+              <div>
+                <h2>Investigate and review</h2>
+                <p className="text-muted-foreground">
+                  Ask one specialist to trace the cause and another to check the evidence.
+                </p>
+              </div>
               <Button
-                className="mt-4 h-11"
+                className="h-11 justify-self-start"
                 variant="outline"
                 onClick={() => act({ kind: 'example' })}
               >
@@ -527,55 +544,69 @@ export function Workflows({
             const latest = state.discussions.find((p) => p.workflowId === job.id)
             const Icon = job.kind === 'delivery' ? CalendarCheck : WorkflowIcon
             return (
-              <article key={job.id} className="min-w-0 rounded-2xl border bg-background p-4 sm:p-5">
-                <div className="flex items-center gap-2 text-xs font-medium text-[var(--brand)]">
-                  <Icon className="size-4" />
-                  {job.project ? projectNames[job.project] : 'Private'}
-                  {job.kind === 'delivery' && ' · Host approved'}
+              <article key={job.id} className="flow-row">
+                <div>
+                  <div className="flow-title">
+                    <h2>{job.title}</h2>
+                    <span>
+                      <Icon className="size-3.5" />
+                      {job.project ? projectNames[job.project] : 'Private'}
+                      {job.kind === 'delivery' && ' · Host approved'}
+                    </span>
+                  </div>
+                  <p className="mt-0.5 line-clamp-2 text-muted-foreground">{job.brief}</p>
                 </div>
-                <h2 className="mt-3 text-lg font-semibold tracking-tight">{job.title}</h2>
-                <p className="mt-1 line-clamp-3 text-sm leading-relaxed text-muted-foreground">
-                  {job.brief}
-                </p>
-                <p className="mt-3 text-sm">
-                  {job.specialistIds
-                    .map((id) => {
-                      const bot = state.bots.find((b) => b.id === id)
-                      return bot ? botLabel(bot) : 'Unavailable'
-                    })
-                    .join(' → ')}{' '}
-                  → Piteser
-                </p>
-                <p className="mt-1 text-xs text-muted-foreground">
-                  {job.inputs.length ? job.inputs.join(' · ') : 'No inputs required'}
-                </p>
-                <div className="mt-4 flex flex-wrap gap-1">
-                  <Button className="mr-1 h-11" onClick={() => act({ kind: 'prepare', job })}>
+                <div>
+                  <p>
+                    {job.specialistIds
+                      .map((id) => {
+                        const bot = state.bots.find((b) => b.id === id)
+                        return bot ? botLabel(bot) : 'Unavailable'
+                      })
+                      .join(' → ')}{' '}
+                    → Piteser
+                  </p>
+                  <p className="mt-0.5 text-xs text-muted-foreground">
+                    {job.inputs.length ? job.inputs.join(' · ') : 'No inputs required'}
+                  </p>
+                </div>
+                <div className="flow-actions">
+                  <Button
+                    variant={item ? 'default' : 'outline'}
+                    className="h-11"
+                    onClick={() => act({ kind: 'prepare', job })}
+                  >
                     {item ? 'Continue brief' : 'Use workflow'} <ArrowRight />
                   </Button>
-                  {job.kind === 'research' && (
-                    <>
+                  <div>
+                    {job.kind === 'research' && (
+                      <>
+                        <Button
+                          variant="ghost"
+                          className="h-11"
+                          onClick={() => act({ kind: 'edit', job })}
+                        >
+                          Edit
+                        </Button>
+                        <Button
+                          variant="ghost"
+                          className="h-11"
+                          onClick={() => act({ kind: 'delete', job })}
+                        >
+                          Delete
+                        </Button>
+                      </>
+                    )}
+                    {latest && (
                       <Button
                         variant="ghost"
                         className="h-11"
-                        onClick={() => act({ kind: 'edit', job })}
+                        onClick={() => openBoard?.(latest.id)}
                       >
-                        Edit
+                        Last run
                       </Button>
-                      <Button
-                        variant="ghost"
-                        className="h-11"
-                        onClick={() => act({ kind: 'delete', job })}
-                      >
-                        Delete
-                      </Button>
-                    </>
-                  )}
-                  {latest && (
-                    <Button variant="ghost" className="h-11" onClick={() => openBoard?.(latest.id)}>
-                      Last run
-                    </Button>
-                  )}
+                    )}
+                  </div>
                 </div>
               </article>
             )

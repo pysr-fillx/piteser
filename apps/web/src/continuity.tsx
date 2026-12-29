@@ -29,18 +29,20 @@ export function SinceYouLeft({
   open,
   kind = 'all',
   showEmpty = false,
+  limit = 3,
 }: {
   state: Workspace
   open: (result: UnreadResult) => void
   kind?: UnreadResult['kind'] | 'all'
   showEmpty?: boolean
+  limit?: number
 }) {
   const [expanded, expand] = useState(false)
   const items = unreadResults(state).filter((item) => kind === 'all' || item.kind === kind)
   if (!items.length && !showEmpty) return null
   return (
-    <section aria-label="Since you left" className="min-w-0 px-1 py-2">
-      <h3 className="section-label flex items-center gap-2 px-2 pb-1">
+    <section aria-label="Since you left" className="min-w-0 py-1">
+      <h3 className="section-label flex items-center gap-2 px-1 pb-1">
         Since you left
         {items.length > 0 && (
           <span className="rounded-full bg-indigo-500/10 px-2 py-0.5 text-xs text-indigo-700 tabular-nums dark:text-indigo-300">
@@ -61,14 +63,14 @@ export function SinceYouLeft({
               : 'All caught up on this device and your others.'}
         </p>
       )}
-      {(expanded ? items : items.slice(0, 3)).map((item) => {
+      {(expanded ? items : items.slice(0, limit)).map((item) => {
         const board = item.kind === 'discussion'
         const Icon = item.failed ? AlertCircle : board ? MessagesSquare : MessageSquare
         return (
           <button
             key={item.revision}
             type="button"
-            className="flex min-h-12 w-full items-center gap-2 rounded-xl px-2 py-2 text-left hover:bg-accent"
+            className="flex min-h-11 w-full items-center gap-2 rounded-lg p-1 text-left hover:bg-accent"
             onClick={() => open(item)}
           >
             <Icon
@@ -89,7 +91,7 @@ export function SinceYouLeft({
           </button>
         )
       })}
-      {items.length > 3 && (
+      {items.length > limit && (
         <Button
           variant="ghost"
           className="min-h-11 px-2 text-sm"
