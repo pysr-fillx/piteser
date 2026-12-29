@@ -81,7 +81,12 @@ test('Board replies lead with a takeaway and keep the full report available on d
   const body = '**My notes**\n' + 'Wait for a verified delivery before switching. '.repeat(4).trim()
   await page.getByRole('textbox', { name: 'Comment', exact: true }).fill(body)
   await button(page, 'Post reply').click()
-  await expect(page.getByText(body, { exact: true })).toBeVisible()
+  // The editor already contains this text. Wait for the saved reply before reloading.
+  const saved = page
+    .getByRole('article', { name: 'Comment by you' })
+    .getByText(body, { exact: true })
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  await expect(saved).toBeVisible()
 
   // Earlier releases saved only the full Markdown.
   await page.addInitScript(() => {
@@ -95,7 +100,7 @@ test('Board replies lead with a takeaway and keep the full report available on d
     }
   })
   await page.reload()
-  await expect(page.getByText(body, { exact: true })).toBeVisible()
+  await expect(saved).toBeVisible()
   await expect(takeaway).toHaveText(quote)
   await expect(show).toHaveAttribute('aria-expanded', 'false')
 })
