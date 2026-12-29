@@ -1,4 +1,5 @@
 import { expect, test as base, type Page } from '@playwright/test'
+import type { Discussion, Workspace } from '@piteser/core'
 import { serve, type Fixture } from './fixture.ts'
 import { sidebar } from './navigation.ts'
 
@@ -149,4 +150,83 @@ test('a selected owner comment can start a fresh read-only delegation', async ({
   await expect(page.getByRole('list', { name: 'Replies to you' })).toContainText(
     'CashMine Engineer',
   )
+})
+
+test('a private CashMine delegation discloses live sources and shows the recorded results', async ({
+  page,
+}) => {
+  // Supply the optional host capabilities and receipts without calling either service.
+  await page.addInitScript(() => {
+    const request = window.fetch.bind(window)
+    window.fetch = async (path, init) => {
+      const response = await request(path, init)
+      if (typeof path !== 'string') return response
+      if (path === '/api/state') {
+        const state: Workspace = await response.json()
+        Object.assign(state.specialistScopes!['cashmine-maintainer']!, { github: true, cup: true })
+        return Response.json(state)
+      }
+      if (!path.startsWith('/api/discussions/')) return response
+      const post: Discussion = await response.json()
+      const report = post.comments.find((c) => c.author?.name === 'CashMine Maintainer')
+      if (report) {
+        const checkedAt = '2026-12-29T11:22:00.000Z'
+        report.projectRead = 'checked'
+        report.projectChecks = [
+          {
+            checked: 0,
+            unavailable: 0,
+            snapshots: [],
+            observations: 0,
+            cloud: 'skipped',
+            github: {
+              status: 'ok',
+              checkedAt,
+              numbers: [42],
+              example: { commissionSharePercent: '80', totalSavingsPercent: '60' },
+            },
+            cup: {
+              status: 'ok',
+              checkedAt,
+              verified: {
+                approvedAt: checkedAt,
+                commissionSharePercent: '80',
+                laterProposal: false,
+                settlements: 2,
+                matching: 2,
+                creditRecorded: true,
+                pendingCupWork: false,
+                deliveredCupClaim: false,
+              },
+            },
+          },
+        ]
+      }
+      return Response.json(post)
+    }
+  })
+  await page.reload()
+  await button(page, 'Delegate').click()
+  await page.getByLabel('Title', { exact: true }).fill('CashMine Coinbase approval')
+  await page.getByLabel('Brief', { exact: true }).fill('Check the Cup settlement and rate.')
+  const dialog = page.getByRole('dialog', { name: 'Delegate work' })
+  await expect(dialog).toContainText('CashMine on GitHub and Coinbase Cup on AWS')
+  await button(page, 'FillX Engineer').click()
+  await expect(dialog).not.toContainText('Coinbase Cup on AWS')
+  await button(page, 'FillX Engineer').click()
+  await button(page, 'Start delegation').click()
+  await expect(page.getByText('Summary ready')).toBeVisible()
+  const summary = report(page, 'Piteser')
+  await summary.getByText('What was checked').click()
+  await expect(summary).toContainText('CashMine on GitHub · Checked')
+  await expect(summary).toContainText('60% total member savings against standard fees')
+  await expect(summary).toContainText('Coinbase Cup on AWS · Nov 2026 · Checked')
+  await expect(summary).toContainText('80% of eligible commission received by CashMine')
+  await expect(summary).toContainText('2 of 2 settlements matched')
+  await expect(summary).toContainText('Credit recorded · No delivered claim recorded')
+  await expect(summary.getByRole('link', { name: '#42' })).toHaveAttribute(
+    'href',
+    'https://github.com/Cashmine-ai/cashmine/issues/42',
+  )
+  await expect(summary.locator('time[datetime="2026-12-29T11:22:00.000Z"]')).toHaveCount(2)
 })
