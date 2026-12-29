@@ -3,7 +3,7 @@ import { z } from 'zod'
 import {
   slackIntent,
   slackUserTag,
-  stripSlackStatusMarkup,
+  stripSlackInventoryMarkup,
   type Bot,
   type SlackIntent,
   type SlackMention,
@@ -29,16 +29,6 @@ const restricted = [
 // workspace or sender rule exists today must never authorize that old send.
 export function privateFollowup(request: SlackMention | SlackRequest) {
   return !!(request.observed || request.recovered || request.followupContext)
-}
-
-// Slack renders endpoint patterns, repository names and revisions as inline
-// code. Permit these in the private research path only. Leave code fences,
-// commands, traversal and shell syntax intact so screening rejects them.
-function inventoryText(text: string) {
-  return stripSlackStatusMarkup(text).replace(
-    /`(main|[a-fA-F\d]{7,40}|[\w-]+\/\w[\w.-]*|(?:\/[\w-]+)+(?:\/\*)?)`/gu,
-    '$1',
-  )
 }
 
 function screened(text: string) {
@@ -72,9 +62,9 @@ function screened(text: string) {
 // The same checked text goes to the classifier and the automatic Board
 // assignment. An unsuitable earlier request never blocks the current one.
 export function privateBrief(item: SlackMention | SlackRequest) {
-  const current = screened(inventoryText(item.text))
+  const current = screened(stripSlackInventoryMarkup(item.text))
   if (!current) return
-  const earlier = item.followupContext && screened(inventoryText(item.followupContext))
+  const earlier = item.followupContext && screened(stripSlackInventoryMarkup(item.followupContext))
   return {
     current,
     earlier: earlier && current.length + earlier.length + 128 <= 12000 ? earlier : undefined,
@@ -88,7 +78,7 @@ function decisionInput(mention: SlackMention) {
     const brief = privateBrief(mention)
     return brief && JSON.stringify(brief)
   }
-  return screened(researchOnly ? stripSlackStatusMarkup(text) : text)
+  return screened(researchOnly ? stripSlackInventoryMarkup(text) : text)
 }
 
 export function canClassifySlack(mention: SlackMention): boolean {

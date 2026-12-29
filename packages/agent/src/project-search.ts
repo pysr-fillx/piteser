@@ -1,6 +1,7 @@
 import { execFile } from 'node:child_process'
 import { isAbsolute, join } from 'node:path'
 import { promisify } from 'node:util'
+import { apiBrief, type ApiInventory } from './api-brief.ts'
 import { traceSources, type SourceTrace } from './trace-source.ts'
 
 export type Project = { repo: string; path: string; aliases: string[]; ref?: string }
@@ -27,6 +28,9 @@ export type SearchResult = {
   hits: ProjectHit[]
   overview?: Overview[]
   traces?: SourceTrace[]
+  api?: ApiInventory[]
+  // Commits named in the request that no local snapshot can confirm.
+  unavailableRevisions?: string[]
 }
 type Ranked = ProjectHit & { score: number }
 
@@ -49,6 +53,7 @@ export async function git(
   signal: AbortSignal,
   input = '',
   maxBuffer = 4 * 1024 * 1024,
+  encoding: BufferEncoding = 'utf8',
 ) {
   const command = run(
     '/usr/bin/git',
@@ -64,6 +69,7 @@ export async function git(
     {
       cwd: path,
       signal,
+      encoding,
       timeout: 5000,
       killSignal: 'SIGKILL',
       maxBuffer,
@@ -89,6 +95,35 @@ export async function git(
       return ''
     throw error
   }
+}
+
+// Read many committed files in one process. Sizes in the batch protocol count
+// bytes, so split the output before decoding it.
+async function blobs(path: string, sha: string, names: string[], signal: AbortSignal) {
+  const found = new Map<string, string>()
+  const wanted = names.filter((name) => !/[\n\r]/.test(name)).slice(0, 400)
+  if (!wanted.length) return found
+  const output = await git(
+    path,
+    ['cat-file', '--batch'],
+    signal,
+    wanted.map((name) => sha + ':' + name + '\n').join(''),
+    16 * 1024 * 1024,
+    'latin1',
+  )
+  let offset = 0
+  for (const name of wanted) {
+    const end = output.indexOf('\n', offset)
+    if (end < 0) break
+    const header = /^[a-f0-9]+ (\w+) (\d+)$/.exec(output.slice(offset, end))
+    offset = end + 1
+    if (!header) continue
+    const size = Number(header[2])
+    if (header[1] === 'blob' && size <= 256 * 1024)
+      found.set(name, Buffer.from(output.slice(offset, offset + size), 'latin1').toString('utf8'))
+    offset += size + 1
+  }
+  return found
 }
 
 const normalize = (value: string) =>
@@ -184,6 +219,13 @@ function queryFor(text: string, projects: readonly Project[], specialist: boolea
   for (const [term, forms] of Object.entries(synonyms)) {
     if ([term, ...forms].some(mentions)) add(term, forms)
   }
+  // A deadline is not a schedule. "Due Monday" says nothing about a weekly job.
+  if (
+    specialist &&
+    patterns.has('monday') &&
+    !/\bmonday/.test(body.replace(/ (?:due|by|until|before|since)(?: on)? mondays?(?= )/g, ' '))
+  )
+    for (const [literal, term] of patterns) if (term === 'monday') patterns.delete(literal)
   const direct = specialist ? [...new Set(patterns.values())] : []
   const weekly = patterns.has('weekly') || patterns.has('monday')
   if (weekly) {
@@ -384,6 +426,101 @@ async function overview(project: Project, sha: string, signal: AbortSignal): Pro
   }
 }
 
+// Endpoint questions need the registered routes, not files that share a word.
+// Only the primary refs describe the product's current API.
+async function endpoints(
+  text: string,
+  projects: Project[],
+  signal: AbortSignal,
+): Promise<SearchResult | undefined> {
+  const brief = apiBrief(text)
+  if (!brief) return
+  const { apiInventory } = await import('./api-inventory.ts')
+  const mentions = (repo: string) =>
+    new RegExp('(?<![\\w/-])' + repo.replace(/[.]/g, '\\.') + '(?![\\w/-])', 'i').test(text)
+  const named = projects.filter((project) => mentions(project.repo))
+  const targets = named.length ? named : projects
+  const revisions = [
+    ...new Set(
+      text.match(/(?<![\w./-])(?=[a-f\d]*\d)(?=[a-f\d]*[a-f])[a-f\d]{7,40}(?![\w/-])/g) ?? [],
+    ),
+  ].slice(0, 4)
+  // Resolve only operator-configured refs. A requested hash is never a Git argument.
+  const selected = targets.filter((p) => !reviewedRef.test(p.ref ?? ''))
+  if (revisions.length) selected.push(...targets.filter((p) => reviewedRef.test(p.ref ?? '')))
+  const overviews: Overview[] = []
+  const api: ApiInventory[] = []
+  let checked = 0
+  let skipped = 0
+  let remaining = 100000
+  for (const project of selected) {
+    if (signal.aborted) break
+    const { repo, path } = project
+    try {
+      const reviewed = reviewedRef.test(project.ref ?? '')
+      const sha = await revision(project, signal, reviewed)
+      if (reviewed && !revisions.some((prefix) => sha.startsWith(prefix))) {
+        skipped++
+        continue
+      }
+      const committed = (
+        await git(path, ['show', '-s', '--no-show-signature', '--format=%cI', sha], signal)
+      ).trim()
+      const inventory = await apiInventory(
+        {
+          repo,
+          sha,
+          ...(reviewed ? { reviewed: true as const } : {}),
+          ...(/^\d{4}-[\dT:+Z-]+$/.test(committed) ? { committed } : {}),
+        },
+        brief,
+        {
+          names: async () =>
+            (await git(path, ['ls-tree', '-r', '-z', '--name-only', sha], signal)).split('\0'),
+          entries: async () =>
+            (
+              await git(
+                path,
+                ['grep', '-I', '-l', '-z', '-E', '[Ff]astify *(<.*>)? *\\(', sha, '--'].concat(
+                  ['ts', 'mts', 'js', 'mjs'].map((ext) => '*.' + ext),
+                ),
+                signal,
+              )
+            )
+              .split('\0')
+              .map((name) => name.slice(sha.length + 1)),
+          read: (names) => blobs(path, sha, names, signal),
+        },
+        safeSpecialistPath,
+        signal,
+      )
+      if (inventory) {
+        const size = JSON.stringify(inventory).length
+        if (size > remaining) continue
+        remaining -= size
+      }
+      overviews.push({
+        ...(await overview(project, sha, signal)),
+        ...(reviewed ? { reviewed: true as const } : {}),
+      })
+      if (inventory) api.push(inventory)
+      checked++
+    } catch {
+      // Same policy as a keyword search. Never expose Git errors.
+    }
+  }
+  if (!api.length) return
+  const missing = revisions.filter((name) => !api.some(({ sha }) => sha.startsWith(name)))
+  return {
+    checked,
+    unavailable: selected.length - checked - skipped,
+    hits: [],
+    overview: overviews,
+    api,
+    ...(missing.length ? { unavailableRevisions: missing } : {}),
+  }
+}
+
 async function inspect(
   project: Project,
   sha: string,
@@ -561,6 +698,11 @@ export async function searchProjects(
   const traces: SourceTrace[] = []
   let checked = 0
   const deadline = AbortSignal.any([signal, AbortSignal.timeout(12000)])
+  if (mode === 'specialist') {
+    const result = await endpoints(text, candidates, deadline)
+    signal.throwIfAborted()
+    if (result) return result
+  }
   if (mode === 'mention' && !query.patterns.size) return { checked: 0, unavailable: 0, hits: [] }
   for (const project of candidates) {
     if (deadline.aborted) break

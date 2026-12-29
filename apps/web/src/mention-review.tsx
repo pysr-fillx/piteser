@@ -129,11 +129,11 @@ function WorkspaceReplies({ state, dispatch }: Props) {
       <ul className="list-disc space-y-1 pl-5">
         <li>Answer connection checks, ping, help and capability questions.</li>
         <li>Answer readiness questions in a numbered list after private Board work succeeds.</li>
-        <li>Acknowledge an investigation once the Board starts it.</li>
+        <li>Acknowledge general investigations. API answers wait for your review.</li>
       </ul>
       <p className="text-muted-foreground">
-        Implementation plans stay private. Piteser won’t post AI-written text, promise changes or
-        reply to older messages. Turning this off keeps sender rules active.
+        Implementation plans stay private. Piteser won’t automatically post AI-written text, promise
+        changes or reply to older messages. Turning this off keeps sender rules active.
       </p>
       <Button
         variant={enabled ? 'outline' : 'default'}
@@ -446,7 +446,7 @@ export function MentionReview({ request, state, dispatch }: Props & { request: S
                   id={fieldId}
                   ref={keepReplyVisible}
                   className="field block max-h-[max(44px,var(--available)-10rem)] scroll-mb-16 resize-y py-2"
-                  rows={3}
+                  rows={draft.length > 300 ? 9 : 3}
                   value={draft}
                   disabled={busy}
                   aria-invalid={overLimit}

@@ -261,7 +261,9 @@ export type Workspace = MessagingChannels & {
   connections: Connection[]
 }
 export type ChatContext = {
-  slackBrief?: 'readiness' | 'implement'
+  slackBrief?: 'readiness' | 'implement' | 'investigate'
+  // Verified by the host for this Slack-originated research run only.
+  slackResearch?: { model: string; owner?: string }
   slackDecision?: true
   slackFollowup?: true
   attachments?: AttachmentContent[]

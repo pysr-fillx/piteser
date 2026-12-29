@@ -5,6 +5,7 @@ import {
   specialistProject,
   suggestSpecialists,
   type Bot,
+  type BoardComment,
   type Discussion,
   type PatchWorkspace,
   type Workspace,
@@ -17,6 +18,7 @@ type Props = {
   state: Workspace
   dispatch: Dispatch
   close: () => void
+  ownerComment?: BoardComment | undefined
 } & (
   | { post: Discussion; draft?: never; onStarted?: never }
   | {
@@ -26,7 +28,17 @@ type Props = {
     }
 )
 
-function Access({ state, bot, mixed }: { state: Workspace; bot: Bot; mixed: boolean }) {
+function Access({
+  state,
+  bot,
+  mixed,
+  gitOnly,
+}: {
+  state: Workspace
+  bot: Bot
+  mixed: boolean
+  gitOnly: boolean
+}) {
   const scope = state.specialistScopes?.[bot.id]
   if (!scope) return null
   const { repos, aws } = scope
@@ -36,13 +48,21 @@ function Access({ state, bot, mixed }: { state: Workspace; bot: Bot; mixed: bool
       <span className="wrap-anywhere">
         {repos[0] ?? 'No repository'}
         {repos.length > 1 && ' +' + (repos.length - 1)}
-        {aws && (mixed ? ' · AWS off for mixed teams' : ' · AWS read-only')}
+        {aws && !gitOnly && (mixed ? ' · AWS off for mixed teams' : ' · AWS read-only')}
       </span>
     </span>
   )
 }
 
-export function Delegation({ state, dispatch, close, post, draft, onStarted }: Props) {
+export function Delegation({
+  state,
+  dispatch,
+  close,
+  post,
+  draft,
+  onStarted,
+  ownerComment,
+}: Props) {
   const [title, setTitle] = useState((draft ?? post).title)
   const [body, setBody] = useState((draft ?? post).body)
   const [id] = useState(() => post?.id ?? draft?.id ?? crypto.randomUUID())
@@ -76,7 +96,18 @@ export function Delegation({ state, dispatch, close, post, draft, onStarted }: P
   const first = specialists[0]
   const engineer =
     !mixed && first?.id.endsWith('-engineer') && specialistProject(first.id) ? first : undefined
-  const sources = engineer && scopes?.[engineer.id]?.workspaces
+  const gitOnly =
+    !!ownerComment ||
+    !!(
+      post?.fromSlack &&
+      state.slackRequests?.some(
+        (request) =>
+          'brief-' + request.id === post.id &&
+          request.status === 'pending' &&
+          request.intent === 'investigate',
+      )
+    )
+  const sources = !ownerComment && engineer ? scopes?.[engineer.id]?.workspaces : undefined
   function changeTeam(team: Bot[] | null) {
     approve(undefined)
     setReview(false)
@@ -104,6 +135,7 @@ export function Delegation({ state, dispatch, close, post, draft, onStarted }: P
       id,
       specialists,
       coordinator,
+      ...(ownerComment ? { ownerCommentId: ownerComment.id } : {}),
       ...(workspace ? { workspace } : {}),
       ...(workspace && post ? { reviewedBrief: { title, body } } : {}),
       ...(post ? {} : { create: { title, body } }),
@@ -151,11 +183,23 @@ export function Delegation({ state, dispatch, close, post, draft, onStarted }: P
           </label>
         </div>
       )}
+      {ownerComment && (
+        <div className="mt-3 rounded-xl bg-secondary p-3 text-sm">
+          <p className="font-medium">Include your comment in this research</p>
+          <p className="mt-1 max-h-32 overflow-auto whitespace-pre-wrap wrap-anywhere" dir="auto">
+            {ownerComment.body}
+          </p>
+        </div>
+      )}
       <p className="mt-3 text-xs leading-relaxed text-muted-foreground">
         Each agent sees the brief and reports from its project. Piteser
         {coordinator && ' (' + route(state, coordinator) + ')'} summarizes all reports on the Board.
         Board attachments and other comments stay private.
-        {state.slackVerificationEnabled &&
+        {gitOnly &&
+          !workspace &&
+          ' Research uses repository snapshots only. You review any Slack reply.'}
+        {!gitOnly &&
+          state.slackVerificationEnabled &&
           !mixed &&
           first &&
           specialistProject(first.id) &&
@@ -279,7 +323,12 @@ export function Delegation({ state, dispatch, close, post, draft, onStarted }: P
                 <span className="block text-sm font-medium">{botLabel(bot)}</span>
                 <span id={'access-' + bot.id} className="block text-xs text-muted-foreground">
                   {connected ? route(state, bot) : 'Model unavailable'}
-                  <Access state={state} bot={bot} mixed={mixed && selected} />
+                  <Access
+                    state={state}
+                    bot={bot}
+                    mixed={mixed && selected}
+                    gitOnly={gitOnly && !workspace}
+                  />
                 </span>
               </span>
               <span

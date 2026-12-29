@@ -24,6 +24,7 @@ import type { Models } from './index.ts'
 import type { SpecialistContext } from './specialist-context.ts'
 import { preparePatch, type Report } from './prepare-patch.ts'
 import { checkSupport } from './files.ts'
+import { asksForSilence, draftReview, readDraft, researchReply } from './slack-draft.ts'
 import { privateBrief, privateFollowup } from './slack-decision.ts'
 import { AgentError, type DomainEvent, type Store } from './store.ts'
 
@@ -31,6 +32,7 @@ type Active = {
   id: string
   controller: AbortController
   automatic: boolean
+  request: (SlackRequest & { ownerId: string }) | undefined
   verification?: SlackVerification | undefined
 }
 type Plan = Pick<DiscussionRun, 'participants' | 'rounds' | 'parentId' | 'delegation'>
@@ -99,6 +101,10 @@ function context(post: Discussion, run: DiscussionRun, index: number, automatic:
   const { name, role, provider, model } = run.participants[index % run.participants.length]!
   const { delegation } = run
   const specialist = delegation?.specialists[index]
+  const ownerComment =
+    delegation && run.parentId
+      ? post.comments.find((item) => item.id === run.parentId && !item.author)
+      : undefined
   const project = specialist && specialistProject(specialist.id)
   // Delegated replies are append-only and always committed in team order.
   // The coordinator alone can read reports across project boundaries.
@@ -129,6 +135,7 @@ function context(post: Discussion, run: DiscussionRun, index: number, automatic:
         title: post.title,
         body: post.body,
       },
+      ...(ownerComment ? { ownerComment: ownerComment.body } : {}),
       comments: shared.map((item, i) => ({
         id: item.id,
         parentId: item.parentId,
@@ -149,9 +156,10 @@ function context(post: Discussion, run: DiscussionRun, index: number, automatic:
     input.bot = specialist ?? delegation.coordinator
     input.boardRole = specialist ? 'specialist' : 'coordinator'
     if (specialist) {
-      input.projectQuery = post.title + '\n' + post.body
+      input.projectQuery = [post.title, post.body, ownerComment?.body].filter(Boolean).join('\n')
       input.allowAws =
         !automatic &&
+        !ownerComment &&
         !!project &&
         delegation.specialists.every((bot) => specialistProject(bot.id) === project)
     }
@@ -224,7 +232,12 @@ export class DiscussionBoard {
     if (!post.body) throw new AgentError('Add a written brief before delegating.', 422)
     const specialists = cmd.specialists.map((bot) => this.recipient(bot, false))
     const coordinator = this.recipient(cmd.coordinator, true)
-    const { workspace } = cmd
+    const { workspace, ownerCommentId } = cmd
+    if (ownerCommentId) {
+      const comment = post.comments.find((item) => item.id === ownerCommentId)
+      if (workspace || cmd.create || !comment?.body || comment.author || comment.attachments)
+        throw new AgentError('Select your own text-only comment for research.', 422)
+    }
     if (workspace) {
       const engineer = specialists[0]!.id
       const project = specialistProject(engineer)
@@ -255,6 +268,7 @@ export class DiscussionBoard {
       throw new AgentError('Choose a distinct name for each agent.', 409)
     return {
       participants,
+      ...(ownerCommentId ? { parentId: ownerCommentId } : {}),
       rounds: 1,
       delegation: { specialists, coordinator, ...(workspace ? { workspace } : {}) },
     }
@@ -440,6 +454,12 @@ export class DiscussionBoard {
       id: run.id,
       controller: new AbortController(),
       automatic: !!mentionId,
+      // Keep the scope fixed if the owner sends or dismisses mid-run. The
+      // draft commit separately checks the latest request and its version.
+      request:
+        post.fromSlack && plan.delegation && !plan.delegation.workspace
+          ? this.store.read('slackRequest', post.id.slice('brief-'.length))
+          : undefined,
     })
     try {
       this.store.commit(key, ...facts)
@@ -517,13 +537,34 @@ export class DiscussionBoard {
       })
       signal.throwIfAborted()
       const { input, parentId } = context(post, run, index, active.automatic)
-      if (active.automatic && post.fromSlack) {
-        const intent = this.store.read('slackRequest', id.slice('brief-'.length))?.intent
-        if (intent === 'readiness' || intent === 'implement') input.slackBrief = intent
+      const { request } = active
+      const gitOnly = request?.status === 'pending' && request.intent === 'investigate'
+      if (gitOnly) input.allowAws = false
+      const drafting =
+        request?.status === 'pending' && researchReply(request) && !asksForSilence(request.text)
+      if (drafting) {
+        input.slackBrief = 'investigate'
+        const owner = this.store.read('slackLabels', request.id)?.userLabels[request.ownerId]
+        input.slackResearch = {
+          model: run.delegation!.coordinator.model,
+          ...(owner ? { owner } : {}),
+        }
+      } else if (
+        active.automatic &&
+        (request?.intent === 'readiness' || request?.intent === 'implement')
+      ) {
+        input.slackBrief = request.intent
       }
       // A bot may have been removed or changed while an earlier specialist worked.
       if (input.bot) this.recipient(input.bot, input.boardRole === 'coordinator')
-      if (!active.automatic && index === 0 && run.delegation && this.slack) {
+      if (
+        !active.automatic &&
+        !gitOnly &&
+        !run.parentId &&
+        index === 0 &&
+        run.delegation &&
+        this.slack
+      ) {
         active.verification = await this.verifySlack(post, run, signal)
         signal.throwIfAborted()
         this.recipient(input.bot!, false)
@@ -546,10 +587,13 @@ export class DiscussionBoard {
       }
       const files = selectedFiles(post, run)
       if (files) input.attachments = this.store.files.forModel(files, 'discussion', id)
-      const report = workspace
+      const output = workspace
         ? await preparePatch(workspace, input, this.models, this.projects!.patch!, signal)
         : await this.report(input, signal)
       signal.throwIfAborted()
+      const draft =
+        drafting && input.boardRole === 'coordinator' ? readDraft(output.body) : undefined
+      const report = draft?.report ?? output
       // Owner votes and comments can arrive while the model is generating.
       const latest = this.store.read('discussion', id)
       if (
@@ -581,7 +625,11 @@ export class DiscussionBoard {
       }
       const reply = { type: 'discussion.reply_posted' as const, discussion }
       if (done) {
-        this.store.commit(null, reply, { type: 'discussion.completed', discussion })
+        const review =
+          draft && request
+            ? draftReview(this.store, request.id, request.version, draft.suggestion)
+            : []
+        this.store.commit(null, reply, { type: 'discussion.completed', discussion }, ...review)
         this.active.delete(id)
       } else this.store.commit(null, reply)
     } catch {

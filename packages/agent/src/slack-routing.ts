@@ -4,6 +4,7 @@ import {
   type SlackMention,
   type SlackRequest,
 } from '@piteser/core'
+import { asksForSilence, researchReply } from './slack-draft.ts'
 import type { Models } from './index.ts'
 import { classifySlack, privateFollowup } from './slack-decision.ts'
 import type { Notice, Store } from './store.ts'
@@ -39,7 +40,7 @@ function readiness(cashmine: boolean) {
 const reasons: Record<SlackIntent, string> = {
   connection: 'Connection check.',
   capabilities: 'Question about current capabilities.',
-  investigate: 'Waiting for private research to start.',
+  investigate: 'Investigating privately.',
   readiness: 'Waiting for the team to finish its readiness review.',
   implement: 'Private planning only. Changes need your approval.',
   review: 'No safe automatic decision. Review this request.',
@@ -178,7 +179,12 @@ export class SlackRouting {
     const post = this.store.read('discussion', 'brief-' + key)
     const run = post?.fromSlack ? post.run : undefined
     const item = this.pending(key)
-    if (type === 'slack.delegated' && run && item?.intent === 'readiness') {
+    if (
+      type === 'slack.delegated' &&
+      run &&
+      item &&
+      (item.intent === 'readiness' || (researchReply(item) && !asksForSilence(item.text)))
+    ) {
       waiting.runId = run.id
       return
     }
@@ -192,7 +198,13 @@ export class SlackRouting {
           'I’ve started a private investigation. Any changes need approval.',
           waiting.grant,
         )
-      } else if (run && done && waiting.runId === run.id && run.status === 'completed') {
+      } else if (
+        current.intent === 'readiness' &&
+        run &&
+        done &&
+        waiting.runId === run.id &&
+        run.status === 'completed'
+      ) {
         const team = run.delegation?.specialists.map((bot) => bot.id)
         this.answer(
           current,

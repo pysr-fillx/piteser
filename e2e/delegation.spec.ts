@@ -121,3 +121,32 @@ test('delegate an existing post across Duo rotations and stop a running speciali
   await expect(engineer).toHaveAttribute('aria-pressed', 'true')
   await expect(reviewer).toHaveAttribute('aria-pressed', 'true')
 })
+
+test('a selected owner comment can start a fresh read-only delegation', async ({ page, app }) => {
+  await page.setViewportSize({ width: 320, height: 568 })
+  await button(page, 'New post').click()
+  await page.getByLabel('Title', { exact: true }).fill('CashMine API')
+  await page.getByLabel('Post body').fill('Check the pricing endpoint.')
+  await button(page, 'Publish post').click()
+  await button(page, 'Comment').click()
+  await page
+    .getByRole('textbox', { name: 'Comment', exact: true })
+    .fill('Also check the web sign-in.')
+  await button(page, 'Post comment').click()
+  await button(page, 'Research with this comment').click()
+  const dialog = page.getByRole('dialog', { name: 'Delegate work' })
+  await expect(dialog).toContainText('Also check the web sign-in.')
+  await expect(dialog).not.toContainText('AWS read-only')
+  await expect(button(page, 'Review private patch')).toHaveCount(0)
+  const submission = page.waitForRequest(app.origin + '/api/commands')
+  await button(page, 'Start delegation').click()
+  expect((await submission).postDataJSON().command).toMatchObject({
+    type: 'discussion.delegate',
+    ownerCommentId: expect.any(String),
+    specialists: [{ id: 'cashmine-engineer' }, { id: 'cashmine-maintainer' }],
+  })
+  await expect(page.getByText('Summary ready')).toBeVisible()
+  await expect(page.getByRole('list', { name: 'Replies to you' })).toContainText(
+    'CashMine Engineer',
+  )
+})

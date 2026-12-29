@@ -48,7 +48,7 @@ import './board.css'
 
 const Markdown = lazy(() => import('./markdown.tsx'))
 type Props = { state: Workspace; dispatch: Dispatch }
-type Action = { kind: 'reply' | 'invite'; parent?: BoardComment } | { kind: 'delete' | 'delegate' }
+type Action = { kind: 'reply' | 'invite' | 'delegate'; parent?: BoardComment } | { kind: 'delete' }
 const orders = [
   {
     label: 'Active',
@@ -545,6 +545,17 @@ function Comments({
                   <Reply />
                   Reply
                 </Button>
+                {!comment.author && !comment.attachments && !!comment.body && !!post.body && (
+                  <Button
+                    variant="ghost"
+                    disabled={post.running}
+                    aria-label="Research with this comment"
+                    onClick={() => act({ kind: 'delegate', parent: comment })}
+                  >
+                    <UsersRound />
+                    Research
+                  </Button>
+                )}
                 {!comment.boardRole && (
                   <Button
                     variant="ghost"
@@ -589,7 +600,10 @@ function Detail({ state, dispatch, id, back }: Props & { id: string; back: () =>
   }
   function continueRun() {
     const run = post?.run
-    if (run?.delegation) return act({ kind: 'delegate' })
+    if (run?.delegation) {
+      const parent = post?.comments.find((c) => c.id === run.parentId)
+      return act({ kind: 'delegate', ...(parent ? { parent } : {}) })
+    }
     const parent =
       post?.comments.findLast((c) => c.runId === run?.id) ??
       post?.comments.find((c) => c.id === run?.parentId)
@@ -697,7 +711,13 @@ function Detail({ state, dispatch, id, back }: Props & { id: string; back: () =>
             />
           )}
           {action?.kind === 'delegate' && (
-            <Delegation state={state} post={post} dispatch={dispatch} close={close} />
+            <Delegation
+              state={state}
+              post={post}
+              ownerComment={action.parent}
+              dispatch={dispatch}
+              close={close}
+            />
           )}
           {action?.kind === 'reply' && (
             <Write post={post} dispatch={dispatch} parent={action.parent} close={close} />

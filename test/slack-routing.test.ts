@@ -338,6 +338,13 @@ test('a restart during a readiness run leaves a private review without an automa
 test('a recovered owner follow-up starts one private inventory review, even with workspace replies enabled', async (t) => {
   const { agent, store, receive, grant, requests, wait, sends, calls, reads } = setup(t, {
     classify: async () => 'investigate',
+    report: async (input) =>
+      input.boardRole === 'coordinator'
+        ? JSON.stringify({
+            summary: 'Private review complete.',
+            reply: 'GET /user/preferences returns a time zone.',
+          })
+        : 'Private specialist report.',
   })
   await grant()
   const item = mention(10, {
@@ -363,7 +370,17 @@ test('a recovered owner follow-up starts one private inventory review, even with
   assert.equal(request!.observed, 'owner')
   assert.equal(request!.recovered, true)
   assert.equal(request!.status, 'pending')
-  assert.ok(request!.suggestion)
+  assert.equal(request!.suggestion, 'GET /user/preferences returns a time zone.')
+  assert.equal(request!.deciding, false)
+  assert.match(request!.reason, /Research complete/)
+  assert.ok(
+    calls
+      .slice(1)
+      .every((c) => c.slackBrief === 'investigate' && c.slackResearch?.model === 'local'),
+  )
+  const post = store.read('discussion', 'brief-' + request!.id)!
+  assert.equal(post.comments.at(-1)?.body, 'Private review complete.')
+  assert.doesNotMatch(post.comments.at(-1)!.body, /\/user\/preferences/)
   assert.equal(request!.automatic, false)
   assert.deepEqual(sends, [])
   assert.equal(calls[0]?.slackFollowup, true)
@@ -484,4 +501,120 @@ test('an ignored recovered tag accepts an owner reply while a live tag still req
     'paired',
   )
   assert.deepEqual(sends, [['CTEAM', original.threadTs, reply]])
+})
+
+test('a live endpoint assignment keeps the reply available for the findings, even under an automatic grant', async (t) => {
+  let generation = 0
+  const { grant, receive, agent, requests, sends, store, wait } = setup(t, {
+    classify: async () => 'investigate',
+    report: async (input) =>
+      input.boardRole === 'coordinator'
+        ? JSON.stringify({
+            summary: 'Private evidence',
+            reply: 'GET /example/list returns items. Version ' + ++generation,
+          })
+        : 'Specialist findings',
+  })
+  await grant()
+  await receive(
+    mention(1, { text: 'I have no answer from you. What does GET /example/list return?' }),
+  )
+  await wait('slack.review_requested')
+  const first = requests()[0]!
+  assert.match(first.suggestion!, /Version 1/)
+  assert.equal(first.status, 'pending')
+  assert.equal(first.automatic, false)
+  const post = store.read('discussion', 'brief-' + first.id)!
+  await agent.dispatch(
+    'redo',
+    { type: 'discussion.delegate', id: post.id, ...post.run!.delegation! },
+    'web',
+    'paired',
+  )
+  await wait('slack.review_requested', 2)
+  const second = requests()[0]!
+  assert.match(second.suggestion!, /Version 2/)
+  await assert.rejects(
+    agent.dispatch(
+      'old',
+      { type: 'slack.reply', id: first.id, version: first.version, text: first.suggestion! },
+      'web',
+      'paired',
+    ),
+    { status: 409 },
+  )
+  assert.deepEqual(sends, [])
+})
+
+test('a coordinator cannot turn a private report, unsafe answer or cancelled request into a suggestion', async (t) => {
+  const invalid = [
+    'Private report',
+    ...[
+      '<@UOWNER> ping',
+      'https://example.invalid',
+      'source.ts:17',
+      'x'.repeat(3001),
+      '@channel check this',
+      '`markdown`',
+      'token="private-value"',
+    ].map((reply) => JSON.stringify({ summary: 'Private summary.', reply })),
+    JSON.stringify({ summary: 'Private summary.', reply: 'Something', command: 'extra' }),
+  ]
+  const gate = Promise.withResolvers<string>()
+  const { agent, grant, receive, requests, sends, wait } = setup(t, {
+    classify: async () => 'investigate',
+    report: async (input) =>
+      input.boardRole === 'coordinator' ? (invalid.shift() ?? gate.promise) : 'Private',
+  })
+  await grant()
+  const count = invalid.length
+  for (let i = 0; i < count; i++) {
+    await receive(mention(i, { text: 'Check /user/demo.' }))
+    await wait('slack.review_requested', i + 1)
+    assert.equal(requests()[0]?.suggestion, undefined)
+    assert.equal(requests()[0]?.deciding, false)
+  }
+  await receive(mention(count, { text: 'Check /user/demo.' }))
+  await wait('discussion.reply_posted', count * 3 + 2)
+  const last = requests()[0]!
+  await agent.dispatch(
+    'dismiss',
+    { type: 'slack.dismiss', id: last.id, version: last.version },
+    'web',
+    'phone',
+  )
+  gate.resolve(JSON.stringify({ summary: 'Done', reply: 'Must not reopen' }))
+  await wait('discussion.completed', count + 1)
+  assert.equal(requests()[0]?.status, 'dismissed')
+  assert.equal(requests()[0]?.suggestion, undefined)
+  assert.deepEqual(sends, [])
+})
+
+test('explicit silence still blocks an automatic send and a failed inventory returns to review', async (t) => {
+  const { wait, requests, grant, receive, sends } = setup(t, {
+    classify: async () => 'investigate',
+    report: async (input) => {
+      if (input.slackBrief === 'investigate') throw Error('model unavailable')
+      return 'Private'
+    },
+  })
+  await grant()
+  for (const [i, text] of [
+    'No reply needed.',
+    'There is no response expected.',
+    'I got no response before. Do not reply.',
+    'Stay silent.',
+    'ไม่ต้องตอบ',
+  ].entries()) {
+    await receive(mention(i, { text: 'Check /user/demo. ' + text }))
+    await wait('slack.review_requested', i + 1)
+    assert.match(requests()[0]!.reason, /asked for no reply/)
+    assert.equal(requests()[0]!.suggestion, undefined)
+  }
+  await receive(mention(5, { text: 'What does /user/demo return?' }))
+  await wait('discussion.failed')
+  await wait('slack.review_requested', 6)
+  assert.equal(requests()[0]!.deciding, false)
+  assert.match(requests()[0]!.reason, /could not finish/)
+  assert.deepEqual(sends, [])
 })

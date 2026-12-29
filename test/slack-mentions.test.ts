@@ -388,3 +388,46 @@ test('public replies distinguish rejection from uncertainty without retries', as
     assert.equal(await transport.send('CTEST', '1.000002', 'reply'), expected)
   assert.equal(posts, 7)
 })
+
+test('verified inline API references can go to private research, with the normal formatting boundaries', () => {
+  const text = '<@UBOT> Which endpoint serves `/user/example/*` in `org/repo`?'
+  const section = (value: string) => [{ type: 'section', text: { type: 'mrkdwn', text: value } }]
+  for (const blocks of [
+    undefined,
+    section(text),
+    [
+      {
+        type: 'rich_text',
+        elements: [
+          {
+            type: 'rich_text_section',
+            elements: [
+              { type: 'user', user_id: 'UBOT' },
+              { type: 'text', text: ' Which endpoint serves ' },
+              { type: 'text', text: '/user/example/*', style: { code: true } },
+              { type: 'text', text: ' in ' },
+              { type: 'text', text: 'org/repo', style: { code: true } },
+              { type: 'text', text: '?' },
+            ],
+          },
+        ],
+      },
+    ],
+  ]) {
+    const item = normalizeMention(channel({ ...bot, text, blocks }), installation)
+    assert.equal(item?.reviewOnly, true)
+    assert.equal(item?.researchOnly, true)
+  }
+  for (const event of [
+    { text, blocks: section(text + ' more') },
+    { text, files: [{ id: 'F' }] },
+    { text, is_ext_shared_channel: true },
+    { text: text + ' `../local`' },
+    { text: text + ' `git status`' },
+    { text: text + ' ```echo 1```' },
+  ]) {
+    const item = normalizeMention(channel({ ...bot, ...event }), installation)
+    assert.equal(item?.researchOnly, undefined)
+    assert.equal(item?.reviewOnly, true)
+  }
+})
