@@ -20,7 +20,10 @@ export function asksForSilence(text: string) {
 }
 
 export function researchReply(request: SlackRequest) {
-  return request.intent === 'investigate' && (privateFollowup(request) || !!apiBrief(request.text))
+  return (
+    request.intent === 'investigate' &&
+    (request.agentQuestion || privateFollowup(request) || !!apiBrief(request.text))
+  )
 }
 
 // Only a deliberately separate, bounded plain-text reply may enter the owner
@@ -52,13 +55,14 @@ export function readDraft(body: string) {
   }
 }
 
-// Commit the draft with the completed Board turn. It cannot enter the
-// automatic-send path, even under a current workspace grant.
+// Only the original automatic Board run can request a live delivery check.
+// A saved draft or a manual rerun cannot authorize a later send.
 export function draftReview(
   store: Store,
   id: string,
   version: number,
   suggestion?: string,
+  checked = false,
 ): DomainEvent[] {
   const request = store.read('slackRequest', id)
   if (
@@ -68,18 +72,27 @@ export function draftReview(
     !researchReply(request)
   )
     return []
+  const deciding = !!(
+    checked &&
+    suggestion &&
+    request.agentQuestion &&
+    request.deciding &&
+    version === 1
+  )
   return [
     {
-      type: 'slack.review_requested',
+      type: deciding ? 'slack.decided' : 'slack.review_requested',
       slackRequest: {
         ...request,
-        deciding: false,
+        deciding,
         suggestion,
         version: version + 1,
         updatedAt: Date.now(),
-        reason: suggestion
-          ? 'Research complete. Check the suggested reply before sending.'
-          : 'Research complete. Review the reports and write a reply.',
+        reason: deciding
+          ? 'Checking the original Slack question before replying.'
+          : suggestion
+            ? 'Research complete. Check the suggested reply before sending.'
+            : 'Research complete. Review the reports and write a reply.',
       },
     },
   ]

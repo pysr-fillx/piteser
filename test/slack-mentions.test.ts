@@ -63,6 +63,31 @@ test('channel intake preserves the sender, root, and thread with only normalized
   )
 })
 
+test('technical bot questions can quote HTTP routes and relative source files, never shell or traversal', () => {
+  for (const value of [
+    'GET /example/:id/balance-history',
+    'backend/src/crontab/tasks/snapshot.task.ts',
+    'frontend/',
+  ]) {
+    const text = '<@UBOT> Can you explain `' + value + '`?'
+    const mention = normalizeMention(channel({ ...bot, text }), installation)
+    assert.equal(mention?.reviewOnly, true)
+    assert.equal(mention?.researchOnly, true)
+  }
+  for (const value of [
+    'GET /foo; sh',
+    'backend/../hidden.ts',
+    'backend/.env',
+    'npm install',
+    'src/a.ts && command',
+  ]) {
+    const text = '<@UBOT> Check `' + value + '`'
+    const mention = normalizeMention(channel({ ...bot, text }), installation)
+    assert.equal(mention?.reviewOnly, true)
+    assert.equal(mention?.researchOnly, undefined)
+  }
+})
+
 test('a mention cannot bypass app, workspace, sender, tag, and original event checks', () => {
   for (const event of [
     { user: 'UBOT' },

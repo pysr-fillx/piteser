@@ -10,6 +10,10 @@ export type ApiRoute = {
   returns?: string
   basis?: 'response schema' | 'handler' | 'handler branch'
   conditions?: string[]
+  query?: {
+    at: string
+    integers: { name: string; minimum?: number; maximum?: number; default?: number }[]
+  }
 }
 export type ApiInventory = {
   repo: string

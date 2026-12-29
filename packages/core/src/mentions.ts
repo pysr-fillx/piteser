@@ -24,7 +24,7 @@ export function stripSlackStatusMarkup(text: string) {
 // in a technical brief. Commands, code blocks and traversal stay in review.
 export function stripSlackInventoryMarkup(text: string) {
   return stripSlackStatusMarkup(text).replace(
-    /`(main|[a-fA-F\d]{7,40}|[\w-]+\/[\w-]+(?:\.[\w-]+)*|(?:\/(?:[\w-]+|:[\w-]+))+(?:\/\*)?)`/gu,
+    /`(main|[a-fA-F\d]{7,40}|[\w-]+\/[\w-]+(?:\.[\w-]+)*|(?:(?:GET|HEAD|POST|PUT|PATCH|DELETE) )?(?:\/(?:[\w-]+|:[\w-]+))+(?:\/\*)?|(?:backend|frontend|mobile|src|apps|packages)\/(?:[\w-]+\/)*(?:[\w-]+(?:\.[\w-]+)*\.[cm]?[jt]sx?)?)`/gu,
     '$1',
   )
 }
@@ -81,6 +81,7 @@ export type SlackMentionTransport = {
   teamId: string
   appId: string
   lookupLabel?: (id: string) => Promise<string | undefined>
+  confirmDirect?: (request: SlackRequest) => Promise<boolean>
   send: (
     channelId: string,
     threadTs: string,
@@ -133,6 +134,8 @@ export const slackRequest = z.strictObject({
   reason: z.string(),
   reply: reply.optional(),
   automatic: z.boolean(),
+  // Records the research mode. Only a live grant and the original run can send.
+  agentQuestion: z.literal(true).optional(),
   intent: slackIntent.optional(),
   deciding: z.boolean().optional(),
   suggestion: reply.optional(),
@@ -172,6 +175,7 @@ export const slackCommand = z.discriminatedUnion('type', [
   z.strictObject({ type: z.literal('slack.monitor'), enabled: z.boolean(), expected: id }),
   z.strictObject({ type: z.literal('slack.recover'), ...slackLocation, expected: id }),
   z.strictObject({ type: z.literal('slack.workspace'), enabled: z.boolean(), expected: id }),
+  z.strictObject({ type: z.literal('slack.agentReplies'), enabled: z.boolean(), expected: id }),
   z.strictObject({ type: z.literal('slack.research'), id, version }),
   z.strictObject({ type: z.literal('slack.resolve'), id, version, runId: id }),
   z.strictObject({ type: z.literal('slack.reply'), id, version, text: reply }),

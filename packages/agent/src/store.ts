@@ -67,6 +67,7 @@ const schemas = {
     appId: id,
     ownerId: id,
     enabled: z.boolean(),
+    agentSince: z.int().nonnegative().optional(),
     changedAt: z.int(),
     grant: id,
   }),

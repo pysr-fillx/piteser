@@ -183,6 +183,7 @@ export class Agent {
       case 'slack.dismiss':
       case 'slack.allow':
       case 'slack.workspace':
+      case 'slack.agentReplies':
       case 'slack.revoke':
         if (source !== 'web' || !session)
           throw new AgentError('Review Slack mentions in the paired app.', 403)

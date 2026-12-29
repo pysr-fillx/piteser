@@ -12,12 +12,13 @@ import type { Notice, Store } from './store.ts'
 type Stored = SlackRequest & { ownerId: string }
 type Waiting = {
   grant: string | undefined
+  agentGrant: string | undefined
   runId?: string
 }
 type Answer = (request: Stored, suggestion: string, grant: string | undefined) => void
 
-// The classifier chooses an intent. The server owns every public word. Never
-// interpolate a Slack profile, model response, project path or private finding.
+// Workspace templates never interpolate a Slack profile, model response,
+// project path or private finding. Research has a separate opt-in.
 function capability(teamAvailable: boolean) {
   return teamAvailable
     ? 'I can coordinate private research and summarize it for my owner.'
@@ -54,19 +55,27 @@ export class SlackRouting {
   private readonly models: Models
   private readonly shutdown: AbortSignal
   private readonly answer: Answer
+  private readonly deliverResearch: (request: Stored, grant: string) => void
   private readonly waiting = new Map<string, Waiting>()
   private readonly detach: () => void
   private tail = Promise.resolve()
 
-  constructor(store: Store, models: Models, shutdown: AbortSignal, answer: Answer) {
+  constructor(
+    store: Store,
+    models: Models,
+    shutdown: AbortSignal,
+    answer: Answer,
+    deliverResearch: (request: Stored, grant: string) => void,
+  ) {
     this.store = store
     this.models = models
     this.shutdown = shutdown
     this.answer = answer
+    this.deliverResearch = deliverResearch
     this.detach = store.subscribe((notice) => this.observe(notice))
   }
 
-  enqueue(mention: SlackMention, id: string, grant: string | undefined) {
+  enqueue(mention: SlackMention, id: string, grant: string | undefined, agentGrant?: string) {
     this.tail = this.tail
       .then(async () => {
         if (!this.pending(id)) return
@@ -80,6 +89,7 @@ export class SlackRouting {
           ...current,
           deciding: intent === 'readiness' || intent === 'investigate',
           intent,
+          ...(intent === 'investigate' && agentGrant ? { agentQuestion: true as const } : {}),
           updatedAt: Date.now(),
           reason: reasons[intent],
         }
@@ -119,7 +129,7 @@ export class SlackRouting {
           return
         }
         // The Board must claim this specific queue entry before an acknowledgment.
-        if (intent !== 'implement') this.waiting.set(id, { grant })
+        if (intent !== 'implement') this.waiting.set(id, { grant, agentGrant })
         this.store.commit(
           null,
           {
@@ -190,6 +200,20 @@ export class SlackRouting {
     }
     this.waiting.delete(key)
     queueMicrotask(() => {
+      if (this.shutdown.aborted) return
+      if (waiting.agentGrant && done && run?.status === 'completed' && waiting.runId === run.id) {
+        const candidate = this.store.read('slackRequest', key)
+        if (
+          candidate?.agentQuestion &&
+          candidate.deciding &&
+          candidate.status === 'pending' &&
+          candidate.version === 2 &&
+          candidate.suggestion
+        ) {
+          this.deliverResearch(candidate, waiting.agentGrant)
+          return
+        }
+      }
       const current = this.pending(key)
       if (!current) return
       if (run && type === 'slack.delegated' && current.intent === 'investigate') {

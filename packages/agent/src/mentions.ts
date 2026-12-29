@@ -15,6 +15,7 @@ import { AgentError, Store } from './store.ts'
 import { MentionResearch, type ResearchSource } from './research.ts'
 import { canClassifySlack, privateBrief, privateFollowup } from './slack-decision.ts'
 import { asksForSilence } from './slack-draft.ts'
+import { agentQuestion } from './agent-answer.ts'
 import { SlackRouting } from './slack-routing.ts'
 import type { Models } from './index.ts'
 import { isSlackTask } from './slack-action.ts'
@@ -122,6 +123,14 @@ export class SlackInbox {
         this.models,
         this.shutdown,
         (request, suggestion, grant) => this.answer(transport, request, suggestion, grant),
+        (request, grant) => {
+          const work = this.deliverResearch(transport, request, grant).catch(() => {
+            console.error('Could not complete automatic Slack delivery.')
+            return ''
+          })
+          this.sending.add(work)
+          void work.finally(() => this.sending.delete(work))
+        },
       )
     this.stopHandoffs = slackHandoffs(
       this.store,
@@ -177,6 +186,9 @@ export class SlackInbox {
       slackAutoBoard: this.autoBoard,
       slackDecisions: !!this.routing,
       slackWorkspaceReplies: !!this.workspace(account),
+      ...(account.confirmDirect
+        ? { slackAgentReplies: !!this.workspace(account)?.agentSince }
+        : {}),
       ...(this.routing ? { slackWorkspaceVersion: this.workspaceVersion(account) } : {}),
     }
   }
@@ -191,6 +203,91 @@ export class SlackInbox {
     const id = receipt('workspace', account.teamId, account.appId, account.ownerId)
     const rule = this.store.read('slackWorkspace', id)
     return rule?.enabled && belongs(rule, account) ? rule : undefined
+  }
+
+  private agentGrant(account: SlackMentionTransport, message: SlackMention | SlackRequest) {
+    const rule = this.workspace(account)
+    if (
+      !rule?.agentSince ||
+      !account.confirmDirect ||
+      !agentQuestion(message) ||
+      Math.floor(Number(message.messageTs) * 1000) <= rule.agentSince
+    )
+      return
+    return rule.grant
+  }
+
+  private async deliverResearch(account: SlackMentionTransport, candidate: Stored, grant: string) {
+    let confirmed = false
+    if (account.confirmDirect && this.agentGrant(account, candidate) === grant) {
+      try {
+        confirmed = await account.confirmDirect(candidate)
+      } catch {
+        // A missing channel, stale message or unavailable API requires review.
+      }
+    }
+    // Sending, dismissal, a grant rotation or a newer draft can win during
+    // the Slack read. Claim only this version, immediately before delivery.
+    const request = this.store.read('slackRequest', candidate.id)
+    if (
+      this.shutdown.aborted ||
+      !request ||
+      request.status !== 'pending' ||
+      request.version !== candidate.version ||
+      !request.deciding ||
+      !belongs(request, account)
+    )
+      return ''
+    const { teamId, appId, channelId, threadTs, suggestion } = request
+    const key = receipt('agent-answer', teamId, appId, channelId, request.messageTs)
+    // Multiple distinct questions are legitimate. Bound bot-to-bot loops,
+    // counting failed and uncertain attempts too.
+    const recent = this.store
+      .list('slackRequest')
+      .filter(
+        (item) =>
+          belongs(item, account) &&
+          item.channelId === channelId &&
+          item.threadTs === threadTs &&
+          item.automatic &&
+          item.agentQuestion &&
+          item.reply &&
+          item.updatedAt > Date.now() - 3600000,
+      )
+    const normalize = (s: string) => s.normalize('NFKC').toLowerCase().replace(/\s+/gu, ' ').trim()
+    const repeated =
+      recent.length >= 5 ||
+      recent.some(
+        (item) => normalize(item.text) === normalize(request.text) || item.reply === suggestion,
+      )
+    if (
+      confirmed &&
+      !repeated &&
+      !this.store.has(key) &&
+      request.agentQuestion &&
+      suggestion &&
+      this.agentGrant(account, request) === grant
+    ) {
+      return this.send(
+        account,
+        key,
+        { ...request, reason: 'Direct research replies for internal agents are enabled.' },
+        suggestion,
+        true,
+      )
+    }
+    this.store.commit(null, {
+      type: 'slack.review_requested',
+      slackRequest: {
+        ...request,
+        deciding: false,
+        updatedAt: Date.now(),
+        reason: repeated
+          ? 'Repeated question or thread limit reached. Review before replying.'
+          : 'Could not confirm the current message and permission. Review before replying.',
+      },
+    })
+    return ''
   }
 
   private answer(
@@ -264,19 +361,22 @@ export class SlackInbox {
       else delete message.followupContext
     }
 
-    // The claim receipt survives manual retries and dismissals. Even a different
-    // bot replying in the same thread cannot start an automatic conversation.
+    // Templates have a separate, once-per-thread receipt. The optional
+    // research grant is limited to individual live bot questions.
     const autoKey = receipt('automatic', teamId, appId, channelId, threadTs)
-    // A newly eligible inline code sample may start private research only.
+    // Inline source references may be researched but never trigger a template.
     const inline = mention.researchOnly && stripSlackStatusMarkup(mention.text).includes('`')
-    const workspace = followup || inline ? undefined : this.workspace(account)
+    const policy = this.workspace(account)
+    const ownerOnly =
+      !!policy?.agentSince && sender === 'bot' && !followup && !agentQuestion(mention)
+    const workspace = followup || inline || ownerOnly ? undefined : policy
     const grant =
       workspace && Math.floor(Number(messageTs) * 1000) > workspace.changedAt
         ? workspace.grant
         : undefined
     const { reply, ...decision } = triage(
       mention,
-      followup ? undefined : this.ruleFor(account, mention),
+      followup || ownerOnly ? undefined : this.ruleFor(account, mention),
       this.store.has(autoKey),
       !!grant,
     )
@@ -294,11 +394,11 @@ export class SlackInbox {
     }
     const incoming = { type: 'slack.mention_received' as const, slackRequest }
     if (!reply) {
-      if (this.routing && !decision.check && canClassifySlack(mention)) {
+      if (this.routing && !decision.check && !ownerOnly && canClassifySlack(mention)) {
         slackRequest.deciding = true
         slackRequest.reason = 'Checking the request privately.'
         this.store.commit(key, incoming, { type: 'slack.decision_requested', slackRequest })
-        this.routing.enqueue(mention, id, grant)
+        this.routing.enqueue(mention, id, grant, this.agentGrant(account, mention))
         return
       }
       const review = { type: 'slack.review_requested' as const, slackRequest }
@@ -320,6 +420,30 @@ export class SlackInbox {
   ) {
     const account = this.transport
     if (!account || this.shutdown.aborted) throw new AgentError('Slack is unavailable.', 503)
+    if (cmd.type === 'slack.agentReplies') {
+      const rule = this.workspace(account)
+      if (
+        !rule ||
+        rule.grant !== cmd.expected ||
+        !!rule.agentSince === cmd.enabled ||
+        (cmd.enabled && !account.confirmDirect)
+      )
+        throw new AgentError(
+          'Check workspace replies and refresh before changing agent replies.',
+          409,
+        )
+      this.store.commit(key, {
+        type: 'slack.workspace_changed',
+        slackWorkspace: {
+          ...rule,
+          grant: randomUUID(),
+          agentSince: cmd.enabled ? Date.now() : undefined,
+        },
+      })
+      return cmd.enabled
+        ? 'Direct replies enabled for new internal bot questions.'
+        : 'Direct agent replies turned off.'
+    }
     if (cmd.type === 'slack.workspace') {
       if (!this.routing) throw new AgentError('Slack decisions are unavailable.', 409)
       const { teamId, appId, ownerId } = account

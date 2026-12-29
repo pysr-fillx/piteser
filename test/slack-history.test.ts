@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { createSlackConnector, slackHistory, SlackHistoryError } from '@piteser/slack'
-import type { SlackHistory } from '@piteser/core'
+import type { SlackHistory, SlackMentionTransport, SlackRequest } from '@piteser/core'
 import { auth, settings } from '../demo/fixture.ts'
 
 const bot = { botId: auth.bot_id, botUserId: auth.user_id }
@@ -83,6 +83,69 @@ test('the connector exposes the authenticated reader without fetching until cons
   await connector.stop()
   await assert.rejects(history.channels(signal), { name: 'AbortError' })
   assert.equal(calls.length, 2)
+})
+
+test('direct delivery requires a fresh membership check and the same unedited bot question', async (t) => {
+  let confirm: SlackMentionTransport['confirmDirect']
+  const question: SlackRequest = {
+    teamId: 'TTEST',
+    appId: 'ATEST',
+    channelId: room.id,
+    sender: 'bot',
+    senderId: agent.bot_id,
+    messageTs: stamp(1),
+    threadTs: root,
+    text: 'What does GET /account/list return?',
+    id: 'message',
+    version: 2,
+    createdAt: 0,
+    updatedAt: 0,
+    reason: '',
+    status: 'pending',
+    automatic: false,
+  }
+  const original = {
+    ...agent,
+    ts: question.messageTs,
+    thread_ts: root,
+    text: '<@UBOT> ' + question.text,
+  }
+  let member = true
+  let entry: unknown = original
+  let lookups = 0
+  const connector = await createSlackConnector(settings, () => null, {
+    fetchImpl: async (url) => {
+      const path = new URL(String(url)).pathname
+      if (path === '/api/auth.test') return Response.json(auth)
+      if (path === '/api/users.conversations') {
+        lookups++
+        return Response.json({ ok: true, channels: [{ ...room, is_shared: !member }] })
+      }
+      assert.equal(path, '/api/conversations.replies')
+      return Response.json({ ok: true, messages: [active, entry] })
+    },
+    onMentionTransport: (transport) => {
+      confirm = transport.confirmDirect
+    },
+  })
+  t.after(() => connector.stop())
+  assert.ok(confirm)
+  assert.equal(await confirm(question), true)
+  for (const change of [
+    { text: '<@UBOT> A different request' },
+    { text: '<@UOWNER> ' + question.text },
+    { edited: { ts: stamp(2) } },
+    { files: [{}] },
+    { bot_id: 'BOTHER', bot_profile: undefined },
+    { team: 'TOTHER' },
+  ]) {
+    entry = { ...original, ...change }
+    assert.equal(await confirm(question), false)
+  }
+  member = false
+  entry = original
+  await assert.rejects(confirm(question), { code: 'denied' })
+  assert.equal(lookups, 8)
 })
 
 test('only current joined internal public and private channels are eligible, even on a replay', async () => {

@@ -5,7 +5,13 @@ import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { setImmediate as tick } from 'node:timers/promises'
 import { Agent, Store, type Notice } from '@piteser/agent'
-import { command, type ChatContext, type SlackMention, type SlackIntent } from '@piteser/core'
+import {
+  command,
+  type ChatContext,
+  type SlackMention,
+  type SlackIntent,
+  type SlackMentionTransport,
+} from '@piteser/core'
 
 const identity = { teamId: 'TT', appId: 'AA', ownerId: 'UOWNER' }
 function mention(n: number, extra: Partial<SlackMention> = {}): SlackMention {
@@ -33,6 +39,7 @@ function setup(
     classify?: (text: string) => Promise<SlackIntent>
     report?: (input: ChatContext) => Promise<string>
     outcome?: 'sent' | 'unknown'
+    confirmDirect?: SlackMentionTransport['confirmDirect']
   } = {},
 ) {
   const sends: string[][] = []
@@ -61,6 +68,32 @@ function setup(
       lookup: () => assert.fail('external lookup'),
       specialists: {
         scopes: {},
+        async forReply() {
+          return {
+            checked: 1,
+            unavailable: 0,
+            hits: [],
+            api: [
+              {
+                repo: 'team/app',
+                sha: 'a1'.repeat(20),
+                registered: 1,
+                files: 1,
+                gaps: { withheldFiles: 0, unresolved: 0 },
+                requested: {},
+                topics: {},
+                routes: [
+                  {
+                    route: 'GET /example/list',
+                    at: 'src/routes.ts:7',
+                    guards: [],
+                    returns: '{ items }',
+                  },
+                ],
+              },
+            ],
+          }
+        },
         async read(_, __, ___, allowAws) {
           reads.push(allowAws)
           return 'PRIVATE snapshot'
@@ -73,6 +106,7 @@ function setup(
   agent.slackInbox.bind(
     {
       ...identity,
+      ...(options.confirmDirect ? { confirmDirect: options.confirmDirect } : {}),
       ownerId: options.ownerId ?? identity.ownerId,
       lookupLabel: async (key) => (key === 'CTEAM' ? 'cashmine-team-ai' : undefined),
       async send(...args) {
@@ -106,7 +140,27 @@ function setup(
       },
       { timeout: 3000, interval: 5 },
     )
-  return { agent, store, sends, events, calls, reads, grant, receive, requests, wait, close }
+  const agents = (enabled = true, expected = agent.snapshot().slackWorkspaceVersion!) =>
+    agent.dispatch(
+      crypto.randomUUID(),
+      { type: 'slack.agentReplies', enabled, expected },
+      'web',
+      'paired',
+    )
+  return {
+    agent,
+    store,
+    sends,
+    events,
+    calls,
+    reads,
+    grant,
+    agents,
+    receive,
+    requests,
+    wait,
+    close,
+  }
 }
 
 test('A3 answers after the actual project team finishes, without publishing private text', async (t) => {
@@ -617,4 +671,234 @@ test('explicit silence still blocks an automatic send and a failed inventory ret
   assert.equal(requests()[0]!.deciding, false)
   assert.match(requests()[0]!.reason, /could not finish/)
   assert.deepEqual(sends, [])
+})
+
+const question = (n: number, extra: Partial<SlackMention> = {}) =>
+  mention(n, {
+    threadTs: '1700000000.123456',
+    text: 'CashMine question ' + n + '. What does GET /example/list return?',
+    ...extra,
+  })
+
+function directSetup(t: TestContext, options: Parameters<typeof setup>[1] = {}) {
+  let answer = 0
+  return setup(t, {
+    classify: async () => 'investigate',
+    confirmDirect: async () => true,
+    report: async (input) =>
+      input.slackAnswerCheck
+        ? 'SEND'
+        : input.boardRole === 'coordinator'
+          ? JSON.stringify({
+              summary: 'Private conclusion',
+              reply: 'Answer ' + ++answer + '. It returns items [S1].',
+            })
+          : 'Private specialist report',
+    ...options,
+  })
+}
+
+test('only the paired owner can opt in separately and workspace revocation clears the grant', async (t) => {
+  const { agent, agents, grant } = directSetup(t)
+  assert.equal(agent.snapshot().slackAgentReplies, false)
+  await assert.rejects(agents(), { status: 409 })
+  await grant()
+  const expected = agent.snapshot().slackWorkspaceVersion!
+  await assert.rejects(
+    agent.dispatch('unpaired', { type: 'slack.agentReplies', enabled: true, expected }, 'web'),
+    { status: 403 },
+  )
+  await agents()
+  assert.equal(agent.snapshot().slackAgentReplies, true)
+  await assert.rejects(agents(false, expected), { status: 409 })
+  await grant(false)
+  await grant()
+  assert.equal(agent.snapshot().slackAgentReplies, false)
+  const unsupported = setup(t)
+  await unsupported.grant()
+  await assert.rejects(unsupported.agents(), { status: 409 })
+})
+
+test('direct answers support distinct bot questions in the same thread and in other internal channels', async (t) => {
+  const { grant, agents, receive, wait, sends, events, reads, calls, requests } = directSetup(t)
+  await grant()
+  await agents()
+  const first = question(1, {
+    reviewOnly: true,
+    researchOnly: true,
+    text: 'CashMine. What does `GET /example/list` return for accounts connected with a read-only API key, or other accounts? Check `backend/src/routes/user/account.ts`.',
+  })
+  await Promise.all([receive(first), receive({ ...first, eventId: 'EvRetry' })])
+  await wait('slack.reply_sent')
+  await receive(question(2, { senderId: 'BSECOND' }))
+  await wait('slack.reply_sent', 2)
+  await receive(question(3, { channelId: 'GPRIVATE', senderId: 'BTHIRD' }))
+  await wait('slack.reply_sent', 3)
+  assert.deepEqual(
+    sends.map((s) => s[0]),
+    ['CTEAM', 'CTEAM', 'GPRIVATE'],
+  )
+  assert.equal(
+    sends[0]![2],
+    'Source: team/app@a1a1a1a1\nAnswer 1. It returns items (src/routes.ts:7).',
+  )
+  assert.ok(sends.every((s) => s[1] === first.threadTs && !s[2]!.includes('Private')))
+  assert.ok(events.indexOf('discussion.completed') < events.indexOf('slack.reply_claimed'))
+  assert.ok(
+    requests().every((r) => r.status === 'sent' && r.automatic && r.agentQuestion && !r.deciding),
+  )
+  assert.deepEqual(reads, [])
+  const checks = calls.filter((c) => c.slackAnswerCheck)
+  assert.equal(checks.length, 3)
+  for (const check of checks) {
+    assert.ok(
+      !check.bot &&
+        !check.projectQuery &&
+        !check.attachments &&
+        !check.history.length &&
+        !check.tasks.length &&
+        !check.memories.length,
+    )
+    assert.doesNotMatch(check.prompt, /Private|Atlas|BATLAS|UOWNER/)
+    assert.match(check.prompt, /src\/routes.ts:7/)
+  }
+  assert.ok(
+    calls
+      .filter((c) => c.boardRole)
+      .every((c) => c.slackResearch?.direct && !c.allowAws && !c.projectQuery),
+  )
+})
+
+test('a stale or revoked grant, changed message or failed live read leaves a checked draft in review', async (t) => {
+  for (const action of ['revoke', 'changed', 'error', 'dismiss']) {
+    const entered = Promise.withResolvers<void>()
+    const finish = Promise.withResolvers<boolean>()
+    const app = directSetup(t, {
+      confirmDirect: async () => {
+        entered.resolve()
+        return finish.promise
+      },
+    })
+    await app.grant()
+    await app.agents()
+    await app.receive(question(1))
+    await entered.promise
+    if (action === 'revoke') {
+      await app.agents(false)
+      await app.agents()
+    }
+    if (action === 'dismiss') {
+      const { id, version } = app.requests()[0]!
+      await app.agent.dispatch('dismiss', { type: 'slack.dismiss', id, version }, 'web', 'paired')
+    }
+    if (action === 'error') finish.reject(new Error('unavailable'))
+    else finish.resolve(action !== 'changed')
+    if (action !== 'dismiss') {
+      await app.wait('slack.review_requested')
+      const request = app.requests()[0]!
+      assert.equal(request.deciding, false)
+      assert.equal(request.status, 'pending')
+      assert.match(request.suggestion!, /returns items/)
+    }
+    await tick()
+    assert.deepEqual(app.sends, [])
+    await app.close()
+  }
+})
+
+test('sensitive, unverified, historical and human questions do not get public research answers', async (t) => {
+  const { grant, agents, receive, wait, requests, sends, calls } = directSetup(t)
+  await grant()
+  await agents()
+  const cases: Partial<SlackMention>[] = [
+    { text: 'What is the payout ETA?' },
+    { text: 'Can you approve the release?' },
+    { text: 'Please implement the new totals endpoint.' },
+    { text: 'Give me a read-only API key.' },
+    { text: 'What is the staff password?' },
+    { reviewOnly: true },
+    { sender: 'human', senderId: 'UHUMAN' },
+    { senderId: 'UAPP' },
+    { observed: 'owner' },
+    { observed: 'direct', recovered: true },
+    { messageTs: '1710000000.123456' },
+    { text: 'GET /example/list. Please do not respond.' },
+  ]
+  for (const [i, extra] of cases.entries()) {
+    await receive(question(i + 1, extra))
+    await wait('slack.review_requested', i + 1)
+  }
+  assert.equal(requests().length, cases.length)
+  assert.ok(requests().every((r) => !r.agentQuestion && !r.automatic))
+  assert.ok(calls.every((c) => !c.slackAnswerCheck && !c.slackResearch?.direct))
+  assert.deepEqual(sends, [])
+})
+
+test('invalid citations, unsafe text, ambiguous verdicts and failed checks cannot be sent', async (t) => {
+  for (const [reply, verdict] of [
+    ['Unsupported [S19].', 'SEND'],
+    ['We will ship tomorrow [S1].', 'SEND'],
+    ['No source here.', 'SEND'],
+    ['Read it on example.com [S1].', 'SEND'],
+    ['It returns items [S1].', 'SEND or REVIEW'],
+    ['It returns items [S1].', 'REVIEW unsupported'],
+    ['It returns items [S1].', ''],
+  ] as const) {
+    const app = directSetup(t, {
+      report: async (input) => {
+        if (input.slackAnswerCheck) {
+          if (!verdict) throw Error('unavailable')
+          return verdict
+        }
+        return input.boardRole === 'coordinator'
+          ? JSON.stringify({ summary: 'Private', reply })
+          : 'Private'
+      },
+      confirmDirect: async () => assert.fail('Unverified draft reached delivery'),
+    })
+    await app.grant()
+    await app.agents()
+    await app.receive(question(1))
+    await app.wait('slack.review_requested')
+    assert.equal(app.requests()[0]!.deciding, false)
+    assert.equal(app.events.includes('slack.reply_claimed'), false)
+    assert.deepEqual(app.sends, [])
+    await app.close()
+  }
+})
+
+test('bot loops stop at repeated questions and five attempts per thread, even after a restart', async (t) => {
+  const directory = mkdtempSync(join(tmpdir(), 'piteser-direct-'))
+  const first = directSetup(t, { directory, outcome: 'unknown' })
+  try {
+    await first.grant()
+    await first.agents()
+    for (let i = 1; i <= 4; i++) {
+      await first.receive(question(i))
+      await first.wait('slack.delivery_unknown', i)
+    }
+    await first.close()
+    const app = directSetup(t, {
+      directory,
+      report: async (input) =>
+        input.slackAnswerCheck
+          ? 'SEND'
+          : JSON.stringify({
+              summary: 'Private',
+              reply: 'Response [S1] ' + input.runId.slice(0, 6),
+            }),
+    })
+    assert.equal(app.agent.snapshot().slackAgentReplies, true)
+    await app.receive(question(5, { text: question(1).text.toUpperCase() }))
+    await app.wait('slack.review_requested')
+    await app.receive(question(6))
+    await app.wait('slack.reply_sent')
+    await app.receive(question(7))
+    await app.wait('slack.review_requested', 2)
+    assert.equal(app.sends.length, 1)
+    await app.close()
+  } finally {
+    await first.close()
+    rmSync(directory, { recursive: true, force: true })
+  }
 })

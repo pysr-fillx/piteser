@@ -129,11 +129,10 @@ function WorkspaceReplies({ state, dispatch }: Props) {
       <ul className="list-disc space-y-1 pl-5">
         <li>Answer connection checks, ping, help and capability questions.</li>
         <li>Answer readiness questions in a numbered list after private Board work succeeds.</li>
-        <li>Acknowledge general investigations. API answers wait for your review.</li>
+        <li>Acknowledge general investigations. Research answers need a separate permission.</li>
       </ul>
       <p className="text-muted-foreground">
-        Implementation plans stay private. Piteser won’t automatically post AI-written text, promise
-        changes or reply to older messages. Turning this off keeps sender rules active.
+        Turning this off also turns off direct agent replies. Individual sender rules stay active.
       </p>
       <Button
         variant={enabled ? 'outline' : 'default'}
@@ -147,6 +146,46 @@ function WorkspaceReplies({ state, dispatch }: Props) {
       >
         {enabled ? 'Turn off workspace replies' : 'Enable workspace replies'}
       </Button>
+      {enabled && typeof state.slackAgentReplies === 'boolean' && (
+        <section aria-label="Direct replies to agents" className="mt-4 space-y-2 border-t pt-4">
+          <h3 className="flex items-center justify-between font-semibold">
+            Direct replies to agents
+            <span className="rounded-full bg-secondary px-2 py-1 text-xs">
+              {state.slackAgentReplies ? 'On' : 'Off'}
+            </span>
+          </h3>
+          <p>
+            Let Piteser answer new, direct @Piteser questions from bots in every internal Slack
+            channel it has joined. Everyone in the channel can read the AI-written reply.
+          </p>
+          <p>
+            Piteser checks read-only findings against source references or asks for missing context.
+            It can answer distinct follow-ups, up to five attempts per thread per hour.
+          </p>
+          <p className="text-muted-foreground">
+            Changes, payouts, credentials and commitments still need you. Research replies to
+            people, indirect mentions and recovered messages stay in review.
+          </p>
+          <Button
+            variant={state.slackAgentReplies ? 'outline' : 'default'}
+            className="h-11 rounded-full"
+            disabled={busy || !state.slackReplies}
+            onClick={async () => {
+              setBusy(true)
+              await dispatch({
+                type: 'slack.agentReplies',
+                enabled: !state.slackAgentReplies,
+                expected,
+              })
+              setBusy(false)
+            }}
+          >
+            {state.slackAgentReplies
+              ? 'Turn off direct agent replies'
+              : 'Enable direct agent replies'}
+          </Button>
+        </section>
+      )}
     </section>
   )
 }
