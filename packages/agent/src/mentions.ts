@@ -3,6 +3,7 @@ import {
   matchesRule,
   slackChecks,
   slackMention,
+  stripSlackStatusMarkup,
   type DiscussionSummary,
   type SlackCommand,
   type SlackMention,
@@ -13,6 +14,7 @@ import {
 import { AgentError, Store } from './store.ts'
 import { MentionResearch, type ResearchSource } from './research.ts'
 import { canClassifySlack, privateBrief, privateFollowup } from './slack-decision.ts'
+import { asksForSilence } from './slack-draft.ts'
 import { SlackRouting } from './slack-routing.ts'
 import type { Models } from './index.ts'
 import { isSlackTask } from './slack-action.ts'
@@ -200,10 +202,7 @@ export class SlackInbox {
     const { teamId, appId, channelId, threadTs } = request
     const key = receipt('automatic', teamId, appId, channelId, threadTs)
     const attempted = this.store.has(key)
-    const silent =
-      /\b(?:no (?:repl(?:y|ies)|responses?|answers?)|(?:no need to|do not|don['’]t|never|please avoid) (?:respond|reply|answer|send|post)|keep (?:this|it) private|stay silent)\b|ไม่ต้องตอบ/iu.test(
-        request.text.normalize('NFKC').replace(/\s+/gu, ' '),
-      )
+    const silent = asksForSilence(request.text)
     if (
       !privateFollowup(request) &&
       grant &&
@@ -223,7 +222,13 @@ export class SlackInbox {
         : 'Review this suggested reply before sending.'
     this.store.commit(null, {
       type: 'slack.review_requested',
-      slackRequest: { ...request, reason, suggestion, deciding: false, updatedAt: Date.now() },
+      slackRequest: {
+        ...request,
+        reason,
+        suggestion: silent ? undefined : suggestion,
+        deciding: false,
+        updatedAt: Date.now(),
+      },
     })
   }
 
@@ -262,7 +267,9 @@ export class SlackInbox {
     // The claim receipt survives manual retries and dismissals. Even a different
     // bot replying in the same thread cannot start an automatic conversation.
     const autoKey = receipt('automatic', teamId, appId, channelId, threadTs)
-    const workspace = followup ? undefined : this.workspace(account)
+    // A newly eligible inline code sample may start private research only.
+    const inline = mention.researchOnly && stripSlackStatusMarkup(mention.text).includes('`')
+    const workspace = followup || inline ? undefined : this.workspace(account)
     const grant =
       workspace && Math.floor(Number(messageTs) * 1000) > workspace.changedAt
         ? workspace.grant

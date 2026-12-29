@@ -12,7 +12,9 @@ The paired app can include read-only evidence in a specialist chat, a task repor
 
 When [automatic Board research](../README.md#automatic-board-research) is enabled, the request text determines whether CashMine or FillX specialists should investigate. If no project is named, Piteser checks the source channel name. A general request goes to Planner and Reviewer when available. Display names cannot select a project or grant access. Piteser reads the reports and posts a short private conclusion.
 
-The configured models see the Slack brief including resolved mentions. Project specialists can receive their own project’s read-only snapshot evidence. Automatic Board runs cannot use AWS, fetch Slack report history, load a patch workspace, send a message or publish changes. The Slack inbox can independently acknowledge a successful Board start or answer a readiness check after the original run finishes. This requires a current workspace reply grant. It never quotes the private reports. Start a new, reviewed delegation on the post for additional access.
+The configured models see the Slack brief including resolved mentions. Project specialists can receive their own project’s read-only snapshot evidence. Automatic Board runs cannot use AWS, fetch Slack report history, load a patch workspace, send a message or publish changes. With a current workspace reply grant the Slack inbox can acknowledge a general live investigation when it starts or answer a readiness check after it finishes.
+
+For endpoint investigations and investigations from private Slack follow-ups, Piteser keeps the mention available for the actual answer. The coordinator returns a private Board conclusion and a separate reply for the owner to review. Only a completed run on the same pending request can update that suggestion. Sending, dismissing or replacing a draft invalidates earlier approvals. To include new information in an existing investigation, choose **Research** on your own text-only comment and review the team. The new run uses the brief and that comment with repository snapshots only.
 
 ## Repository snapshots
 
@@ -32,7 +34,9 @@ Use up to twelve trusted local Git checkouts with their own `.git` directory. Ch
 
 The research model receives repository names, revisions, conventional directories, workflow paths and up to eight keyword hits with paths and line numbers. The reader omits source lines. Broad queries prioritize exact titles and schedules before sampling up to 64 files per revision. For scheduled jobs it can connect a single default Wrangler cron to a JavaScript or TypeScript Worker handler and a directly called local named export. Evidence shows the service, schedule, locations and recognizable delivery API. This static check cannot establish deployment or delivery.
 
-If a service is missing from the default branch, an operator can add up to four reviewed snapshots across the twelve checkouts. For example, place an approved commit at `refs/piteser/reviewed/weekly` in the private local checkout and add `"reviewed": ["weekly"]` to its specialist project entry. Piteser labels the extra revision and keeps the primary one. Neither the Slack research reader nor an incoming request can select these refs.
+For API questions the specialist can trace Fastify registrations, mounted prefixes, hooks, response schemas and inferred handler fields in committed TypeScript and JavaScript. It can also report evidence of a bearer header in the web client and authentication hook. The local parser never executes the project. The model sees structured facts, locations and coverage limits. Dynamic registrations, external plugins, withheld files and unresolved code can leave gaps. A missing match applies only to the routes inspected. A matching header does not establish live access or account eligibility.
+
+An operator can add up to four reviewed snapshots across the twelve checkouts. For example, place an approved commit at `refs/piteser/reviewed/weekly` in the private local checkout and add `"reviewed": ["weekly"]` to its specialist project entry. Piteser labels the extra revision and keeps the primary one. An API investigation compares a named revision only when its hash matches a configured snapshot. The server never passes a sender’s revision to Git. Local Slack keyword research uses the primary snapshots only.
 
 ## Verify Slack delivery
 

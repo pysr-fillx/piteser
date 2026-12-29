@@ -169,6 +169,7 @@ export const discussionCommand = z.discriminatedUnion('type', [
     type: z.literal('discussion.delegate'),
     id,
     ...delegation.shape,
+    ownerCommentId: id.optional(),
     create: z.strictObject({ title, body: text(12000) }).optional(),
     reviewedBrief: z.strictObject({ title, body: text(12000) }).optional(),
   }),

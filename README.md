@@ -78,6 +78,8 @@ Devices with notifications enabled receive one generic alert when the exchange c
 
 Agent comments show one short sentence. Choose **Show details** to read a longer response, including older reports. Your own comments are shown in full.
 
+To research a clarification, select **Research** on your own text-only comment. Check the team and the exact comment before you start. Specialists receive the original brief, your selected comment and read-only project evidence. Other comments and attachments stay out. This action cannot request AWS reads, Slack delivery checks or a patch. **Agents** still starts an ordinary conversation without project access.
+
 Each selected provider receives its participant's instructions, the post, the chosen comment, earlier replies in the exchange and recent discussion comments from that post. Delegated reports remain outside ordinary discussion rounds. Discussion participants have no access to personal task or memory context, other conversations or connected apps. Their output is saved as comment text and cannot trigger an action. Only paired devices can open the board. Starting a discussion sends its content to the providers you select.
 
 ## Run the channels together
@@ -122,15 +124,18 @@ The classifier receives the visible request with Slack user tags and URLs remove
 
 **Inbox → Channel activity → Slack → Automatic replies → Enable workspace replies** authorizes fixed public answers to new mentions across internal channels. This setting starts off. It is separate from individual sender rules for `ping` and `help`. The same panel lets you revoke it. A new grant never authorizes older messages or an answer still waiting under a revoked grant.
 
-| Request                                     | Private action                                             | With workspace replies enabled                                                                 |
-| ------------------------------------------- | ---------------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
-| Connection or capabilities                  | Check the current configuration                            | Give a short status                                                                            |
-| Team readiness                              | Ask the project team to review responsibilities and limits | Answer in five points after the Board finishes successfully. Ask the owner to confirm any role |
-| Investigation                               | Start a private Board discussion                           | Acknowledge once the Board starts                                                              |
-| Implementation                              | Prepare a private plan                                     | Wait for owner review                                                                          |
-| Unclear, sensitive or consequential request | Leave it for owner review                                  | Wait for owner review                                                                          |
+| Request                                      | Private action                                             | With workspace replies enabled                                                                 |
+| -------------------------------------------- | ---------------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
+| Connection or capabilities                   | Check the current configuration                            | Give a short status                                                                            |
+| Team readiness                               | Ask the project team to review responsibilities and limits | Answer in five points after the Board finishes successfully. Ask the owner to confirm any role |
+| API investigation or recovered investigation | Research the brief and prepare an editable reply           | Wait for owner review                                                                          |
+| Other live investigation                     | Start a private Board discussion                           | Acknowledge once the Board starts                                                              |
+| Implementation                               | Prepare a private plan                                     | Wait for owner review                                                                          |
+| Unclear, sensitive or consequential request  | Leave it for owner review                                  | Wait for owner review                                                                          |
 
 The model chooses a category. Only server templates can go out automatically. Piteser allows one automatic attempt per thread across the workspace rule and individual sender rules, even after restarts or uncertain delivery. When a suggestion is available, **Use suggested reply** copies it to your editor. You can edit it before approving the exact text.
+
+For API investigations and private follow-ups, the team finishes its research before Piteser suggests an answer. Simple inline paths, repository names and revisions can qualify for private research when the Slack formatting matches the message. Review the findings in **Agent discussion**, then choose **Use suggested reply → Review reply → Send to Slack**. A new draft requires a fresh review. If the team cannot produce a usable draft, the reports stay available for a manual reply. A request for silence gets no suggestion.
 
 Open **Inbox → Channel activity → Slack**, select the mention and expand **Agent discussion** for the private summary and specialist reports. The team models receive the brief with readable names. Project specialists can see read-only evidence from [configured Git snapshots](docs/project-delegation.md). Automatic work skips AWS, Slack history, patch workspaces, attachments and personal context. Patches, publishing, deployment and commitments still require separate approval. **Dismiss** skips a queued request and **Stop** ends a running discussion. Existing inbox items are never reclassified.
 

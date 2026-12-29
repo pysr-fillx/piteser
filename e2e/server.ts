@@ -49,6 +49,7 @@ const models: Models = {
       memories,
       patchRequest,
       slackDecision,
+      slackBrief,
     },
     signal,
   ) {
@@ -82,6 +83,13 @@ const models: Models = {
           .join(', ') +
         '.'
       )
+      return
+    }
+    if (slackBrief === 'investigate' && bot?.coordinator) {
+      yield JSON.stringify({
+        summary: 'The private team checked the API.',
+        reply: 'GET /user/demo returns the account status.',
+      })
       return
     }
     if (discussion) {

@@ -427,3 +427,42 @@ test(
     assert.equal(calls.length, 2)
   },
 )
+
+test(
+  'only a paired research delegation shares the chosen owner clarification with the team',
+  limits,
+  async (t) => {
+    const { send, agent, delegate, finished, post, calls, reads } = fixture(t, {
+      select() {
+        return assert.fail('no Slack history for comment research')
+      },
+      verify: async () => assert.fail('no verification'),
+    })
+    await send({ type: 'discussion.create', id, ...create })
+    await send({ type: 'discussion.comment', id, body: 'Unrelated owner note' })
+    await send({
+      type: 'discussion.comment',
+      id,
+      body: 'Confirm the backend role and check pricing.',
+    })
+    const owner = post().comments.at(-1)!
+    const cmd = { ...delegate, ownerCommentId: owner.id }
+    await assert.rejects(agent.dispatch('unpaired', cmd, 'web'), { status: 403 })
+    await assert.rejects(send({ ...cmd, ownerCommentId: 'missing' }), { status: 422 })
+    const done = finished()
+    await send(cmd)
+    await done
+    assert.equal(post().comments[2]?.parentId, owner.id)
+    assert.equal(calls.length, 3)
+    for (const input of calls) {
+      assert.equal(JSON.parse(input.prompt).ownerComment, owner.body)
+      assert.doesNotMatch(input.prompt, /Unrelated owner/)
+      assert.equal(input.attachments, undefined)
+    }
+    assert.ok(
+      reads.length === 2 &&
+        reads.every((r) => !r.aws && r.query.includes(owner.body) && r.query.includes(create.body)),
+    )
+    await assert.rejects(send({ ...cmd, ownerCommentId: post().comments[2]!.id }), { status: 422 })
+  },
+)

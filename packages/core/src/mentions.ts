@@ -20,6 +20,14 @@ export function stripSlackStatusMarkup(text: string) {
     '$1',
   )
 }
+// Only simple route patterns, repository coordinates and revisions are safe
+// in a technical brief. Commands, code blocks and traversal stay in review.
+export function stripSlackInventoryMarkup(text: string) {
+  return stripSlackStatusMarkup(text).replace(
+    /`(main|[a-fA-F\d]{7,40}|[\w-]+\/[\w-]+(?:\.[\w-]+)*|(?:\/(?:[\w-]+|:[\w-]+))+(?:\/\*)?)`/gu,
+    '$1',
+  )
+}
 export const slackChecks = {
   ping: 'Pong! Slack is connected.',
   help: 'Mention me with ping to test the connection. Other requests go to the owner for review.',

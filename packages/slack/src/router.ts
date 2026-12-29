@@ -1,5 +1,10 @@
 import { z } from 'zod'
-import { slackMention, stripSlackStatusMarkup, type SlackMention } from '@piteser/core'
+import {
+  slackMention,
+  stripSlackStatusMarkup,
+  stripSlackInventoryMarkup,
+  type SlackMention,
+} from '@piteser/core'
 import type { SlackSettings } from './config.ts'
 
 type Identity = Pick<SlackSettings, 'teamId' | 'ownerId' | 'appId'> & {
@@ -434,11 +439,29 @@ export function normalizeMention(body: unknown, identity: Identity): SlackMentio
     .replaceAll('&lt;', '<')
     .replaceAll('&gt;', '>')
     .replaceAll('&amp;', '&')
-  const format = sectionsText
-    ? 'research'
-    : event.blocks
-      ? matchingRichText(event.blocks, event.text, botUserId)
-      : 'plain'
+  const inline =
+    source.includes('`') &&
+    !stripSlackInventoryMarkup(source).includes('`') &&
+    stripSlackStatusMarkup(source).includes('`')
+  const verifiedInline =
+    inline &&
+    (!event.blocks ||
+      sectionsText ||
+      (historyText(source, event.blocks)?.verified &&
+        visibleBlock
+          .safeParse(event.blocks[0])
+          .data?.elements[0].elements.some(
+            (part) =>
+              part.type === 'user' &&
+              part.user_id === botUserId &&
+              !Object.values(part.style ?? {}).some(Boolean),
+          )))
+  const format =
+    sectionsText || verifiedInline
+      ? 'research'
+      : event.blocks
+        ? matchingRichText(event.blocks, event.text, botUserId)
+        : 'plain'
   const restricted =
     parsed.data.is_ext_shared_channel ||
     parsed.data.is_shared_channel ||
@@ -452,7 +475,7 @@ export function normalizeMention(body: unknown, identity: Identity): SlackMentio
     /\p{Cf}|&lt;@/u.test(source) ||
     ((!event.blocks || sectionsText) && !unstyledPrefix(before)) ||
     /^\s*>/m.test(text) ||
-    (sectionsText ? stripSlackStatusMarkup(sectionsText) : text).includes('`')
+    (!verifiedInline && (sectionsText ? stripSlackStatusMarkup(sectionsText) : text).includes('`'))
   const normalized = slackMention.safeParse({
     eventId: event_id,
     teamId,
