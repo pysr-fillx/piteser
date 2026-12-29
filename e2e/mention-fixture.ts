@@ -10,7 +10,15 @@ type Input = Pick<SlackMention, 'text'> &
   Partial<
     Pick<
       SlackMention,
-      'sender' | 'senderId' | 'channelId' | 'threadTs' | 'reviewOnly' | 'researchOnly'
+      | 'sender'
+      | 'senderId'
+      | 'channelId'
+      | 'threadTs'
+      | 'reviewOnly'
+      | 'researchOnly'
+      | 'observed'
+      | 'recovered'
+      | 'followupContext'
     >
   >
 
@@ -24,6 +32,7 @@ export async function syntheticMentions(agent: Agent, directory: string) {
     ['UMINA', 'Mina'],
     ['UDOM', 'Dom'],
     ['UMAIL', 'Mika Chen'],
+    ['UOWNER', 'Owner'],
     ['CTEAM', 'cashmine-team-ai'],
   ])
   agent.slackInbox.bind(
@@ -44,6 +53,15 @@ export async function syntheticMentions(agent: Agent, directory: string) {
     process.env.PITESER_TEST_AUTO_BOARD === '1',
     process.env.PITESER_TEST_DECISIONS === '1',
   )
+  if (process.env.PITESER_TEST_MONITORING === '1')
+    agent.attachSlackHistory(
+      { ...identity, ownerId: 'UOWNER' },
+      {
+        channels: async () => [{ id: 'CTEAM', name: 'cashmine-team-ai' }],
+        scan: async () => [],
+        replay: async () => undefined,
+      },
+    )
   function inject(
     {
       text,
@@ -53,6 +71,9 @@ export async function syntheticMentions(agent: Agent, directory: string) {
       threadTs,
       reviewOnly,
       researchOnly,
+      observed,
+      recovered,
+      followupContext,
     }: Input,
     sequence: number,
   ) {
@@ -71,6 +92,9 @@ export async function syntheticMentions(agent: Agent, directory: string) {
       senderLabel: sender === 'bot' ? 'Atlas' : sender === 'human' ? 'Maya' : 'Owner',
       reviewOnly,
       researchOnly,
+      observed,
+      recovered,
+      followupContext,
       text,
     })
   }

@@ -40,6 +40,11 @@ const message = {
   threadTs: timestamp,
   messageTs: timestamp,
   text: z.string().max(40000),
+  // Provenance is set by the read-only history adapter, never by a Slack
+  // sender. An observed request always requires approval for an external reply.
+  observed: z.enum(['direct', 'owner', 'name', 'thread']).optional(),
+  recovered: z.boolean().optional(),
+  followupContext: z.string().max(4000).optional(),
 }
 export const slackMention = z.strictObject({
   ...message,
@@ -48,6 +53,20 @@ export const slackMention = z.strictObject({
   researchOnly: z.literal(true).optional(),
 })
 export type SlackMention = z.infer<typeof slackMention>
+
+const slackLocation = { channelId: scope.channelId, threadTs: timestamp, messageTs: timestamp }
+export type SlackHistory<Signal> = {
+  channels: (signal: Signal) => Promise<{ id: string; name: string }[]>
+  scan: (
+    channelId: string,
+    window: { since: number; until: number; threads: readonly string[]; recovered: boolean },
+    signal: Signal,
+  ) => Promise<SlackMention[]>
+  replay: (
+    location: Pick<SlackMention, 'channelId' | 'threadTs' | 'messageTs'>,
+    signal: Signal,
+  ) => Promise<SlackMention | undefined>
+}
 
 export type SlackMentionTransport = {
   ownerId: string
@@ -142,6 +161,8 @@ export function matchesRule(request: SlackMention | SlackRequest, rule: SlackRul
 // An owner can authorize text for a specific revision, never supply a Slack
 // destination or impersonate an incoming sender through the web command API.
 export const slackCommand = z.discriminatedUnion('type', [
+  z.strictObject({ type: z.literal('slack.monitor'), enabled: z.boolean(), expected: id }),
+  z.strictObject({ type: z.literal('slack.recover'), ...slackLocation, expected: id }),
   z.strictObject({ type: z.literal('slack.workspace'), enabled: z.boolean(), expected: id }),
   z.strictObject({ type: z.literal('slack.research'), id, version }),
   z.strictObject({ type: z.literal('slack.resolve'), id, version, runId: id }),

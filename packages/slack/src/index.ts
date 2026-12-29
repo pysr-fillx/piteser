@@ -1,13 +1,20 @@
 import { App, LogLevel, webApi } from '@slack/bolt'
-import { slackMention, slackReplyLimit, type SlackMentionTransport } from '@piteser/core'
+import {
+  slackMention,
+  slackReplyLimit,
+  type SlackHistory,
+  type SlackMentionTransport,
+} from '@piteser/core'
 import { z } from 'zod'
 import { readSettings, SetupError, type SlackSettings } from './config.ts'
 import { slackDirectory, type DirectoryAccess } from './directory.ts'
+import { slackHistory } from './history.ts'
 import { makeRouter, type MessageHandler, type MentionHandler } from './router.ts'
 import manifest from '../../../manifest.json' with { type: 'json' }
 
 export { readSettings, SetupError, type SlackSettings }
 export { slackVerifier } from './verification.ts'
+export { SlackHistoryError, slackHistory } from './history.ts'
 export type { MessageHandler, SlackMessage } from './router.ts'
 
 export type SlackFetch = webApi.FetchFunction
@@ -16,6 +23,7 @@ export type ConnectorOptions = {
   report?: (message: string) => void
   onFilePermissions?: (permissions: { read: boolean; send: boolean }) => void
   onMention?: MentionHandler
+  onHistory?: (reader: SlackHistory<AbortSignal>) => void
   onMentionTransport?: (transport: SlackMentionTransport) => void
 }
 
@@ -164,6 +172,7 @@ export async function createSlackConnector(
   const identity = await checkInstallation(settings, fetchImpl)
   options.onFilePermissions?.(identity.files)
   const controller = new AbortController()
+  options.onHistory?.(slackHistory(settings, identity, fetchImpl, controller.signal))
   options.onMentionTransport?.(
     mentionTransport(settings, fetchImpl, controller.signal, identity.directory),
   )

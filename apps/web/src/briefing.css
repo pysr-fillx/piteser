@@ -72,11 +72,13 @@ button:hover > .brief-source {
     font-size: 0.75rem;
   }
   .brief-time,
+  .brief-actions svg,
   .activity-filter-label {
     display: none;
   }
 }
 :root[data-low-height] .inbox-activity > p,
+:root[data-low-height][data-keyboard] .inbox-activity > button,
 :root[data-low-height][data-keyboard] .inbox-activity > [role='group'] {
   display: none;
 }

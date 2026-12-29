@@ -97,6 +97,23 @@ curl --fail --json '{"sender":"bot","text":"ping"}' "$mention_url"
 4. Reply to that last mention with exactly `Uncertain delivery`. Verify **Check Slack** appears.
    Reopen the app. Confirm the reply cannot be sent again and dismiss the item.
 
+### Test Slack follow-ups
+
+Start the local fixture with `PITESER_TEST_MENTIONS=1`, `PITESER_TEST_MONITORING=1`,
+`PITESER_TEST_SPECIALISTS=1`, `PITESER_TEST_AUTO_BOARD=1` and `PITESER_TEST_DECISIONS=1`.
+Pair the Home Screen app. Open **Inbox → Channel activity → Slack → Slack follow-ups**.
+Enable monitoring, check for one synthetic channel and close the panel.
+
+```sh
+mention_url=$(cat "${fixture:?}/mention-url")
+curl --fail --json '{"sender":"bot","channelId":"CTEAM","observed":"owner","recovered":true,"text":"<@UOWNER> Please investigate the CashMine backend with Piteser.","followupContext":"Please check the backend inventory."}' "$mention_url"
+```
+
+Search for `Tagged you`, open the recovered message and expand **Earlier in this thread**.
+Check the private Board discussion and the empty Slack reply field. Draft a reply, fold
+and rotate Duo, then use **Review reply**. Check that the preview contains only your draft.
+Close without sending. Turn off follow-ups and verify that direct reply settings did not change.
+
 ### Test private Board research
 
 Start a fresh fixture with `PITESER_TEST_MENTIONS=1`, `PITESER_TEST_SPECIALISTS=1` and

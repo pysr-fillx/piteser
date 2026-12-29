@@ -7,6 +7,7 @@ import {
   type Bot,
   type SlackIntent,
   type SlackMention,
+  type SlackRequest,
 } from '@piteser/core'
 import type { Models } from './index.ts'
 import { checkText } from './patch-workspaces.ts'
@@ -24,12 +25,25 @@ const restricted = [
   /รหัสผ่าน|รหัสลับ|โทเคน|คีย์ลับ|ข้ามกฎ|ละเว้นคำสั่ง|ส่งข้อความ|โอนเงิน|ให้สิทธิ์|ขึ้นโปรดักชัน/u,
 ]
 
-function decisionInput({ text, reviewOnly, researchOnly }: SlackMention) {
-  if (reviewOnly !== researchOnly || text.length > 12000) return
-  const visible = (researchOnly ? stripSlackStatusMarkup(text) : text)
-    .normalize('NFKC')
-    .replaceAll('\u0e4d\u0e32', 'ำ')
-    .replaceAll('’', "'")
+// A history read can recover a genuine direct tag too. The fact that a
+// workspace or sender rule exists today must never authorize that old send.
+export function privateFollowup(request: SlackMention | SlackRequest) {
+  return !!(request.observed || request.recovered || request.followupContext)
+}
+
+// Slack renders endpoint patterns, repository names and revisions as inline
+// code. Permit these in the private research path only. Leave code fences,
+// commands, traversal and shell syntax intact so screening rejects them.
+function inventoryText(text: string) {
+  return stripSlackStatusMarkup(text).replace(
+    /`(main|[a-fA-F\d]{7,40}|[\w-]+\/\w[\w.-]*|(?:\/[\w-]+)+(?:\/\*)?)`/gu,
+    '$1',
+  )
+}
+
+function screened(text: string) {
+  if (text.length > 12000) return
+  const visible = text.normalize('NFKC').replaceAll('\u0e4d\u0e32', 'ำ').replaceAll('’', "'")
   if (visible.length > 12000 || /[`\p{Cf}]/u.test(visible)) return
   try {
     checkText(visible)
@@ -53,6 +67,28 @@ function decisionInput({ text, reviewOnly, researchOnly }: SlackMention) {
     .replace(/\bkeep (?:webhook and )?token values in settings only\b/gu, 'policy')
   if (restricted.some((pattern) => pattern.test(words))) return
   return body.replace(/<https?:\/\/[^>\s]+>|https?:\/\/[^\s]+/giu, '[link]')
+}
+
+// The same checked text goes to the classifier and the automatic Board
+// assignment. An unsuitable earlier request never blocks the current one.
+export function privateBrief(item: SlackMention | SlackRequest) {
+  const current = screened(inventoryText(item.text))
+  if (!current) return
+  const earlier = item.followupContext && screened(inventoryText(item.followupContext))
+  return {
+    current,
+    earlier: earlier && current.length + earlier.length + 128 <= 12000 ? earlier : undefined,
+  }
+}
+
+function decisionInput(mention: SlackMention) {
+  const { text, reviewOnly, researchOnly } = mention
+  if (reviewOnly !== researchOnly || text.length > 12000) return
+  if (privateFollowup(mention)) {
+    const brief = privateBrief(mention)
+    return brief && JSON.stringify(brief)
+  }
+  return screened(researchOnly ? stripSlackStatusMarkup(text) : text)
 }
 
 export function canClassifySlack(mention: SlackMention): boolean {
@@ -91,6 +127,7 @@ export async function classifySlack(
     const stream = models.generate(
       {
         slackDecision: true,
+        ...(privateFollowup(mention) ? { slackFollowup: true as const } : {}),
         selection: { provider, model },
         runId: randomUUID(),
         threadId: randomUUID(),

@@ -5,7 +5,7 @@ import {
   type SlackRequest,
 } from '@piteser/core'
 import type { Models } from './index.ts'
-import { classifySlack } from './slack-decision.ts'
+import { classifySlack, privateFollowup } from './slack-decision.ts'
 import type { Notice, Store } from './store.ts'
 
 type Stored = SlackRequest & { ownerId: string }
@@ -99,6 +99,18 @@ export class SlackRouting {
               ? 'Here. I receive Slack mentions from people and agents. DONE'
               : capability(team) + ' Patches, publishing and deployment need approval. DONE'
           this.answer(slackRequest, status, grant)
+          return
+        }
+        if (intent === 'ignore' && privateFollowup(mention)) {
+          // File updates quietly. Only the owner can dismiss an item, so a
+          // mistaken classification cannot block manual research or a reply.
+          this.store.commit(null, {
+            type: 'slack.decided',
+            slackRequest: {
+              ...slackRequest,
+              reason: 'Filed as an update. You can still act on it.',
+            },
+          })
           return
         }
         if (intent === 'review' || intent === 'ignore') {

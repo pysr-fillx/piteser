@@ -221,7 +221,9 @@ const mentionCallback = envelope.extend({
 const visibleStyle = z
   .record(z.string(), z.boolean())
   .refine((style) =>
-    Object.entries(style).every(([key, on]) => !on || key === 'bold' || key === 'italic'),
+    Object.entries(style).every(
+      ([key, on]) => !on || key === 'bold' || key === 'italic' || key === 'code',
+    ),
   )
   .optional()
 const visibleSection = z.strictObject({
@@ -255,6 +257,7 @@ function matchingRichText(blocks: unknown[], fallback: string, botUserId: string
   const block = visibleBlock.safeParse(blocks[0])
   if (!block.success) return
   const parts = block.data.elements[0].elements
+  if (parts.some((part) => part.style?.code)) return
   const users = parts.filter((part) => part.type === 'user')
   const installed = users.filter((part) => part.user_id === botUserId)
   if (installed.length !== 1 || Object.values(installed[0]?.style ?? {}).some(Boolean)) return
@@ -324,10 +327,57 @@ function matchingSections(blocks: unknown[], fallback: string) {
   return visible
 }
 
-export function normalizeMention(body: unknown, identity: Identity): SlackMention | undefined {
-  const parsed = mentionCallback.safeParse(body)
-  if (!parsed.success || !authorized(parsed.data, identity, true)) return
-  const { event, event_id } = parsed.data
+// Match visible Slack rich text, including literal formatting markers in the
+// history fallback. Code is only eligible for the separate private classifier,
+// never for automatic sending on the live app_mention route.
+export function historyText(text: string, blocks?: unknown[]) {
+  if (!blocks) return { text, verified: true }
+  const section = matchingSections(blocks, text)
+  if (section) return { text: section, verified: true }
+  if (blocks.length !== 1) return
+  const block = visibleBlock.safeParse(blocks[0])
+  if (!block.success) return
+  let rendered = ''
+  let plain = ''
+  for (const part of block.data.elements[0].elements) {
+    if (part.type === 'text' && /<@[UW][A-Z0-9]+>/u.test(part.text)) return
+    const value =
+      part.type === 'user'
+        ? '<@' + part.user_id + '>'
+        : part.type === 'link'
+          ? '<' + part.url + '>'
+          : part.text
+    const style = part.style
+    const mark = (style?.bold ? '*' : '') + (style?.italic ? '_' : '') + (style?.code ? '`' : '')
+    rendered += mark + value + mark.split('').reverse().join('')
+    plain += value
+  }
+  // Slack may append a final newline to the fallback even when the rich
+  // section has no trailing line break. Keep the original message intact.
+  const fallback = text.trimEnd()
+  if (rendered.trimEnd() === fallback || plain.trimEnd() === fallback)
+    return { text, verified: true }
+  // A real user element can be absent from an app's notification fallback.
+  // Let the owner inspect the visible message but never classify it privately.
+  return { text: rendered, verified: false }
+}
+
+export const historyMessage = mentionCallback.shape.event.extend({
+  type: z.literal('message'),
+  text: slackMention.shape.text.default(''),
+  channel: slackMention.shape.channelId.optional(),
+  is_share: z.literal(false).optional(),
+  is_forwarded: z.literal(false).optional(),
+  is_ext_shared_channel: z.literal(false).optional(),
+  is_shared_channel: z.literal(false).optional(),
+})
+
+// Both delivery paths must enforce identical sender and workspace checks.
+export function channelSender(
+  event: Omit<z.output<typeof mentionCallback.shape.event>, 'type' | 'channel'>,
+  identity: Identity,
+  authorizations: NonNullable<z.output<typeof envelope>['authorizations']> = [],
+) {
   const { teamId, appId, botUserId, ownerId } = identity
   const profile = event.bot_profile
   const bot = event.bot_id ?? profile?.id
@@ -339,7 +389,7 @@ export function normalizeMention(body: unknown, identity: Identity): SlackMentio
     event.source_team,
     event.user_profile?.team,
     profile?.team_id,
-    ...(parsed.data.authorizations ?? []).map((authorization) => authorization.team_id),
+    ...authorizations.map((authorization) => authorization.team_id),
   ]
   if (
     event.user === botUserId ||
@@ -353,6 +403,22 @@ export function normalizeMention(body: unknown, identity: Identity): SlackMentio
     (fromBot && event.user === ownerId)
   )
     return
+
+  const name = fromBot
+    ? profile?.name
+    : event.user_profile?.display_name || event.user_profile?.name
+  const senderLabel = name?.trim().replace(/\s+/g, ' ').slice(0, 100)
+  const sender = fromBot ? 'bot' : event.user === ownerId ? 'owner' : 'human'
+  return { senderId: bot ?? event.user, sender, ...(senderLabel ? { senderLabel } : {}) } as const
+}
+
+export function normalizeMention(body: unknown, identity: Identity): SlackMention | undefined {
+  const parsed = mentionCallback.safeParse(body)
+  if (!parsed.success || !authorized(parsed.data, identity, true)) return
+  const { event, event_id } = parsed.data
+  const { teamId, appId, botUserId } = identity
+  const sender = channelSender(event, identity, parsed.data.authorizations)
+  if (!sender) return
 
   const tag = '<@' + botUserId + '>'
   const sectionsText = event.blocks && matchingSections(event.blocks, event.text)
@@ -387,10 +453,6 @@ export function normalizeMention(body: unknown, identity: Identity): SlackMentio
     ((!event.blocks || sectionsText) && !unstyledPrefix(before)) ||
     /^\s*>/m.test(text) ||
     (sectionsText ? stripSlackStatusMarkup(sectionsText) : text).includes('`')
-  const name = fromBot
-    ? profile?.name
-    : event.user_profile?.display_name || event.user_profile?.name
-  const senderLabel = name?.trim().replace(/\s+/g, ' ').slice(0, 100)
   const normalized = slackMention.safeParse({
     eventId: event_id,
     teamId,
@@ -398,9 +460,7 @@ export function normalizeMention(body: unknown, identity: Identity): SlackMentio
     channelId: event.channel,
     threadTs: event.thread_ts ?? event.ts,
     messageTs: event.ts,
-    senderId: bot ?? event.user,
-    sender: fromBot ? 'bot' : event.user === ownerId ? 'owner' : 'human',
-    ...(senderLabel ? { senderLabel } : {}),
+    ...sender,
     text,
     ...(restricted || format !== 'plain' ? { reviewOnly: true } : {}),
     ...(!restricted && format === 'research' ? { researchOnly: true } : {}),

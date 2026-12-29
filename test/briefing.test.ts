@@ -193,6 +193,27 @@ test('Slack mentions stay separate from chats and move through the briefing by l
   assert.equal(channelName(sent), '#CRELEASES')
   assert.equal(mentionStatus(sent), 'Auto-replied')
   assert.equal(mentionStatus(mention('unknown', 7)), 'Check Slack')
+  const update: SlackRequest = {
+    ...mention('pending', 10),
+    observed: 'thread',
+    intent: 'ignore',
+  }
+  const filed = brief({ ...state, approvals: [], slackRequests: [update] })
+  assert.equal(filed.handled[0]?.value, update)
+  assert.equal(filed.decisions.length, 0)
+  assert.equal(mentionStatus(update), 'Handled')
+  const direct: SlackRequest = { ...mention('pending', 15), intent: 'ignore' }
+  const investigating: SlackRequest = {
+    ...update,
+    research: { id: update.id, runId: 'run', startedAt: 11, status: 'running' },
+  }
+  const active = brief({ ...state, approvals: [], slackRequests: [direct, investigating] })
+  assert.deepEqual(
+    active.decisions.map((item) => item.value),
+    [direct, investigating],
+  )
+  assert.equal(mentionStatus(direct), 'Needs review')
+  assert.equal(mentionStatus(investigating), 'Needs review')
   assert.equal(mentionText({ ...sent, text: '' }), 'Mention without text')
   const tagged = {
     ...sent,

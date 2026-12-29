@@ -24,6 +24,7 @@ import type { Models } from './index.ts'
 import type { SpecialistContext } from './specialist-context.ts'
 import { preparePatch, type Report } from './prepare-patch.ts'
 import { checkSupport } from './files.ts'
+import { privateBrief, privateFollowup } from './slack-decision.ts'
 import { AgentError, type DomainEvent, type Store } from './store.ts'
 
 type Active = {
@@ -354,8 +355,14 @@ export class DiscussionBoard {
     )
     // Select from the request itself before falling back to the source channel.
     // A display name that happens to contain a project name has no routing power.
-    const subject = request.text.replace(slackUserTag, ' ').trim()
-    const route = projectRecipients(subject).length ? subject : (request.channelLabel ?? '')
+    const followup = privateFollowup(request)
+    const brief = followup ? privateBrief(request) : undefined
+    if (followup && !brief) throw new AgentError('Review this brief manually.', 422)
+    const subject = brief?.current ?? request.text.replace(slackUserTag, ' ').trim()
+    const route =
+      [subject, brief?.earlier].find((text) => text && projectRecipients(text).length) ??
+      request.channelLabel ??
+      ''
     const specialists = suggestSpecialists(team, route)
     if (!coordinator || !specialists.length)
       throw new AgentError('No team is available for private research.', 422)
@@ -366,7 +373,10 @@ export class DiscussionBoard {
       .replace(/^\*([^*]+)\*$/, '$1')
       .slice(0, 80)
       .toWellFormed()
-    const body = slackDisplayText(request.text, request.userLabels).trim()
+    const body = brief
+      ? brief.current +
+        (brief.earlier ? '\n\nEarlier request in this thread\n' + brief.earlier : '')
+      : slackDisplayText(request.text, request.userLabels).trim()
     if (!title || !body || body.length > 12000)
       throw new AgentError('Review this brief manually.', 422)
     const create = { title, body }

@@ -59,7 +59,9 @@ const models: Models = {
           ? 'investigate'
           : prompt.includes('implement')
             ? 'implement'
-            : 'review'
+            : prompt.includes('Thanks for the update')
+              ? 'ignore'
+              : 'review'
       yield JSON.stringify({ intent })
       return
     }

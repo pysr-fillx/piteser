@@ -49,6 +49,16 @@ const schemas = {
     userLabels: z.record(z.string().regex(/^[UW][A-Z0-9]{1,63}$/), z.string().min(1).max(100)),
   }),
   slackWork: z.object({ id }),
+  slackMonitor: z.strictObject({
+    id,
+    enabled: z.boolean(),
+    grant: id,
+    changedAt: z.int().nonnegative(),
+    checkedAt: z.int().nonnegative().optional(),
+    // Last completely scanned time, independently for each joined channel.
+    through: z.record(slackRequest.shape.channelId, z.int().nonnegative()),
+    error: z.string().max(240).optional(),
+  }),
   slackResearch: slackResearch.extend({ resolved: z.boolean().optional() }),
   slackRule: slackRule.extend({ ownerId: id }),
   slackWorkspace: z.strictObject({
@@ -61,7 +71,9 @@ const schemas = {
     grant: id,
   }),
 }
+export type SlackMonitorState = z.infer<typeof schemas.slackMonitor>
 type Records = {
+  slackMonitor: SlackMonitorState
   slackResearch: z.infer<typeof schemas.slackResearch>
   slackRequest: z.infer<typeof schemas.slackRequest>
   slackLabels: z.infer<typeof schemas.slackLabels>
@@ -108,6 +120,10 @@ export type DomainEvent =
   | { type: 'slack.delegated' | 'slack.delegation_skipped'; id: string }
   | { type: 'slack.rule_allowed'; slackRule: Records['slackRule'] }
   | { type: 'slack.workspace_changed'; slackWorkspace: Records['slackWorkspace'] }
+  | {
+      type: 'slack.monitor_changed' | 'slack.monitor_checked' | 'slack.recovery_checked'
+      slackMonitor: Records['slackMonitor']
+    }
   | { type: 'slack.rule_revoked'; id: string }
   | { type: 'bot.created' | 'bot.updated'; bot: Bot }
   | { type: 'bot.deleted' | 'task.deleted'; id: string }
@@ -353,6 +369,7 @@ export class Store {
 }
 
 function projection(event: DomainEvent): [Collection, Records[Collection] | string] {
+  if ('slackMonitor' in event) return ['slackMonitor', event.slackMonitor]
   if ('slackWorkspace' in event) return ['slackWorkspace', event.slackWorkspace]
   if ('slackResearch' in event) return ['slackResearch', event.slackResearch]
   if ('slackRequest' in event) return ['slackRequest', event.slackRequest]

@@ -1,14 +1,15 @@
 import { expect, test as base, type Page } from '@playwright/test'
 import type { Workspace } from '@piteser/core'
-import { serve, type Fixture } from './fixture.ts'
+import { serveWith, type Fixture } from './fixture.ts'
 import { channels } from './navigation.ts'
 import { emitMention } from './mention-fixture.ts'
 
-const test = base.extend<{ app: Fixture }>({ app: serve })
+const test = base.extend<{ app: Fixture }>({
+  app: serveWith({ specialists: true, mentions: true }),
+})
 const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true })
 
 test.beforeEach(async ({ page, app }) => {
-  await app.restart({ specialists: true, mentions: true })
   await page.setViewportSize({ width: 402, height: 874 })
   await page.addInitScript(() => Object.defineProperty(navigator, 'standalone', { value: true }))
   await page.goto(app.origin)
