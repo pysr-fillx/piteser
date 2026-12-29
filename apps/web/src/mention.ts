@@ -25,6 +25,30 @@ export const channelName = (item: SlackRequest | SlackRule) =>
 export const mentionText = (item: SlackRequest) =>
   slackDisplayText(item.text, item.userLabels) || 'Mention without text'
 
+const sources = {
+  direct: 'Tagged Piteser',
+  owner: 'Tagged you',
+  name: 'Piteser by name',
+  thread: 'Thread reply',
+} satisfies Record<NonNullable<SlackRequest['observed']>, string>
+
+export function followupLabel(item: SlackRequest) {
+  const reason = item.observed && sources[item.observed]
+  if (item.recovered) return reason ? 'Recovered · ' + reason : 'Recovered'
+  return reason || (item.followupContext ? 'Thread reply' : undefined)
+}
+
+export const mentionTitle = (item: SlackRequest) =>
+  followupLabel(item) ? 'Slack follow-up' : 'Slack mention'
+
+// Keep informational follow-ups out of the review count without closing them.
+// An owner-initiated investigation brings the request back for review.
+export function informationalFollowup(item: SlackRequest) {
+  return (
+    item.status === 'pending' && item.intent === 'ignore' && !!followupLabel(item) && !item.research
+  )
+}
+
 // Don't let a group of recipients crowd the message out of a one-line preview.
 // A single mention can be the subject of a sentence, so leave it in place.
 export function mentionParts(text: string) {
@@ -45,7 +69,7 @@ export const mentionSubject = (item: SlackRequest) =>
 // Slack often begins a request with a bold heading. Keep formatting markers
 // on the original and any Board handoff, out of the compact text preview.
 export const mentionPreview = (item: SlackRequest) =>
-  mentionSubject(item).replace(/^\*([^*\n]+)\*(?=\s|$)/, '$1')
+  mentionSubject(item).replace(/(^|\s)\*([^*\n]+)\*(?=\s|$)/gu, '$1$2')
 
 // The server marks automatic assignments as delegated. Owner-edited handoffs
 // also share a stable brief ID, but don't carry that flag. Resolve both for
@@ -104,6 +128,7 @@ export function researchTitle(report: SlackResearch) {
 }
 
 export function mentionStatus(item: SlackRequest) {
+  if (informationalFollowup(item)) return 'Handled'
   switch (item.status) {
     case 'pending':
       return item.deciding ? (item.intent ? 'Checking…' : 'Classifying…') : 'Needs review'

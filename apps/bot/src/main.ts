@@ -1,6 +1,7 @@
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { readSettings, SetupError, checkInstallation, slackVerifier } from '@piteser/slack'
+import type { SlackHistory } from '@piteser/core'
 import {
   Agent,
   AgentError,
@@ -66,6 +67,7 @@ async function start(webOnly: boolean) {
   })
   const handle = createChannelHandler(agent)
   const channels: Channel[] = []
+  let history: SlackHistory<AbortSignal> | undefined
   let server: Awaited<ReturnType<typeof listen>> | undefined
   let scribe: ScribeService | undefined
   let files: ChannelFiles | undefined
@@ -100,10 +102,17 @@ async function start(webOnly: boolean) {
               env.PITESER_SLACK_DECISIONS !== '0',
             ),
           onMention: (mention) => agent.slackInbox.receive(mention),
+          onHistory: (reader) => {
+            history = reader
+          },
         }),
       )
     if (telegram) channels.push(createTelegramChannel(telegram, handle, files ? { files } : {}))
     for (const channel of channels) await channel.start()
+    if (web && slack && history) {
+      const { teamId, appId, ownerId } = slack
+      agent.attachSlackHistory({ teamId, appId, ownerId }, history)
+    }
     if (slack) console.log('Socket Mode started. Send ping in the Slack app’s Messages tab.')
     if (telegram) console.log('Telegram private messages enabled.')
     if (web) {

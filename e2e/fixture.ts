@@ -9,6 +9,7 @@ type ServerOptions = {
   slack?: boolean
   mentions?: boolean
   decisions?: boolean
+  monitoring?: boolean
   autoBoard?: boolean
   specialists?: boolean
   codeo?: boolean
@@ -24,9 +25,20 @@ export type Fixture = {
   restart: (options: ServerOptions) => Promise<void>
 }
 
-export async function serve(
-  { browserName }: { browserName: string },
+// Start with the test's channel configuration so the web listener and the
+// Slack fixture can each get a free port. Reserve restart for in-test changes
+// where a paired browser must return to the same origin.
+export function serveWith(initial: ServerOptions) {
+  return ({ browserName }: { browserName: string }, use: (app: Fixture) => Promise<void>) =>
+    runFixture(browserName, use, initial)
+}
+
+export const serve = serveWith({})
+
+async function runFixture(
+  browserName: string,
   use: (app: Fixture) => Promise<void>,
+  initial: ServerOptions,
 ) {
   const dir = await mkdtemp(join(tmpdir(), 'piteser-' + browserName + '-'))
   try {
@@ -39,6 +51,7 @@ export async function serve(
         slack = false,
         mentions = false,
         decisions = false,
+        monitoring = false,
         autoBoard = false,
         specialists = false,
         codeo = true,
@@ -55,6 +68,7 @@ export async function serve(
           PITESER_TEST_SPECIALISTS: specialists ? '1' : '0',
           PITESER_TEST_MENTIONS: mentions ? '1' : '0',
           PITESER_TEST_DECISIONS: decisions ? '1' : '0',
+          PITESER_TEST_MONITORING: monitoring ? '1' : '0',
           PITESER_TEST_AUTO_BOARD: autoBoard ? '1' : '0',
           PITESER_TEST_SLACK: slack || mentions ? '1' : '0',
           PITESER_TEST_CODEO: codeo ? '1' : '0',
@@ -63,7 +77,7 @@ export async function serve(
           PITESER_TEST_PAST_CHATS: pastChats ?? '',
         },
       })
-    let child = start('0')
+    let child = start('0', initial)
     let started = false
     const running = () =>
       child.pid !== undefined && child.exitCode === null && child.signalCode === null

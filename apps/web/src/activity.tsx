@@ -22,16 +22,19 @@ import { Briefing } from './briefing.tsx'
 import {
   boardStatus,
   channelName,
+  followupLabel,
   inboxMentions,
   intentLabel,
   mentionStatus,
   mentionPreview,
   mentionText,
+  mentionTitle,
   researchTitle,
   senderKind,
   senderName,
 } from './mention.ts'
 import { AutomaticReplies, MentionReview } from './mention-review.tsx'
+import { SlackMonitoring } from './slack-monitoring.tsx'
 import { type Edit } from './sidebar.tsx'
 import { sourceLabel, type Dispatch, type Tool } from './tools.tsx'
 
@@ -243,7 +246,8 @@ function Activity(props: Props) {
         'source' in item
           ? [item.title, item.latestPrompt, item.preview, label]
           : [
-              'Slack mention',
+              mentionTitle(item),
+              followupLabel(item),
               senderName(item),
               item.senderId,
               senderKind[item.sender],
@@ -251,6 +255,7 @@ function Activity(props: Props) {
               item.channelId,
               item.text,
               mentionText(item),
+              item.followupContext,
               boardStatus(item),
               item.intent && intentLabel[item.intent],
               item.reply,
@@ -268,7 +273,13 @@ function Activity(props: Props) {
       aria-label="Channel activity"
       className="reading-column inbox-activity flex min-h-0 flex-1 flex-col"
     >
-      <p className="text-sm leading-relaxed text-muted-foreground">{description(filter, state)}</p>
+      {filter === 'Slack' && state.slackMonitoring ? (
+        <SlackMonitoring monitoring={state.slackMonitoring} dispatch={props.dispatch} />
+      ) : (
+        <p className="text-sm leading-relaxed text-muted-foreground">
+          {description(filter, state)}
+        </p>
+      )}
       <div
         role="group"
         aria-label="Filter activity"
@@ -327,6 +338,7 @@ function Activity(props: Props) {
         )}
         {visible.map((item) => {
           const mention = !('source' in item)
+          const followup = mention ? followupLabel(item) : undefined
           const label = mention ? 'Slack · ' + channelName(item) : sourceLabel[item.source]
           const subject = mention ? mentionPreview(item) : item.latestPrompt || item.title
           const slack = mention || item.source === 'slack'
@@ -339,7 +351,9 @@ function Activity(props: Props) {
               onClick={() => (mention ? inspect(item.id) : select(item.id))}
               aria-label={
                 mention
-                  ? 'Open Slack mention ' +
+                  ? 'Open ' +
+                    mentionTitle(item) +
+                    ' ' +
                     senderName(item) +
                     ' in ' +
                     channelName(item) +
@@ -366,6 +380,11 @@ function Activity(props: Props) {
                   </time>
                 </span>
                 <span className="mt-1 block truncate text-[15px] font-medium">{subject}</span>
+                {followup && (
+                  <span className="block text-xs text-indigo-700 dark:text-indigo-300">
+                    {followup}
+                  </span>
+                )}
                 <span className="block truncate text-sm text-muted-foreground">
                   {mention
                     ? [
@@ -388,7 +407,7 @@ function Activity(props: Props) {
         })}
       </div>
       {mentionId && (
-        <Panel title="Slack mention" close={() => inspect('')}>
+        <Panel title={current ? mentionTitle(current) : 'Slack request'} close={() => inspect('')}>
           {current ? (
             <MentionReview
               key={current.id}

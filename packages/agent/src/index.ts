@@ -12,6 +12,8 @@ import {
   type Command,
   type MessagingChannels,
   type ProviderInfo,
+  type SlackHistory,
+  type SlackMentionTransport,
   type Source,
   type Thread,
   type Turn,
@@ -22,6 +24,7 @@ import { DiscussionBoard } from './board.ts'
 import type { Connectors } from './connectors.ts'
 import { checkSupport, type Files } from './files.ts'
 import { SlackInbox } from './mentions.ts'
+import { SlackMonitor } from './slack-monitor.ts'
 import { PersonalMemory } from './memories.ts'
 import { AgentError, Store, preview, type DomainEvent } from './store.ts'
 import { coordinator, Team } from './team.ts'
@@ -65,6 +68,7 @@ export class Agent {
   readonly services: Connectors
   readonly channels: MessagingChannels
   readonly slackInbox: SlackInbox
+  private monitor?: SlackMonitor
   readonly shutdown = new AbortController()
   private readonly memories: PersonalMemory
   private readonly board: DiscussionBoard
@@ -120,6 +124,16 @@ export class Agent {
     }
   }
 
+  attachSlackHistory(
+    account: Pick<SlackMentionTransport, 'teamId' | 'appId' | 'ownerId'>,
+    history: SlackHistory<AbortSignal>,
+  ) {
+    if (this.monitor || this.shutdown.signal.aborted) throw new Error('Cannot attach Slack history')
+    this.monitor = new SlackMonitor(this.store, account, history, this.shutdown.signal, (item) =>
+      this.slackInbox.receive(item),
+    )
+  }
+
   snapshot(): Workspace {
     const discussions = this.store.discussions()
     return {
@@ -138,6 +152,7 @@ export class Agent {
       connections: this.services.connections,
       ...this.channels,
       ...this.slackInbox.snapshot(discussions),
+      ...(this.monitor ? { slackMonitoring: this.monitor.snapshot() } : {}),
     }
   }
 
@@ -156,6 +171,12 @@ export class Agent {
     if (this.shutdown.signal.aborted) throw new AgentError('Stopping.', 503)
     if (this.store.has(key)) throw new AgentError('Already processed.', 409)
     switch (cmd.type) {
+      case 'slack.monitor':
+      case 'slack.recover':
+        if (source !== 'web' || !session)
+          throw new AgentError('Manage Slack follow-ups in the paired app.', 403)
+        if (!this.monitor) throw new AgentError('Slack history is unavailable.', 503)
+        return this.track(this.monitor.dispatch(key, cmd))
       case 'slack.reply':
       case 'slack.research':
       case 'slack.resolve':
@@ -488,6 +509,7 @@ export class Agent {
 
   async close() {
     this.shutdown.abort()
+    await this.monitor?.close()
     await Promise.all([
       this.slackInbox.close(),
       this.board.close(),

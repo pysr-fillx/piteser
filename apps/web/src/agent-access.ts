@@ -17,7 +17,10 @@ function slackAccess(state: Workspace) {
   const replies = state.slackWorkspaceReplies
     ? 'Fixed workspace replies are on. Other channel replies require review.'
     : 'Channel replies require review unless a sender rule applies.'
-  return 'Owner messages and mentions. ' + replies + ' No workspace search.'
+  const monitoring = state.slackMonitoring?.enabled
+    ? ' Monitors joined internal channels. Follow-ups and recovered mentions always require reply approval.'
+    : ''
+  return 'Owner messages and mentions. ' + replies + monitoring + ' No workspace search.'
 }
 
 // One projection for both directions of the directory. These relationships
@@ -65,7 +68,11 @@ export function toolAccess(state: Workspace) {
     {
       id: 'slack',
       label: 'Slack',
-      mode: state.slackReplies ? 'DMs and mentions' : 'DMs',
+      mode: state.slackMonitoring?.enabled
+        ? 'DMs, mentions and follow-ups'
+        : state.slackReplies
+          ? 'DMs and mentions'
+          : 'DMs',
       agents: state.slack ? coordinator : [],
       detail: slackAccess(state),
     },

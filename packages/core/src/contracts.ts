@@ -248,6 +248,13 @@ export type Workspace = MessagingChannels & {
   slackDecisions?: boolean
   slackWorkspaceReplies?: boolean
   slackWorkspaceVersion?: string
+  slackMonitoring?: {
+    enabled: boolean
+    expected: string
+    channels: number
+    checkedAt?: number
+    error?: string
+  }
   slackVerificationEnabled?: boolean
   discussions: DiscussionSummary[]
   providers: ProviderInfo[]
@@ -256,6 +263,7 @@ export type Workspace = MessagingChannels & {
 export type ChatContext = {
   slackBrief?: 'readiness' | 'implement'
   slackDecision?: true
+  slackFollowup?: true
   attachments?: AttachmentContent[]
   discussion?: { name: string; role: string }
   canSuggestBoard?: boolean

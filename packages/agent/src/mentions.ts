@@ -12,7 +12,7 @@ import {
 } from '@piteser/core'
 import { AgentError, Store } from './store.ts'
 import { MentionResearch, type ResearchSource } from './research.ts'
-import { canClassifySlack } from './slack-decision.ts'
+import { canClassifySlack, privateBrief, privateFollowup } from './slack-decision.ts'
 import { SlackRouting } from './slack-routing.ts'
 import type { Models } from './index.ts'
 import { isSlackTask } from './slack-action.ts'
@@ -22,7 +22,7 @@ type Stored = SlackRequest & { ownerId: string }
 type Account = Pick<SlackMentionTransport, 'teamId' | 'appId' | 'ownerId'>
 type Outcome = Awaited<ReturnType<SlackMentionTransport['send']>>
 
-function receipt(kind: string, ...parts: string[]) {
+export function receipt(kind: string, ...parts: string[]) {
   return kind + ':' + createHash('sha256').update(JSON.stringify(parts)).digest('hex')
 }
 
@@ -37,6 +37,8 @@ function triage(
   attempted: boolean,
   workspace: boolean,
 ) {
+  if (privateFollowup(mention))
+    return { reason: 'Collected privately. Review this request before replying.' }
   if (mention.reviewOnly)
     return {
       reason: 'Shared, formatted or attached content needs review. Only the message text is shown.',
@@ -203,6 +205,7 @@ export class SlackInbox {
         request.text.normalize('NFKC').replace(/\s+/gu, ' '),
       )
     if (
+      !privateFollowup(request) &&
       grant &&
       this.workspace(account)?.grant === grant &&
       !attempted &&
@@ -234,7 +237,7 @@ export class SlackInbox {
     const account = this.transport
     if (!account || this.shutdown.aborted) return
     const mention = slackMention.parse(input)
-    const { eventId, reviewOnly: _reviewOnly, researchOnly: _researchOnly, ...message } = mention
+    const { eventId, reviewOnly, researchOnly, ...message } = mention
     const { teamId, appId, channelId, messageTs, threadTs, senderId, sender } = message
     if (
       teamId !== account.teamId ||
@@ -247,17 +250,26 @@ export class SlackInbox {
     const id = receipt('message', teamId, appId, channelId, messageTs)
     if (this.store.has(key) || this.store.read('slackRequest', id)) return
 
+    // Keep just the eligible earlier request from this thread. Neither a
+    // second receipt nor an eventual duplicate live event can grant a reply.
+    const followup = privateFollowup(mention)
+    if (message.followupContext) {
+      const earlier = reviewOnly === researchOnly && privateBrief(mention)?.earlier
+      if (earlier) message.followupContext = earlier
+      else delete message.followupContext
+    }
+
     // The claim receipt survives manual retries and dismissals. Even a different
     // bot replying in the same thread cannot start an automatic conversation.
     const autoKey = receipt('automatic', teamId, appId, channelId, threadTs)
-    const workspace = this.workspace(account)
+    const workspace = followup ? undefined : this.workspace(account)
     const grant =
       workspace && Math.floor(Number(messageTs) * 1000) > workspace.changedAt
         ? workspace.grant
         : undefined
     const { reply, ...decision } = triage(
       mention,
-      this.ruleFor(account, mention),
+      followup ? undefined : this.ruleFor(account, mention),
       this.store.has(autoKey),
       !!grant,
     )
@@ -283,7 +295,7 @@ export class SlackInbox {
         return
       }
       const review = { type: 'slack.review_requested' as const, slackRequest }
-      if (this.autoBoard && !this.routing && isSlackTask(mention))
+      if (this.autoBoard && !this.routing && !followup && isSlackTask(mention))
         this.store.commit(key, incoming, review, {
           type: 'slack.delegation_requested',
           slackWork: { id },
@@ -295,7 +307,10 @@ export class SlackInbox {
     await this.send(account, autoKey, slackRequest, reply, true)
   }
 
-  async dispatch(key: string, cmd: SlackCommand) {
+  async dispatch(
+    key: string,
+    cmd: Exclude<SlackCommand, { type: 'slack.monitor' | 'slack.recover' }>,
+  ) {
     const account = this.transport
     if (!account || this.shutdown.aborted) throw new AgentError('Slack is unavailable.', 503)
     if (cmd.type === 'slack.workspace') {
@@ -335,7 +350,7 @@ export class SlackInbox {
     const request = this.store.read('slackRequest', cmd.id)
     if (!request || !belongs(request, account)) throw new AgentError('Mention not found.', 404)
     if (cmd.type === 'slack.allow') {
-      if (request.sender === 'owner' || this.ruleFor(account, request))
+      if (privateFollowup(request) || request.sender === 'owner' || this.ruleFor(account, request))
         throw new AgentError('This rule is unavailable or already enabled.', 409)
       const { teamId, ownerId, appId, channelId, sender, senderId, senderLabel, channelLabel } =
         request

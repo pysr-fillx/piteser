@@ -21,9 +21,12 @@ import { OpenBoard } from './handoff.tsx'
 import {
   boardStatus,
   channelName,
+  followupLabel,
   inboxMentions,
+  informationalFollowup,
   mentionStatus,
   mentionPreview,
+  mentionTitle,
   researchTitle,
   senderKind,
   senderName,
@@ -108,7 +111,7 @@ function decision(item: BriefItem) {
 }
 
 function reviewTitle(item: BriefItem) {
-  if (item.kind === 'mention') return 'Slack mention'
+  if (item.kind === 'mention') return mentionTitle(item.value)
   if (item.kind === 'approval') return 'Review request'
   return item.value.work?.report ? 'Review report' : 'Review task'
 }
@@ -122,6 +125,7 @@ function Decision({
   const { source, reason, title, detail, prompt } = decision(item)
   const openBoard = useContext(OpenBoard)
   const bot = item.kind === 'task' && item.value.work?.bot
+  const followup = item.kind === 'mention' && followupLabel(item.value)
   const snippet = detail?.slice(0, 480).toWellFormed()
   return (
     <article className="brief-decision" aria-label={title}>
@@ -142,11 +146,16 @@ function Decision({
           <ChevronRight className="size-3.5" />
         </span>
         {item.kind === 'mention' ? (
-          <span className="flex items-center gap-2 text-lg leading-tight font-semibold tracking-[-.032em]">
-            <bdi className="truncate">{senderName(item.value)}</bdi>
+          <span className="flex flex-wrap items-center gap-x-2 gap-y-1 text-lg leading-tight font-semibold tracking-[-.032em]">
+            <bdi className="max-w-full truncate">{senderName(item.value)}</bdi>
             <span className="shrink-0 rounded-full bg-secondary px-2 py-0.5 text-xs font-medium tracking-normal text-muted-foreground">
               {senderKind[item.value.sender]}
             </span>
+            {followup && (
+              <span className="text-xs font-medium tracking-normal text-indigo-700 dark:text-indigo-300">
+                {followup}
+              </span>
+            )}
           </span>
         ) : (
           <span className="line-clamp-2 text-lg leading-tight font-semibold tracking-[-.032em]">
@@ -168,10 +177,14 @@ function Decision({
           <AgentDiscussion id={'brief-' + item.value.id} />
         </div>
       )}
-      <div className="mt-2 flex flex-wrap items-center gap-x-2">
+      <div className="brief-actions mt-2 flex flex-wrap items-center gap-x-2">
         <button className="brief-review" onClick={review}>
           <span>
-            {item.kind === 'mention' ? 'Review mention' : reviewTitle(item)}
+            {item.kind === 'mention'
+              ? followup
+                ? 'Review follow-up'
+                : 'Review mention'
+              : reviewTitle(item)}
             <ArrowRight className="size-4" />
           </span>
         </button>
@@ -218,8 +231,13 @@ function workLabel(item: BriefItem) {
 function workSummary(item: BriefItem) {
   if (item.kind === 'mention')
     return {
-      finished: item.value.status === 'sent' || item.value.status === 'dismissed',
-      owner: 'Slack · ' + channelName(item.value),
+      finished:
+        item.value.status === 'sent' ||
+        item.value.status === 'dismissed' ||
+        informationalFollowup(item.value),
+      owner: ['Slack', channelName(item.value), followupLabel(item.value)]
+        .filter(Boolean)
+        .join(' · '),
       title: mentionPreview(item.value),
     }
   if (item.kind === 'task')

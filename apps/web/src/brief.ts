@@ -1,4 +1,5 @@
 import type { Approval, SlackRequest, Task, ThreadSummary, Workspace } from '@piteser/core'
+import { informationalFollowup } from './mention.ts'
 
 export type BriefItem =
   | { kind: 'approval'; value: Approval }
@@ -49,6 +50,7 @@ export function brief(state: Pick<Workspace, 'tasks' | 'approvals' | 'threads' |
     // Acknowledging a request and deciding how to handle it are separate steps.
     if (
       value.status === 'dismissed' ||
+      informationalFollowup(value) ||
       (value.status === 'sent' && (!value.research || value.resolved))
     )
       handled.push(item)

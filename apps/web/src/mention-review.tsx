@@ -3,6 +3,7 @@ import {
   ArrowUpRight,
   Bot,
   ChevronDown,
+  LockKeyhole,
   MessageSquarePlus,
   Send,
   SlidersHorizontal,
@@ -12,6 +13,7 @@ import {
   matchesRule,
   movingFromChatToSlack,
   slackChecks,
+  slackDisplayText,
   slackReplyLimit,
   type SlackRequest,
   type SlackRule,
@@ -21,6 +23,7 @@ import { Button } from '@piteser/ui'
 import {
   boardStatus,
   channelName,
+  followupLabel,
   intentLabel,
   mentionStatus,
   mentionSubject,
@@ -120,8 +123,8 @@ function WorkspaceReplies({ state, dispatch }: Props) {
         </span>
       </h3>
       <p>
-        AI classifies new @mentions from people and bots. This setting allows one fixed reply per
-        thread in any internal Slack channel. Everyone in that channel can read it.
+        AI classifies live @Piteser mentions from people and bots. This setting allows one fixed
+        reply per thread in any internal Slack channel. Everyone in that channel can read it.
       </p>
       <ul className="list-disc space-y-1 pl-5">
         <li>Answer connection checks, ping, help and capability questions.</li>
@@ -276,15 +279,35 @@ export function MentionReview({ request, state, dispatch }: Props & { request: S
   const overLimit = text.length > slackReplyLimit
   const editable = status === 'pending' || status === 'failed'
   const confirming = editable && preview?.version === version && state.slackReplies
+  const followup = followupLabel(request)
   const channel = new URLSearchParams({ channel: channelId, team: teamId })
   const canDelegate =
     request.text.trim() && !request.deciding && !request.resolved && (editable || status === 'sent')
   return (
     <div data-mention-review className="space-y-3 text-sm">
       <Identity item={request} details={!!confirming} />
+      {followup && (
+        <p className="text-xs font-medium text-indigo-700 dark:text-indigo-300">
+          {followup} · {threadTime(request.messageTs)}
+        </p>
+      )}
       <blockquote className="max-h-[clamp(10rem,33dvh,20rem)] overflow-y-auto rounded-xl bg-secondary px-3 py-2.5 text-[15px]">
         <MentionBody request={request} />
       </blockquote>
+      {request.followupContext && !confirming && (
+        <details className="group border-b">
+          <summary className="flex min-h-11 cursor-pointer items-center gap-2 font-medium [&::-webkit-details-marker]:hidden">
+            Earlier in this thread
+            <ChevronDown className="ml-auto size-4 group-open:rotate-180" />
+          </summary>
+          <p
+            className="mb-3 max-h-40 overflow-y-auto whitespace-pre-wrap text-muted-foreground"
+            dir="auto"
+          >
+            {slackDisplayText(request.followupContext, request.userLabels)}
+          </p>
+        </details>
+      )}
       <div className="flex flex-wrap items-center justify-between gap-x-2 text-xs text-muted-foreground">
         <span title={threadTs}>Thread · {threadTime(threadTs)}</span>
         <a
@@ -394,6 +417,12 @@ export function MentionReview({ request, state, dispatch }: Props & { request: S
             enabled={!!state.slackResearchEnabled}
             dispatch={dispatch}
           />
+          {editable && followup && (
+            <p className="flex items-center gap-2 text-xs text-muted-foreground">
+              <LockKeyhole className="size-3.5 shrink-0" />
+              Private follow-up. You approve any reply to Slack.
+            </p>
+          )}
           {editable &&
             (state.slackReplies ? (
               <div>
@@ -461,7 +490,7 @@ export function MentionReview({ request, state, dispatch }: Props & { request: S
               )}
             </div>
           )}
-          <ReplySettings state={state} request={request} dispatch={dispatch} />
+          {!followup && <ReplySettings state={state} request={request} dispatch={dispatch} />}
         </>
       )}
     </div>
