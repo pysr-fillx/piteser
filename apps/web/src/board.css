@@ -5,6 +5,14 @@
   width: calc(min(100%, var(--workspace-width)) - 2 * var(--workspace-gutter));
   margin-inline: auto;
 }
+@media (max-width: 759px) {
+  .board-page {
+    --workspace-gutter: 12px;
+  }
+  .board-page .workspace-bar {
+    min-height: 44px;
+  }
+}
 .board-header {
   flex-wrap: wrap;
 }
@@ -58,7 +66,7 @@
   align-items: center;
   flex-wrap: wrap;
   gap: 0 8px;
-  padding: 6px 10px;
+  padding: 4px 8px;
   border-radius: 10px;
   background: var(--surface-subtle);
 }
@@ -118,6 +126,12 @@
   border: none;
   padding: 0;
 }
+@container (max-width: 759px) {
+  .board-branch .board-branch {
+    margin-left: 7px;
+    padding-left: 9px;
+  }
+}
 @container (max-width: 450px) {
   .board-header h1 {
     gap: 5px;
@@ -136,10 +150,6 @@
   .board-scope > span {
     flex-basis: 100%;
     padding-block: 4px;
-  }
-  .board-branch .board-branch {
-    margin-left: 7px;
-    padding-left: 9px;
   }
   .board-branch .board-branch .board-branch .board-branch {
     margin: 0;
