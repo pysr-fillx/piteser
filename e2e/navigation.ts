@@ -5,7 +5,15 @@ const button = (page: Page, name: string) => page.getByRole('button', { name, ex
 // The same shortcuts are in the permanent sidebar and the phone's drawer.
 export async function sidebar(
   page: Page,
-  destination: 'Agents' | 'Board' | 'Tools' | 'Piteser home',
+  destination:
+    | 'Agents'
+    | 'Board'
+    | 'Tools'
+    | 'Piteser home'
+    | 'Projects'
+    | 'Workflows'
+    | 'Schedules'
+    | 'Timeline',
 ) {
   const open = button(page, 'Open sidebar')
   const target = page

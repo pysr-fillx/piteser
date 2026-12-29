@@ -10,7 +10,7 @@ import {
   Trash2,
   UsersRound,
 } from 'lucide-react'
-import { bot, botLabel, type Bot, type Model, type Workspace } from '@piteser/core'
+import { bot, botLabel, type Bot, type Model, type ProjectKey, type Workspace } from '@piteser/core'
 import { Button, cn, Panel } from '@piteser/ui'
 import { projectScope, toolAccess, type ToolAccess } from './agent-access.ts'
 import { AgentAvatar as BotAvatar } from './agent-avatar.tsx'
@@ -20,7 +20,8 @@ import type { Dispatch } from './tools.tsx'
 export const coordinator = 'piteser'
 // An @ prefix cannot collide with a room ID. Preserve the original Piteser
 // draft key for updates from releases without specialist chats.
-export const botDraft = (id: string) => (id === coordinator ? '' : '@' + id)
+export const botDraft = (id: string, project?: ProjectKey) =>
+  project ? '@project:' + project + ':' + id : id === coordinator ? '' : '@' + id
 export const available = (state: Workspace, model: Model) =>
   state.providers.some(
     (p) => p.id === model.provider && p.available && p.models.includes(model.model),

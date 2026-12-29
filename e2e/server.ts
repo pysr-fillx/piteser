@@ -3,7 +3,7 @@
 import { EventEmitter, once } from 'node:events'
 import { setTimeout as delay } from 'node:timers/promises'
 import { Agent, Store, type Connectors, type Models } from '@piteser/agent'
-import { attachmentTypes, type Thread, type Turn } from '@piteser/core'
+import { attachmentTypes, type ProjectCheck, type Thread, type Turn } from '@piteser/core'
 import { listen } from '../apps/bot/src/http/web.ts'
 import { syntheticMentions } from './mention-fixture.ts'
 import { syntheticScribe } from './telegram-fixture.ts'
@@ -166,6 +166,19 @@ const models: Models = {
       yield memories.join('\n') || 'No matching memories.'
       return
     }
+    if (bot?.coordinator && prompt === 'Clarify the release review') {
+      yield JSON.stringify({
+        piteser: {
+          kind: 'clarify',
+          title: 'Release review',
+          body: 'Review the selected release.',
+          question: 'Which release should I check?',
+          finish: 'Identify the rollback steps.',
+          specialistIds: ['planner'],
+        },
+      })
+      return
+    }
     if (bot?.coordinator && prompt === 'Please delegate the CashMine release review') {
       yield JSON.stringify({
         piteser: {
@@ -230,6 +243,17 @@ const slackVerification: NonNullable<Connectors['slackVerification']> = {
     }
   },
 }
+slackVerification.select.reports = () => [
+  {
+    project: 'cashmine',
+    channelId: 'C123',
+    channel: 'digest-reports',
+    botId: 'B123',
+    title: 'Weekly digest',
+    offsetMinutes: 420,
+    period: 'previous_week',
+  },
+]
 const agent = new Agent(
   new Store(directory),
   models,
@@ -254,7 +278,30 @@ const agent = new Agent(
               'cashmine-maintainer': { repos: ['Cashmine-ai/cashmine'], aws: false },
               'fillx-engineer': { repos: ['FillX-io/fillx_backend'], aws: false },
             },
-            read: async (id: string) => 'Synthetic evidence for ' + id,
+            read: async (
+              id: string,
+              _query: string,
+              _signal: AbortSignal,
+              _allowAws?: boolean,
+              record?: (result: ProjectCheck) => void,
+            ) => {
+              if (id === 'cashmine-engineer')
+                record?.({
+                  checked: 1,
+                  unavailable: 1,
+                  cloud: 'skipped',
+                  observations: 0,
+                  snapshots: [
+                    {
+                      repo: 'Cashmine-ai/cashmine',
+                      sha: 'a'.repeat(40),
+                      matches: 2,
+                      sample: { candidates: 140, inspected: 64 },
+                    },
+                  ],
+                })
+              return 'Synthetic evidence for ' + id
+            },
             patch: {
               load: async () =>
                 new Map([

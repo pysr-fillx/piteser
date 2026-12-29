@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import { Agent, Store } from '@piteser/agent'
 import {
+  brief,
   command,
   slackChecks,
   type SlackCommand,
@@ -171,7 +172,7 @@ test('automatic checks require an exact sender, kind and channel, stop at one pe
   assert.equal(calls.length, 2)
 })
 
-test('known rejections require a fresh review, uncertain sends can only be dismissed', async (t) => {
+test('known rejections require fresh review and uncertain sends require an exact owner check', async (t) => {
   let calls = 0
   const { agent, receive, latest, review } = start(async () => {
     if (++calls === 1) return 'failed'
@@ -184,12 +185,73 @@ test('known rejections require a fresh review, uncertain sends can only be dismi
   await review(reply)
   assert.equal(latest().status, 'failed')
   await assert.rejects(review(reply), { status: 409 })
-  await review({ ...reply, text: 'Updated', version: latest().version })
+  const replyVersion = latest().version
+  const text = 'Updated\nsecond line'
+  await review({ ...reply, text, version: replyVersion })
   assert.equal(latest().status, 'unknown')
   assert.doesNotMatch(JSON.stringify(latest()), /transport details/)
   await assert.rejects(review({ ...reply, version: latest().version }), { status: 409 })
-  await review({ type: 'slack.dismiss', id, version: latest().version })
-  assert.equal(latest().status, 'dismissed')
+  const uncertain = latest()
+  assert.equal(uncertain.replyVersion, replyVersion)
+  await assert.rejects(review({ type: 'slack.dismiss', id, version: uncertain.version }), {
+    status: 409,
+  })
+  const check = {
+    type: 'slack.assess',
+    id,
+    version: uncertain.version,
+    replyVersion,
+    text,
+    observation: 'found',
+  } as const
+  for (const source of ['web', 'slack', 'telegram'] as const)
+    await assert.rejects(agent.dispatch('unpaired', check, source), { status: 403 })
+  await assert.rejects(agent.dispatch('non-web', check, 'slack', 'paired'), { status: 403 })
+  await assert.rejects(
+    agent.dispatch('revoked', check, 'web', 'phone', () => false),
+    {
+      status: 403,
+    },
+  )
+  for (const stale of [
+    { version },
+    { replyVersion: version },
+    { replyVersion: undefined },
+    { text: 'Updated' },
+    { text: text + ' ' },
+  ])
+    await assert.rejects(review({ ...check, ...stale }), { status: 409 })
+  for (const extra of [
+    { channelId: 'COTHER' },
+    { threadTs: '2.0' },
+    { at: 1 },
+    { observation: 'sent' },
+  ])
+    assert.equal(command.safeParse({ ...check, ...extra }).success, false)
+  assert.equal(brief(agent.snapshot()).decisions.length, 1)
+  await review(check, 'once')
+  const reviewed = latest()
+  assert.equal(reviewed.status, 'unknown')
+  assert.equal(reviewed.reason, uncertain.reason)
+  assert.equal(reviewed.reply, text)
+  assert.equal(reviewed.replyVersion, replyVersion)
+  assert.equal(reviewed.version, uncertain.version + 1)
+  assert.deepEqual(reviewed.assessment, {
+    observation: 'found',
+    version: uncertain.version,
+    at: reviewed.updatedAt,
+  })
+  assert.equal(brief(agent.snapshot()).handled.length, 1)
+  await assert.rejects(review(check, 'once'), { status: 409 })
+  await assert.rejects(
+    agent.dispatch('stale-phone', { ...check, observation: 'not_found' }, 'web', 'tablet'),
+    { status: 409 },
+  )
+  await assert.rejects(review({ ...check, version: reviewed.version }), { status: 409 })
+  await assert.rejects(review({ ...reply, version: reviewed.version }), { status: 409 })
+  const events = agent.store.db.prepare('SELECT * FROM events').all()
+  assert.equal(events.filter((item) => item.type === 'slack.delivery_assessed').length, 1)
+  assert.doesNotMatch(JSON.stringify(events), /Updated|second line|UMAYA|CRELEASE/)
   assert.equal(calls, 2)
 })
 
@@ -221,6 +283,15 @@ test('restart keeps receipts, thread limits and grants scoped to the installed o
     b.review({ type: 'slack.reply', id, version: b.latest().version, text: 'Again' }),
     { status: 409 },
   )
+  const check = {
+    type: 'slack.assess',
+    id,
+    version: b.latest().version,
+    text: 'Private draft',
+    observation: 'not_found',
+  } as const
+  await b.review(check)
+  assert.equal(b.latest().status, 'unknown')
   await b.receive(event(2, { text: 'ping' }))
   await b.receive(event(3, { text: 'ping', threadTs: event(2).threadTs }))
   assert.equal(b.latest().status, 'pending')
@@ -235,6 +306,7 @@ test('restart keeps receipts, thread limits and grants scoped to the installed o
   assert.deepEqual(c.agent.snapshot().slackRules, [])
   await assert.rejects(c.review({ type: 'slack.revoke', id: rule.id }), { status: 404 })
   await assert.rejects(c.review({ type: 'slack.allow', id }), { status: 404 })
+  await assert.rejects(c.review(check), { status: 404 })
   await c.receive(event(5, { text: 'help' }))
   assert.equal(c.latest().status, 'pending')
   assert.equal(calls, 2)

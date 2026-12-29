@@ -1,17 +1,19 @@
 import { lstatSync, readFileSync } from 'node:fs'
+import { isDeepStrictEqual } from 'node:util'
 import { slackVerificationTarget, type SlackVerificationTarget } from '@piteser/core'
 import { z } from 'zod'
 
-export type SlackTargetSelector = (
-  project: string,
-  text: string,
-  createdAt: number,
-) => SlackVerificationTarget | undefined
+export type SlackTargetSelector = {
+  (project: string, text: string, createdAt: number): SlackVerificationTarget | undefined
+  // For reviewed, structured workflows only. Never pass this list to models.
+  reports?: () => SlackReportRule[]
+}
 
 const approval = slackVerificationTarget.omit({ date: true }).extend({
   project: z.enum(['cashmine', 'fillx']),
 })
 const settings = z.array(approval).max(32)
+export type SlackReportRule = z.infer<typeof approval>
 
 const months =
   'january february march april may june july august september october november december'.split(' ')
@@ -71,22 +73,31 @@ function matches(text: string, item: z.infer<typeof approval>) {
   return found
 }
 
-// Only a unique server-side approval supplies the channel and sender IDs.
-export function readSlackTargets(file: string): SlackTargetSelector | undefined {
+function readRules(file: string) {
   try {
     const info = lstatSync(file)
     if (!info.isFile() || info.size > 16384 || info.mode & 0o077 || info.uid !== process.getuid?.())
       throw new Error()
-    const rules = settings.parse(JSON.parse(readFileSync(file, 'utf8')))
-    return (project, text, createdAt) => {
-      const targets = rules.filter((rule) => rule.project === project && matches(text, rule))
-      if (targets.length !== 1) return
-      const { project: _project, ...target } = targets[0]!
-      const date = deliveryDate(text, createdAt + target.offsetMinutes * 60000)
-      if (date) return { ...target, date }
-    }
+    return settings.parse(JSON.parse(readFileSync(file, 'utf8')))
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== 'ENOENT')
       console.warn('Slack verification disabled. Check the approval file and its permissions.')
   }
+}
+
+// Only a unique server-side approval supplies the channel and sender IDs.
+export function readSlackTargets(file: string): SlackTargetSelector | undefined {
+  const rules = readRules(file)
+  if (!rules) return
+  const select: SlackTargetSelector = (project, text, createdAt) => {
+    const targets = rules.filter((rule) => rule.project === project && matches(text, rule))
+    if (targets.length !== 1) return
+    const { project: _project, ...target } = targets[0]!
+    const date = deliveryDate(text, createdAt + target.offsetMinutes * 60000)
+    if (date) return { ...target, date }
+  }
+  // A changed or removed approval file invalidates pending workflow reviews.
+  // New permissions take effect only after an operator restarts the host.
+  select.reports = () => (isDeepStrictEqual(rules, readRules(file)) ? rules : [])
+  return select
 }

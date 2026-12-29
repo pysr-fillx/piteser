@@ -8,7 +8,14 @@ import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { Agent, Store, type Models } from '@piteser/agent'
 import { readReply, runInput, RunRejected } from '@piteser/ag-ui'
-import { SetupError, type ChatContext, type MemoryHistoryPreview } from '@piteser/core'
+import {
+  SetupError,
+  type ChatContext,
+  type HistoryPage,
+  type MemoryHistoryPreview,
+  type NotificationPreferences,
+  type Workspace,
+} from '@piteser/core'
 import { generateVAPIDKeys } from 'web-push'
 import { Sessions } from '../apps/bot/src/http/sessions.ts'
 import { listen, webOptions } from '../apps/bot/src/http/web.ts'
@@ -109,6 +116,7 @@ test('pairing is one-time, rotates the previous browser session and leaves other
     '/api/state',
     '/api/events',
     '/api/notifications',
+    '/api/notifications/preferences',
     '/api/threads/chat',
     '/api/memory/history',
   ]) {
@@ -116,13 +124,19 @@ test('pairing is one-time, rotates the previous browser session and leaves other
   }
   for (const path of [
     '/api/commands',
+    '/api/timeline',
     '/api/agent',
     '/api/notifications',
     '/api/notifications/test',
+    '/api/notifications/preferences',
   ]) {
     assert.equal((await post(path, '', {})).status, 401)
   }
   const phone = await pair()
+  const timeline = await post('/api/timeline', phone.cookie, {})
+  assert.equal(timeline.headers.get('cache-control'), 'no-store')
+  assert.deepEqual(await timeline.json(), { runs: [] })
+  assert.equal((await post('/api/timeline', phone.cookie, { before: 0 })).status, 400)
   assert.equal((await post('/api/session', '', { code: phone.code })).status, 401)
   const other = await pair()
   const replacement = await pair(phone.cookie)
@@ -248,6 +262,14 @@ test('push preferences are opt-in and revoked with the paired session', async (t
     (await call(path, session)).json() as Promise<{ publicKey: string; subscribed: boolean }>
   const initial = await info(cookie)
   assert.equal(initial.subscribed, false)
+  const preferences = path + '/preferences'
+  const settings = { timeZone: 'Asia/Bangkok', digestAt: '08:00', quiet: null }
+  assert.equal((await post(preferences, cookie, { ...settings, session: 'other' })).status, 400)
+  const response = await post(preferences, cookie, settings)
+  const saved = (await response.json()) as NotificationPreferences
+  const second = (await (await call(preferences, other.cookie)).json()) as NotificationPreferences
+  assert.deepEqual(saved.settings, settings)
+  assert.equal(second.settings, null)
   assert.ok(initial.publicKey)
   assert.deepEqual(await (await post(path + '/test', cookie, {})).json(), { accepted: false })
   assert.equal((await post(path, cookie, {})).status, 400)
@@ -263,6 +285,8 @@ test('push preferences are opt-in and revoked with the paired session', async (t
   assert.equal((await info(cookie)).subscribed, true)
   await call('/api/session', cookie, 'DELETE')
   assert.equal((await call(path, cookie)).status, 401)
+  assert.equal((await call(preferences, cookie)).status, 401)
+  assert.deepEqual(store.db.prepare('SELECT session FROM notification_preferences').all(), [])
   assert.deepEqual(store.db.prepare('SELECT id FROM push_subscriptions').all(), [])
 })
 
@@ -554,4 +578,108 @@ test('only a paired client can fetch a discussion and its nested comments', asyn
   assert.doesNotMatch(state, /Start with the gate/)
   await dispatch('delete', { type: 'discussion.delete', id })
   assert.equal((await call(path, cookie)).status, 404)
+})
+
+test('paired devices share final reply marks, stale views never clear newer answers, and search stays private', async (t) => {
+  const { call, post, pair, agent, calls, store } = await fixture(t, async function* ({ prompt }) {
+    if (prompt.startsWith('Approve'))
+      yield '{"piteser":{"kind":"task","title":"Ineligible payload"}}'
+    else yield 'Reply with Café and สวัสดี [100%].'
+  })
+  const phone = (await pair()).cookie
+  const desktop = (await pair()).cookie
+  const state = async (cookie: string) =>
+    (await call('/api/state', cookie)).json() as Promise<Workspace>
+  const path = '/api/history/search'
+  assert.equal((await post(path, '', { query: 'private' })).status, 401)
+  for (const input of [
+    { query: ' ' },
+    { query: 'x'.repeat(121) },
+    { query: 'a', source: 'telegram' },
+  ])
+    assert.equal((await post(path, phone, input)).status, 400)
+  const run = (
+    runId: string,
+    prompt: string,
+    source: 'web' | 'slack' | 'telegram' = 'web',
+    threadId = 'private',
+  ) => agent.run({ provider: 'cod', model: 'test', threadId, prompt, runId }, source, ignore)
+  await run('one', 'First needle')
+  const unread = (await state(phone)).unread!
+  assert.deepEqual(unread, [
+    { kind: 'thread', id: 'private', revision: store.revision, entryId: 'one', failed: false },
+  ])
+  await agent.dispatch('renamed', { type: 'thread.rename', id: 'private', title: 'Renamed' }, 'web')
+  await agent.dispatch('pin', { type: 'thread.pin', id: 'private', pinned: true }, 'web')
+  assert.deepEqual((await state(desktop)).unread, unread)
+  const seen = (revision: number) => ({
+    type: 'result.seen' as const,
+    kind: 'thread' as const,
+    id: 'private',
+    revision,
+  })
+  await assert.rejects(agent.dispatch('channel', seen(unread[0]!.revision), 'telegram'), {
+    status: 403,
+  })
+  await run('two', 'Second needle')
+  const latest = (await state(desktop)).unread![0]!
+  assert.equal(latest.entryId, 'two')
+  await post('/api/commands', phone, { requestId: 'stale', command: seen(unread[0]!.revision) })
+  assert.deepEqual((await state(desktop)).unread, [latest])
+  await run('proposal', 'Approve needle')
+  await run('slack', 'Slack needle', 'slack', 'channel')
+  await run('tg', 'Telegram needle', 'telegram', 'bot')
+  assert.deepEqual((await state(phone)).unread, [latest])
+  const count = calls.length
+  assert.equal(
+    (await post('/api/commands', desktop, { requestId: 'seen', command: seen(latest.revision) }))
+      .status,
+    200,
+  )
+  assert.deepEqual((await state(phone)).unread, [])
+  assert.equal((await state(phone)).approvals[0]?.status, 'pending')
+  const before = store.revision
+  for (const query of ['NEEDLE', 'CAFÉ', 'สวัสดี', '[100%]']) {
+    const response = await post(path, phone, { query })
+    assert.equal(response.headers.get('cache-control'), 'no-store')
+    const result = (await response.json()) as HistoryPage
+    assert.deepEqual(result.hits.map((hit) => hit.turnId).sort(), ['one', 'two'])
+    assert.doesNotMatch(JSON.stringify(result), /Approve|payload|Slack|Telegram/)
+    assert.equal(result.hits[0]!.side, query === 'NEEDLE' ? 'prompt' : 'reply')
+  }
+  assert.equal(calls.length, count)
+  assert.equal(store.revision, before)
+  await agent.dispatch('erase', { type: 'thread.delete', id: 'private' }, 'web')
+  assert.deepEqual(await (await post(path, phone, { query: 'needle' })).json(), { hits: [] })
+  assert.doesNotMatch(
+    JSON.stringify(store.db.prepare('SELECT * FROM events').all()),
+    /needle|CAFÉ/i,
+  )
+})
+
+test('rechecking the device that queued a follow-up holds it on logout, even when another device started the run', async (t) => {
+  const gate = Promise.withResolvers<void>()
+  const started = Promise.withResolvers<void>()
+  const { agent, calls, pair, post, call } = await fixture(t, async function* () {
+    started.resolve()
+    await gate.promise
+    yield 'Done'
+  })
+  const phone = await pair()
+  const tablet = await pair()
+  const running = post('/api/agent', phone.cookie, input('previous'))
+  await started.promise
+  try {
+    const response = await post('/api/commands', tablet.cookie, {
+      requestId: 'queued',
+      command: { type: 'followUp.queue', id: 'chat', after: 'previous', prompt: 'Next' },
+    })
+    assert.equal(response.status, 200)
+    assert.equal((await call('/api/session', tablet.cookie, 'DELETE')).status, 200)
+  } finally {
+    gate.resolve()
+  }
+  await (await running).text()
+  assert.equal(agent.snapshot().followUps![0]!.held, 'permission')
+  assert.equal(calls.length, 1)
 })

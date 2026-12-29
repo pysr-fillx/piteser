@@ -286,3 +286,21 @@ test.describe('Review past chats in batches', () => {
     await expect(dialog).toContainText('No new memories found.')
   })
 })
+
+test('the owner can compare a saved preference with a new statement before replacing it', async ({
+  page,
+  app,
+}) => {
+  await command(page, app, { type: 'memory.save', text: 'I prefer concise replies.' })
+  await send(page, 'I prefer detailed replies.')
+  await expect(button(page, 'Copy reply')).toBeVisible()
+  await openMemory(page)
+  const panel = page.getByRole('dialog', { name: 'Memory' })
+  const review = panel.getByRole('region', { name: 'Review memory changes' })
+  await review.getByRole('button', { name: 'I prefer concise replies.' }).click()
+  await expect(review.getByText('I prefer detailed replies.')).toBeVisible()
+  await review.getByRole('button', { name: 'Replace', exact: true }).click()
+  await expect(review).toHaveCount(0)
+  await expect(button(page, 'Edit I prefer detailed replies.')).toBeVisible()
+  await expect(panel.getByText('Saved by you')).toBeVisible()
+})

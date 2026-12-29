@@ -1,0 +1,196 @@
+[data-project='cashmine'] {
+  --project-color: light-dark(#067962, #63d9b3);
+}
+[data-project='fillx'] {
+  --project-color: light-dark(#5250be, #aca5ff);
+}
+[data-project='nep2'] {
+  --project-color: light-dark(#2367ad, #83bbff);
+}
+[data-project='fanvo'] {
+  --project-color: light-dark(#a7466a, #ff9ac0);
+}
+.project-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 15px;
+}
+.project-tile {
+  text-align: left;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  padding: 22px;
+  border: 1px solid var(--line);
+  border-radius: 20px;
+  background: var(--surface);
+  box-shadow: var(--panel-shadow);
+  transition:
+    border-color 0.16s ease,
+    box-shadow 0.16s ease;
+}
+.project-tile:hover {
+  border-color: color-mix(in srgb, var(--project-color) 50%, var(--line));
+  box-shadow: 0 4px 22px #2024550d;
+}
+.project-tile > span:first-child {
+  align-self: stretch;
+}
+.project-icon {
+  display: inline-grid;
+  height: 42px;
+  width: 42px;
+  place-items: center;
+  border-radius: 14px;
+  color: var(--project-color);
+  background: color-mix(in srgb, var(--project-color) 11%, var(--surface));
+}
+.project-icon svg {
+  width: 22px;
+  height: 22px;
+  stroke-width: 1.8;
+}
+.project-tile strong {
+  font-size: 21px;
+  letter-spacing: -0.035em;
+}
+.project-flag {
+  font-weight: 550;
+  color: var(--brand);
+  font-size: 12px;
+  background: var(--brand-surface);
+  padding: 3px 7px;
+  border-radius: 8px;
+}
+.project-summary {
+  font-size: 13px;
+  color: var(--muted);
+  align-self: stretch;
+  border-top: 1px solid var(--line);
+  padding-top: 14px;
+  margin-top: auto;
+}
+.project-brief {
+  display: block;
+  width: 100%;
+  text-align: left;
+  padding: 18px;
+  border-radius: 16px;
+  color: var(--foreground);
+  background: color-mix(in srgb, var(--project-color) 5%, var(--surface));
+  border: 1px solid color-mix(in srgb, var(--project-color) 20%, var(--line));
+}
+.project-brief:hover {
+  border-color: var(--project-color);
+}
+.project-group {
+  margin-top: 22px;
+}
+.project-group > header {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  justify-content: space-between;
+  min-height: 44px;
+}
+.project-group > header > h2 {
+  font-size: 17px;
+  font-weight: 610;
+  letter-spacing: -0.025em;
+}
+.project-group > header > button {
+  color: var(--brand);
+  font-size: 13px;
+  font-weight: 550;
+  min-height: 44px;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+.project-group > header > button:hover {
+  text-decoration: underline;
+}
+.project-group > header > button svg {
+  width: 15px;
+  height: 15px;
+}
+.project-group > p {
+  color: var(--muted);
+  font-size: 14px;
+  line-height: 1.5;
+  padding-block: 10px;
+}
+.project-team {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr));
+  gap: 10px;
+  margin-top: 6px;
+}
+.project-team button {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  text-align: left;
+  padding: 13px 12px;
+  border-radius: 14px;
+  border: 1px solid var(--line);
+  font-size: 14px;
+  font-weight: 510;
+  background: var(--surface);
+}
+.project-team button:hover {
+  border-color: color-mix(in srgb, var(--project-color) 42%, var(--line));
+}
+.project-row {
+  display: flex;
+  align-items: center;
+  text-align: left;
+  width: 100%;
+  gap: 12px;
+  border-top: 1px solid var(--line);
+  min-height: 50px;
+  padding: 12px 4px;
+  font-size: 14px;
+}
+.project-row:hover {
+  background: var(--surface-subtle);
+}
+.project-row > svg {
+  flex: none;
+  width: 17px;
+  height: 17px;
+  color: var(--muted);
+}
+@container (width < 555px) {
+  .project-grid {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 12px;
+  }
+  .project-tile {
+    gap: 12px;
+    padding: 16px;
+  }
+  .project-summary {
+    padding-top: 10px;
+  }
+  .project-team {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 6px;
+  }
+  .project-team button {
+    padding: 9px 11px;
+  }
+  .page-heading {
+    margin-bottom: 18px;
+  }
+  .page-heading > div {
+    min-width: 0;
+    gap: 7px;
+  }
+  .page-heading > div > button {
+    padding-inline: 10px;
+    font-size: 13px;
+    gap: 6px;
+  }
+}

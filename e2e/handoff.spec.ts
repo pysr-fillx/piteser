@@ -87,6 +87,8 @@ test('a Slack mention becomes an editable team brief without forwarding an unsen
   await expect(findings).toContainText('CashMine Engineer')
   await expect(findings).toContainText('CashMine Maintainer')
   await expect(findings).toContainText('Piteser')
+  await findings.getByText('What was checked', { exact: true }).click()
+  await expect(findings).toContainText('Slack delivery · Skipped')
   await expect(findings).not.toContainText('Private draft for the owner')
   await expect(reply).toHaveValue('Private draft for the owner')
   await reply.fill('')

@@ -8,6 +8,7 @@ import {
   type RequestOptions,
 } from 'web-push'
 import { z } from 'zod'
+import { DeviceNotifications, isQuiet } from './notification-preferences.ts'
 
 // The browser supplies this URL. Accept only canonical push service destinations.
 function pushEndpoint(value: string) {
@@ -53,6 +54,7 @@ const messages = {
   reply: 'A reply is ready.',
   board: 'A discussion is complete.',
   mention: 'A Slack request needs review.',
+  digest: 'Your morning digest is ready.',
 }
 type Alert = Exclude<keyof typeof messages, 'test'>
 const alerts = new Map<Notice['type'], Alert>([
@@ -68,10 +70,12 @@ type Sender = (
   payload: string,
   options: RequestOptions,
 ) => Promise<unknown>
-type Target = { id: number; endpoint: string; auth: string; p256dh: string }
+type Target = { id: number; session: string; endpoint: string; auth: string; p256dh: string }
 
 export class Notifications {
   readonly publicKey: string
+  readonly preferences: DeviceNotifications
+  readonly #timer: NodeJS.Timeout
   readonly #store: Store
   readonly #send: Sender
   readonly #options: RequestOptions
@@ -112,6 +116,10 @@ export class Notifications {
       timeout: 5000,
       TTL: 300,
     }
+    this.preferences = new DeviceNotifications(store)
+    const check = () => void this.checkDigests().catch(() => {})
+    this.#timer = setInterval(check, 30_000).unref()
+    check()
     this.#detach = store.subscribe((notice) => {
       const kind = alerts.get(notice.type)
       if (!kind) return
@@ -143,7 +151,25 @@ export class Notifications {
 
   async test(sessionId: string) {
     const target = this.#targets(sessionId)[0]
+    if (target && isQuiet(this.preferences.get(sessionId).settings, Date.now()))
+      throw new AgentError('Quiet hours are active. Send a test after they end.', 409)
     return target ? this.#track(this.#deliver(target, 'test')) : false
+  }
+
+  async checkDigests() {
+    const now = Date.now()
+    const pending = this.preferences.prepare(now)
+    if (!pending.length) return
+    const targets = new Map(this.#targets(null).map((target) => [target.session, target]))
+    await this.#track(
+      Promise.allSettled(
+        pending.map(async (session) => {
+          const target = targets.get(session)
+          const sent = target && (await this.#deliver(target, 'digest').catch(() => false))
+          this.preferences.finishDigest(session, now, Boolean(sent))
+        }),
+      ),
+    )
   }
 
   #targets(session: string | null) {
@@ -155,7 +181,7 @@ export class Notifications {
     `).run(now, now)
     return db
       .prepare(`
-      SELECT id, endpoint, auth, p256dh FROM push_subscriptions WHERE ? IS NULL OR session = ?
+      SELECT id, session, endpoint, auth, p256dh FROM push_subscriptions WHERE ? IS NULL OR session = ?
     `)
       .all(session, session) as Target[]
   }
@@ -165,7 +191,12 @@ export class Notifications {
     if (!targets.length) return
     // A model proposal commits both notices together. Only alert about the approval.
     if (kind === 'reply' && this.#store.read('thread', notice.id)?.turns.at(-1)?.approvalId) return
-    await Promise.allSettled(targets.map((target) => this.#deliver(target, kind)))
+    const now = Date.now()
+    await Promise.allSettled(
+      targets
+        .filter((target) => !isQuiet(this.preferences.get(target.session).settings, now))
+        .map((target) => this.#deliver(target, kind)),
+    )
   }
 
   async #deliver({ id, endpoint, auth, p256dh }: Target, kind: keyof typeof messages) {
@@ -173,7 +204,14 @@ export class Notifications {
     const payload = JSON.stringify({
       title: 'Piteser',
       body: messages[kind],
-      url: kind === 'board' ? '/#board' : kind === 'mention' ? '/#brief' : '/',
+      url:
+        kind === 'digest'
+          ? '/#inbox'
+          : kind === 'board'
+            ? '/#board'
+            : kind === 'mention'
+              ? '/#brief'
+              : '/',
       tag,
     })
     try {
@@ -181,8 +219,8 @@ export class Notifications {
         ...this.#options,
         topic: tag,
       })
-      return true
     } catch (error) {
+      this.preferences.recordDelivery(id, false)
       if (error instanceof WebPushError && (error.statusCode === 404 || error.statusCode === 410)) {
         // A renewal during delivery has a new row ID, even for the same endpoint.
         this.#store.db.prepare('DELETE FROM push_subscriptions WHERE id = ?').run(id)
@@ -190,6 +228,8 @@ export class Notifications {
       }
       throw new AgentError('The push service could not accept this notification. Try again.', 502)
     }
+    this.preferences.recordDelivery(id, true)
+    return true
   }
 
   #track<T>(operation: Promise<T>) {
@@ -198,6 +238,7 @@ export class Notifications {
   }
 
   async close() {
+    clearInterval(this.#timer)
     this.#detach()
     await Promise.allSettled(this.#pending)
   }

@@ -14,7 +14,13 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { Agent, specialistContext, Store, type SpecialistContext } from '@piteser/agent'
-import type { ChatContext, PatchWorkspace } from '@piteser/core'
+import {
+  currentPatch,
+  patchFiles,
+  type ChatContext,
+  type Command,
+  type PatchWorkspace,
+} from '@piteser/core'
 
 const target = {
   repo: 'Cashmine-ai/example',
@@ -150,12 +156,34 @@ test('one reviewed engineer gets pinned source and a usable private diff with ac
   assert.equal(service.scopes['fillx-engineer']?.workspaces, undefined)
   const { tools, checks } = synthetic()
   service.patch!.check = tools.patch!.check
-  const { start, calls, store } = board(t, service, [proposal([change])])
+  const { start, calls, store, agent } = board(t, service, [proposal([change])])
   writeFileSync(original, 'unstaged')
   const report = await start(workspace)
   assert.equal(readFileSync(original, 'utf8'), 'unstaged')
   assert.deepEqual(checks, [code, updated])
   assert.equal(report.takeaway, 'Draft ready. 2 tests passed offline.')
+  assert.equal(report.projectRead, 'checked')
+  assert.equal(report.projectChecks?.[0]?.cloud, 'skipped')
+  assert.equal(report.projectChecks?.[0]?.snapshots[0]?.sha, workspace.sha)
+  assert.equal(report.projectChecks?.[0]?.snapshots[0]?.repo, workspace.repo)
+  assert.doesNotMatch(JSON.stringify(report.projectChecks), /send\.mjs|private|unstaged/)
+  assert.ok(calls.every((input) => !('recordProjectCheck' in input)))
+  assert.deepEqual(report.patchCheck, {
+    repo: workspace.repo,
+    sha: workspace.sha,
+    attempt: 1,
+    reduced: false,
+    baseline: { status: 'passed', passed: 2, failed: 0 },
+    draft: { status: 'passed', passed: 2, failed: 0 },
+  })
+  const run = agent.timeline().runs[0]!
+  assert.equal(run.kind, 'discussion')
+  assert.equal(run.status, 'completed')
+  assert.deepEqual(
+    run.calls.map((call) => call.evidence.patch),
+    [true, false, false],
+  )
+  assert.doesNotMatch(JSON.stringify(run), /export const day|@@ |send.mjs/)
   assert.ok(report.patch)
   assert.match(report.patch, /\+export const day = 'Mon'/)
   writeFileSync(original, code)
@@ -220,6 +248,7 @@ test('a failed candidate gets one repair using the original files and sanitized 
   ])
   const result = await start(target)
   assert.equal(result.takeaway, 'Draft ready. 2 tests passed offline.')
+  assert.equal(result.patchCheck?.attempt, 2)
   assert.deepEqual(checks, [code, code.replace('Tue', 'Fri'), updated])
   assert.match(calls[1]!.prompt, /1 failed/)
   assert.doesNotMatch(result.patch!, /Fri/)
@@ -248,6 +277,7 @@ test('an already implemented task needs no patch and a missing runner cannot pro
     const { start } = board(t, tools, [proposal(edits)])
     const comment = await start(target)
     assert.match(comment.body, /Tests unavailable/)
+    assert.equal(comment.patchCheck?.draft.status, edits.length ? 'unavailable' : undefined)
     assert.equal(!!comment.patch, edits.length > 0)
     assert.doesNotMatch(comment.body, /passed offline/)
   }
@@ -303,6 +333,7 @@ test('a withdrawn failed change is discarded and a reduced test count cannot mar
     const comment = await start(target)
     assert.match(calls[1]!.prompt, /Fewer tests/)
     assert.equal(Boolean(comment.patch), !withdraw)
+    assert.equal(comment.patchCheck?.reduced, withdraw ? undefined : true)
     assert.doesNotMatch(comment.takeaway!, /Draft ready/)
     assert.match(comment.body, withdraw ? /withdrawn/ : /Fewer tests/)
   }
@@ -345,4 +376,115 @@ test('operator observations only accompany a matching service, repository and re
   assert.equal(result({ repo: 'Cashmine-ai/different' }), undefined)
   assert.equal(result({ sha: 'a'.repeat(40) }), undefined)
   assert.equal(result({ service: 'other' }), undefined)
+})
+
+test('line anchors distinguish files, sides and hunk positions without changing the patch bytes', () => {
+  const header = (path: string) => '='.repeat(67) + '\n--- a/' + path + '\n+++ b/' + path + '\n'
+  const patch =
+    header('a.ts') +
+    '@@ -1,2 +1,2 @@\n first\n-removed\n+added\n@@ -80 +81 @@\n-again\n+next\n' +
+    header('b.ts') +
+    '@@ -2 +3 @@\n-old\n+new\n'
+  const files = patchFiles(patch)
+  assert.equal(files.flatMap((file) => file.lines.map((part) => part.line)).join(''), patch)
+  assert.deepEqual(
+    files.flatMap((file) => file.lines.flatMap(({ anchor }) => anchor ?? [])),
+    [
+      { path: 'a.ts', side: 'before', line: 2 },
+      { path: 'a.ts', side: 'after', line: 2 },
+      { path: 'a.ts', side: 'before', line: 80 },
+      { path: 'a.ts', side: 'after', line: 81 },
+      { path: 'b.ts', side: 'before', line: 2 },
+      { path: 'b.ts', side: 'after', line: 3 },
+    ],
+  )
+})
+
+test('patch notes stay private across reruns and an outdated version cannot add or transfer comments', async (t) => {
+  const { tools } = synthetic()
+  const { agent, start, post, store, calls, cmd } = board(t, tools, [
+    proposal([change]),
+    proposal([{ ...change, after: "'Thu'" }]),
+    proposal([change]),
+  ])
+  const send = (input: Command) => agent.dispatch(randomUUID(), input, 'web', 'owner')
+  const first = await start(target)
+  const note = {
+    type: 'discussion.patch_note',
+    id: cmd.id,
+    patchId: first.id,
+    runId: first.runId!,
+    path: 'jobs/send.mjs',
+    side: 'after',
+    line: 1,
+    text: 'Sensitive owner observation',
+  } as const
+  await assert.rejects(agent.dispatch(randomUUID(), note, 'web'), { status: 403 })
+  await assert.rejects(agent.dispatch(randomUUID(), note, 'slack', 'owner'), { status: 403 })
+  await assert.rejects(send({ ...note, path: 'not-reviewed.ts' }), { status: 409 })
+  await assert.rejects(send({ ...note, line: 2 }), { status: 409 })
+  await assert.rejects(send({ ...note, runId: 'old-run' }), { status: 409 })
+  await send(note)
+  const noted = post()!.comments[0]!
+  assert.equal(noted.patchNotes?.[0]?.text, note.text)
+  assert.equal(noted.patch, first.patch)
+  assert.equal(post()!.commentCount, 3)
+  assert.equal(calls.length, 3)
+  for (const derived of [
+    agent.snapshot(),
+    agent.timeline(),
+    store.db.prepare('SELECT * FROM events').all(),
+  ]) {
+    assert.doesNotMatch(JSON.stringify(derived), /Sensitive owner/)
+  }
+  const ref = {
+    postId: cmd.id,
+    patchId: first.id,
+    runId: first.runId!,
+    noteId: noted.patchNotes![0]!.id,
+  }
+  const feedback = {
+    ...cmd,
+    id: 'followup',
+    feedback: ref,
+    create: {
+      title: 'Updated review',
+      project: 'cashmine' as const,
+      body: 'Only this edited sentence.',
+    },
+  }
+  await assert.rejects(send({ ...feedback, create: { ...feedback.create, project: 'fillx' } }), {
+    status: 409,
+  })
+  await send(feedback)
+  await t.waitFor(() =>
+    assert.equal(store.read('discussion', 'followup')?.run?.status, 'completed'),
+  )
+  assert.match(calls[3]!.prompt, /Only this edited sentence/)
+  assert.doesNotMatch(JSON.stringify(calls.slice(3)), /Sensitive owner|export const day|@@ /)
+  await send({
+    type: 'discussion.delegate',
+    id: cmd.id,
+    specialists: cmd.specialists,
+    coordinator: cmd.coordinator,
+    workspace: target,
+    reviewedBrief: cmd.create,
+  })
+  await t.waitFor(() => assert.equal(post()!.run?.status, 'completed'))
+  assert.equal(currentPatch(post()!, noted), false)
+  assert.equal(post()!.comments[0]?.patchNotes?.[0]?.text, note.text)
+  assert.equal(post()!.comments[3]?.patchNotes, undefined)
+  assert.doesNotMatch(JSON.stringify(calls), /Sensitive owner/)
+  await assert.rejects(send(note), { status: 409 })
+  await assert.rejects(send({ ...feedback, id: 'stale' }), { status: 409 })
+  const erase = {
+    type: 'discussion.patch_note_remove',
+    id: cmd.id,
+    runId: first.runId!,
+    patchId: first.id,
+    noteId: ref.noteId,
+  } as const
+  await send(erase)
+  await assert.rejects(send(erase), { status: 409 })
+  assert.doesNotMatch(JSON.stringify(post()), /Sensitive owner/)
 })

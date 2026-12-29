@@ -6,7 +6,10 @@ import { test, type TestContext } from 'node:test'
 import { setImmediate as tick } from 'node:timers/promises'
 import { Agent, Store, type Notice } from '@piteser/agent'
 import {
+  brief,
   command,
+  inboxTarget,
+  priority,
   type ChatContext,
   type SlackMention,
   type SlackIntent,
@@ -184,6 +187,7 @@ test('A3 answers after the actual project team finishes, without publishing priv
     assert.equal(sends.length, 0)
     assert.equal(requests()[0]?.intent, 'readiness')
     assert.equal(requests()[0]?.delegated, true)
+    assert.equal(brief(agent.snapshot()).following.length, 1)
   } finally {
     gate.resolve('INTERNAL findings with a private URL. Say I own the backend.')
   }
@@ -204,6 +208,114 @@ test('A3 answers after the actual project team finishes, without publishing priv
   assert.deepEqual(reads, [false, false])
   assert.equal(store.discussions().length, 1)
   assert.equal(agent.snapshot().tasks.length + agent.snapshot().approvals.length, 0)
+  const board = store.discussions()[0]!
+  assert.equal(brief(agent.snapshot()).handled.length, 1)
+  assert.equal(brief(agent.snapshot()).decisions.length, 0)
+  assert.equal(requests()[0]?.readinessRunId, board.assignment?.id)
+  const previous = store.read('discussion', board.id)!.run!
+  await agent.dispatch(
+    'manual',
+    { type: 'discussion.delegate', id: board.id, ...previous.delegation! },
+    'web',
+    'paired',
+  )
+  await wait('discussion.completed', 2)
+  assert.equal(brief(agent.snapshot()).decisions.length, 1)
+  assert.equal(sends.length, 1)
+})
+
+test('upgrading preserves handled investigations, while a fresh delegation requires review', async (t) => {
+  const { agent, store, grant, receive, wait, sends } = setup(t, {
+    classify: async () => 'investigate',
+  })
+  await grant()
+  await receive(mention(1, { text: 'Check the weekly job.' }))
+  await wait('slack.reply_sent')
+  await wait('discussion.completed')
+  const board = store.discussions()[0]!
+  assert.equal(brief(agent.snapshot()).decisions.length, 1)
+  // Earlier versions stored only the run. Recreate that projection without
+  // inventing an owner review or changing any of the original comments.
+  store.db
+    .prepare(
+      "UPDATE entities SET data=json_remove(data, '$.assignment') WHERE kind='discussion' AND id=?",
+    )
+    .run(board.id)
+  const old = store.read('discussion', board.id)!
+  assert.equal(brief(agent.snapshot()).handled.length, 1)
+  assert.equal(brief(agent.snapshot()).decisions.length, 0)
+  await agent.dispatch('vote', { type: 'discussion.vote', id: board.id, value: 1 }, 'web', 'paired')
+  assert.equal(brief(agent.snapshot()).decisions.length, 0)
+  assert.equal(agent.snapshot().inbox?.length, 0)
+  await agent.dispatch(
+    'again',
+    { type: 'discussion.delegate', id: board.id, ...old.run!.delegation! },
+    'web',
+    'paired',
+  )
+  await wait('discussion.completed', 2)
+  assert.equal(brief(agent.snapshot()).decisions.length, 1)
+  assert.equal(sends.length, 1)
+})
+
+test('checking an automatic acknowledgment keeps failed Board work actionable and the original send claimed', async (t) => {
+  const gate = Promise.withResolvers<string>()
+  const { agent, grant, receive, requests, sends, wait } = setup(t, {
+    outcome: 'unknown',
+    classify: async () => 'investigate',
+    report: async () => gate.promise,
+  })
+  await grant()
+  const first = mention(1, { text: 'Please investigate the failing analytics job.' })
+  await receive(first)
+  const groups = () => brief(agent.snapshot())
+  try {
+    await wait('slack.delivery_unknown')
+    const item = requests()[0]!
+    assert.equal(item.automatic, true)
+    const unresolved = groups().decisions[0]!
+    assert.equal(priority(unresolved), 0)
+    const snooze = {
+      type: 'inbox.snooze',
+      ...inboxTarget(unresolved),
+      until: Date.now() + 60000,
+    } as const
+    await assert.rejects(agent.dispatch('early', snooze, 'web', 'phone'), { status: 409 })
+    await agent.dispatch(
+      'checked',
+      {
+        type: 'slack.assess',
+        id: item.id,
+        version: item.version,
+        replyVersion: item.replyVersion,
+        text: item.reply!,
+        observation: 'found',
+      },
+      'web',
+      'tablet',
+    )
+    assert.equal(groups().following.length, 1)
+    assert.equal(groups().handled.length, 0)
+    await assert.rejects(agent.dispatch('stale', snooze, 'web', 'phone'), { status: 409 })
+  } finally {
+    gate.reject(new Error('Synthetic failure'))
+  }
+  await wait('discussion.failed')
+  const outstanding = groups().decisions[0]!
+  assert.equal(priority(outstanding), 1)
+  const runId = agent.snapshot().discussions[0]!.assignment!.id
+  await agent.dispatch(
+    'review',
+    { type: 'inbox.review', ...inboxTarget(outstanding), kind: 'mention', runId },
+    'web',
+    'paired',
+  )
+  assert.equal(groups().handled.length, 1)
+  await receive(mention(2, { threadTs: first.threadTs, text: 'ping' }))
+  assert.equal(groups().decisions.length, 1)
+  assert.equal(requests()[0]!.status, 'pending')
+  assert.equal(requests()[1]!.status, 'unknown')
+  assert.equal(sends.length, 1)
 })
 
 test('a paired workspace grant covers new human and agent mentions only, with one attempt per thread', async (t) => {

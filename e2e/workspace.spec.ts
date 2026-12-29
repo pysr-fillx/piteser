@@ -49,7 +49,7 @@ test('pairing, install guidance, model selection and approval across Duo display
   await page.getByPlaceholder('Find a model or provider').fill('deepseek')
   await button(page, 'deepseek-v4-flash').click()
   await send(page, 'Add a task: Proofread release notes')
-  await expect(button(page, 'Allow once')).toBeVisible()
+  await expect(button(page, 'Create task')).toBeVisible()
   await page.setViewportSize({ width: 951, height: 669 })
   await expect(button(page, 'Close sidebar')).toBeVisible()
   await expect(page.getByText('Codeo · deepseek-v4-flash').first()).toBeVisible()
@@ -58,7 +58,7 @@ test('pairing, install guidance, model selection and approval across Duo display
   await expect(page.getByText('Your task list is empty.')).toBeVisible()
   await closePanel(page)
   await button(page, 'Back to chat').click()
-  await button(page, 'Allow once').click()
+  await button(page, 'Create task').click()
   await expect(page.getByText('completed', { exact: true })).toBeVisible()
   await page.setViewportSize({ width: 466, height: 678 })
   await button(page, 'Open sidebar').click()
@@ -92,7 +92,7 @@ test('search, memory, themes, revocation and private data excluded from Cache St
   await expect(page.getByRole('button', { name: /Notion/ })).toBeDisabled()
   await page.getByPlaceholder('Search GitHub').fill('is:open')
   await button(page, 'Review search').click()
-  await button(page, 'Allow once').click()
+  await button(page, 'Search GitHub').click()
   await expect(page.getByRole('link', { name: 'Prepare the next release' })).toHaveAttribute(
     'href',
     'https://github.com/pysr-fillx/piteser',

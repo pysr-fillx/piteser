@@ -1,11 +1,10 @@
 import { randomUUID } from 'node:crypto'
+import { activeTask, taskGraph } from '@piteser/core'
 import type { Approval, Bot, ChatContext, Source, Task, TaskWork } from '@piteser/core'
 import type { Models } from './index.ts'
 import { AgentError, type DomainEvent, type Store } from './store.ts'
 
-export function busy(task: Task) {
-  return task.work?.status === 'running' || task.work?.status === 'stopping'
-}
+export const busy = activeTask
 
 export function archive(task: Task): Task {
   if (!task.work) return task
@@ -73,6 +72,8 @@ export class Assignments {
 
   start(key: string, source: Source, task: Task, bot: Bot, create: boolean, approval?: Approval) {
     if (this.active.has(task.id)) throw new AgentError('This task is already running.', 409)
+    if (task.dependsOn?.length && taskGraph(this.store.list('task')).blocked(task))
+      throw new AgentError('Complete all dependencies before running this task.', 409)
     const work: TaskWork = {
       id: randomUUID(),
       status: 'running',
@@ -205,12 +206,16 @@ export class Assignments {
     if (approval && approval.status === 'running') {
       events.push(
         outcome.status === 'completed'
-          ? { type: 'action.completed', approval: { ...approval, status: 'completed' } }
+          ? {
+              type: 'action.completed',
+              approval: { ...approval, status: 'completed', finishedAt: work.finishedAt },
+            }
           : {
               type: 'action.failed',
               approval: {
                 ...approval,
                 status: 'failed',
+                finishedAt: work.finishedAt,
                 error: outcome.status === 'cancelled' ? 'Work stopped.' : outcome.error,
               },
             },

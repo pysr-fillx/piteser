@@ -93,7 +93,7 @@ export function toolAccess(state: Workspace) {
       mode: 'Chat',
       agents: coordinator,
       detail:
-        'Relevant saved memories in coordinator chats.' +
+        'Relevant saved memories in personal chats with Piteser. Project chats keep memory off.' +
         (state.automaticMemory === undefined
           ? ''
           : state.automaticMemory
@@ -119,7 +119,7 @@ export function toolAccess(state: Workspace) {
       mode: 'Assigned',
       agents: state.bots,
       detail:
-        'Piteser sees up to 30 open tasks and can propose assignments for approval. Specialists receive their assigned task title.',
+        'Piteser sees up to 30 open tasks in the current project or personal list and can propose assignments for approval. Specialists receive their assigned task title.',
     },
     {
       id: 'attachments',

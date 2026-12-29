@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url'
 import { z, ZodError } from 'zod'
 import { parseInput, replyStream } from '@piteser/ag-ui'
 import { AgentError, type Agent } from '@piteser/agent'
-import { id, request, SetupError } from '@piteser/core'
+import { historySearch, id, request, SetupError, timelineRequest } from '@piteser/core'
 import { ScribeError, type ScribeService } from '@piteser/telegram'
 import { Notifications } from '../push.ts'
 import { Sessions } from './sessions.ts'
@@ -216,8 +216,18 @@ export async function listen(agent: Agent, options: Options) {
         return json(res, { paired: false })
       case 'GET /api/state':
         return json(res, agent.snapshot())
+      case 'POST /api/timeline': {
+        const { before } = timelineRequest.parse(await body(req))
+        if (!sessions.active(session)) throw new AgentError('Pair this device again.', 401)
+        return json(res, agent.timeline(before))
+      }
       case 'GET /api/memory/history':
         return json(res, agent.memoryHistory())
+      case 'POST /api/history/search': {
+        const query = historySearch.parse(await body(req))
+        if (!sessions.active(session)) throw new AgentError('Pair this device again.', 401)
+        return json(res, agent.searchHistory(query))
+      }
       case 'GET /api/events':
         startEvents(res)
         retain(res, session)
@@ -236,10 +246,18 @@ export async function listen(agent: Agent, options: Options) {
         return json(res, { subscribed: false })
       case 'POST /api/notifications/test':
         return json(res, { accepted: await notifications.test(session) })
+      case 'GET /api/notifications/preferences':
+        return json(res, notifications.preferences.get(session))
+      case 'POST /api/notifications/preferences':
+        return json(res, notifications.preferences.set(session, await body(req)))
       case 'POST /api/commands': {
         const { requestId, command } = request.parse(await body(req))
         if (!sessions.active(session)) throw new AgentError('Pair this device again.', 401)
-        return json(res, { message: await agent.dispatch(requestId, command, 'web', session) })
+        return json(res, {
+          message: await agent.dispatch(requestId, command, 'web', session, () =>
+            sessions.active(session),
+          ),
+        })
       }
       case 'POST /api/agent': {
         const payload = await body(req)

@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react'
+import { useId, useState, type ReactNode } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import {
   ArrowRight,
@@ -20,6 +20,7 @@ import {
 } from 'lucide-react'
 import { Button, Panel, cn } from '@piteser/ui'
 import { api, queries, setPaired } from './api.ts'
+import { NotificationOptions } from './notification-preferences.tsx'
 import { enablePush, disablePush, ios, pushStatus, standalone, useTheme } from './device.ts'
 
 export type Appearance = ReturnType<typeof useTheme>
@@ -34,6 +35,44 @@ export function Orb({ className }: { className?: string }) {
     />
   )
 }
+// Decorative linework follows the brand orb. Inline paths adapt to the local
+// theme and the width of the chat pane without fetching an image or font.
+export function Horizon() {
+  const key = useId()
+  return (
+    <div className="horizon" aria-hidden>
+      <svg viewBox="0 0 540 144" fill="none" focusable="false">
+        <defs>
+          <linearGradient id={key} x1="0" x2="1">
+            <stop stopColor="#45c2e9" stopOpacity="0" />
+            <stop offset=".2" stopColor="#53b6ee" />
+            <stop offset=".52" stopColor="#8a75fa" />
+            <stop offset=".8" stopColor="#be77e6" />
+            <stop offset="1" stopColor="#f7a7c6" stopOpacity="0" />
+          </linearGradient>
+        </defs>
+        {Array.from({ length: 17 }, (_, index) => (
+          <path
+            key={index}
+            d={`M0 ${94 - index * 1.8} C 109 ${-5 + index * 6} 148 ${157 - index * 2.8} 267 ${74 + index * 0.55} S 424 ${39 + index * 6.7} 540 ${68 - index * 1.3}`}
+            stroke={`url(#${key})`}
+            strokeWidth=".9"
+            opacity={0.18 + index * 0.017}
+          />
+        ))}
+        <g fill="currentColor" opacity=".65">
+          <path d="M185 29q0 7 7 7-7 0-7 7 0-7-7-7 7 0 7-7M336 95q0 5 5 5-5 0-5 5 0-5-5-5 5 0 5-5" />
+          <circle cx="123" cy="103" r="2.5" fill="#5cb8ea" />
+          <circle cx="386" cy="24" r="2.5" fill="#c88bea" />
+          <circle cx="215" cy="108" r="1.7" />
+          <circle cx="318" cy="22" r="1.8" />
+        </g>
+      </svg>
+      <Orb className="hero-orb" />
+    </div>
+  )
+}
+
 export function Alert({ message }: { message: string }) {
   return (
     <div
@@ -166,7 +205,7 @@ export function Pair({ onPaired }: { onPaired: () => void }) {
   }
   return (
     <Welcome>
-      <Orb className="hero-orb mx-auto mb-6 size-20" />
+      <Horizon />
       <h1>Welcome to Piteser</h1>
       <p className="mt-3 text-[15px] leading-relaxed text-muted-foreground">
         Pair this device with your personal agent.
@@ -267,7 +306,10 @@ export function Notifications({ done }: { done?: () => void }) {
       )
     } finally {
       setStatus(pushStatus())
-      await queries.invalidateQueries({ queryKey: ['push'] })
+      await Promise.all([
+        queries.invalidateQueries({ queryKey: ['push'] }),
+        queries.invalidateQueries({ queryKey: ['notification-preferences'] }),
+      ])
       setBusy(false)
     }
   }
@@ -326,6 +368,7 @@ export function Notifications({ done }: { done?: () => void }) {
           </div>
         )
       )}
+      {!done && <NotificationOptions />}
       {done && (
         <Button variant="ghost" className="w-full" onClick={done}>
           {subscribed || status === 'denied' || status === 'unsupported' ? 'Continue' : 'Not now'}

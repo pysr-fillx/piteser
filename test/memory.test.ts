@@ -568,3 +568,145 @@ test('an earlier copy of a forgotten note stays out of review while unrelated hi
     ['Pier is our project.'],
   )
 })
+
+test('conflicting preferences need paired review, survive restart and reject stale decisions', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'piteser-memory-review-'))
+  try {
+    const first = workspace(t, undefined, dir)
+    const initial = 'I prefer concise replies.'
+    const note = await first.run(initial, 'learned')
+    const id = note.learnedMemoryIds![0]!
+    await first.run('I like short answers.')
+    await first.run('I prefer detailed replies, no memory.')
+    assert.deepEqual(first.agent.snapshot().memoryConflicts, [])
+    const newer = await first.run('I prefer detailed replies.', 'first-review')
+    assert.equal(newer.learnedMemoryIds, undefined)
+    assert.equal(first.store.read('memory', id)?.text, initial)
+    const review = first.agent.snapshot().memoryConflicts![0]!
+    assert.equal(review.id, id)
+    assert.equal(review.proposed, newer.prompt)
+    assert.doesNotMatch(JSON.stringify(first.store.list('memoryConflict')), /detailed/)
+    await first.agent.close()
+    const { agent, store, dispatch, run, calls } = workspace(t, undefined, dir)
+    assert.deepEqual(agent.snapshot().memoryConflicts, [review])
+    const accept = {
+      type: 'memory.resolve',
+      id,
+      revision: review.revision,
+      choice: 'replace',
+    } as const
+    await assert.rejects(dispatch(accept), { status: 403 })
+    await assert.rejects(agent.dispatch('channel', accept, 'slack', 'phone'), { status: 403 })
+    await run('How are things?')
+    assert.deepEqual(calls.at(-1)?.memories, [initial])
+    await run('I like detailed answers.', 'second-review')
+    const current = agent.snapshot().memoryConflicts!
+    assert.equal(current.length, 1)
+    assert.ok(current[0]!.revision > review.revision)
+    await assert.rejects(agent.dispatch('stale', accept, 'web', 'phone'), { status: 409 })
+    const latest = { ...accept, revision: current[0]!.revision }
+    await agent.dispatch('replace', latest, 'web', 'phone')
+    await assert.rejects(agent.dispatch('again', latest, 'web', 'tablet'), { status: 409 })
+    assert.deepEqual(agent.snapshot().memoryConflicts, [])
+    assert.equal(store.read('memory', id)?.learned, undefined)
+    await dispatch({ type: 'thread.delete', id: 'learned' })
+    await dispatch({ type: 'thread.delete', id: 'second-review' })
+    await run('How are things?')
+    assert.deepEqual(calls.at(-1)?.memories, ['I like detailed answers.'])
+    assert.deepEqual(agent.memoryHistory().candidates, [])
+    assert.doesNotMatch(
+      JSON.stringify(store.db.prepare('SELECT * FROM events').all()),
+      /detailed|concise/,
+    )
+    await agent.close()
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('manual definitions stay put and skipped, deleted or forgotten statements cannot be restored', async (t) => {
+  const { agent, store, run, dispatch } = workspace(t)
+  await dispatch({ type: 'memory.save', text: 'Launch means a preview.' })
+  const initial = store.list('memory')[0]!
+  const id = initial.id
+  await run('By launch I mean the preview.')
+  await run('Launch means a secret key.')
+  assert.deepEqual(agent.snapshot().memoryConflicts, [])
+  const correction = 'By launch I mean a rollout.'
+  await run(correction, 'first', 'telegram')
+  const review = agent.snapshot().memoryConflicts![0]!
+  assert.equal(review.source, 'telegram')
+  assert.equal(review.proposed, correction)
+  assert.deepEqual(store.read('memory', id), initial)
+  await agent.dispatch(
+    'keep',
+    { type: 'memory.resolve', id, revision: review.revision, choice: 'keep' },
+    'web',
+    'paired',
+  )
+  assert.deepEqual(agent.snapshot().memoryConflicts, [])
+  assert.deepEqual(store.read('memory', id), initial)
+  await run('Launch means a rollout.', 'change')
+  const decide = {
+    type: 'memory.resolve',
+    id,
+    revision: agent.snapshot().memoryConflicts![0]!.revision,
+    choice: 'replace',
+  } as const
+  await dispatch({ type: 'thread.delete', id: 'change' })
+  assert.deepEqual(store.list('memoryConflict'), [])
+  await assert.rejects(agent.dispatch('removed', decide, 'web', 'device'), { status: 409 })
+  await run(correction)
+  const revision = agent.snapshot().memoryConflicts![0]!.revision
+  await dispatch({
+    type: 'memory.update',
+    id,
+    expected: initial.text,
+    text: 'Launch means a release.',
+  })
+  assert.deepEqual(store.list('memoryConflict'), [])
+  await assert.rejects(agent.dispatch('edited', { ...decide, revision }, 'web', 'device'), {
+    status: 409,
+  })
+  await run(correction)
+  assert.equal(agent.snapshot().memoryConflicts!.length, 1)
+  await dispatch({ type: 'memory.forget', id })
+  assert.deepEqual(store.list('memoryConflict'), [])
+  assert.deepEqual(agent.memoryHistory().candidates, [])
+})
+
+test('paused, scoped and superseded replies cannot queue new memory changes', async (t) => {
+  const gate = Promise.withResolvers<string>()
+  const { agent, run, dispatch } = workspace(t, async function* ({ threadId }) {
+    yield threadId === 'slow' ? await gate.promise : 'Okay.'
+  })
+  await run('Launch means a preview.')
+  const slow = run('Launch means a release.', 'slow')
+  try {
+    await run('Launch means a rollout.')
+  } finally {
+    gate.resolve('Done')
+  }
+  await slow
+  const conflicts = agent.snapshot().memoryConflicts!
+  assert.equal(conflicts[0]!.proposed, 'Launch means a rollout.')
+  await dispatch({ type: 'memory.automatic', enabled: false })
+  await run('Launch means a launch event.')
+  await dispatch({ type: 'memory.automatic', enabled: true })
+  await agent.run(
+    {
+      ...model,
+      threadId: 'scoped',
+      runId: 'project',
+      prompt: 'Launch means a project.',
+      project: 'fillx',
+      projectVersion: 'initial',
+    },
+    'web',
+    ignore,
+    undefined,
+    'phone',
+  )
+  assert.deepEqual(agent.snapshot().memoryConflicts, conflicts)
+  assert.deepEqual(agent.memoryHistory().candidates, [])
+})

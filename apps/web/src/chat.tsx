@@ -13,10 +13,13 @@ import {
 import { Button, cn, Menu } from '@piteser/ui'
 import { ApprovalCard, tools, type Dispatch, type Tool } from './tools.tsx'
 import { CopyButton } from './copy-button.tsx'
+import { FollowUpCard, type Queue } from './follow-up.tsx'
+import { useRevealEntry, useVisibleResult, type TurnTarget } from './continuity.tsx'
 import { ios } from './device.ts'
 import { Loading, Orb } from './welcome.tsx'
 import { BotAvatar, coordinator } from './bots.tsx'
 import { Handoff } from './handoff.tsx'
+import { Questions } from './workflows.tsx'
 import { MemoryReceipt } from './memory.tsx'
 import { Attachments, FileButton, SelectedFiles, type FileDraft } from './attachments.tsx'
 import './conversation.css'
@@ -45,8 +48,12 @@ export function Composer({
   prompt,
   setPrompt,
   files,
+  followUp,
+  blocked = false,
   brief = false,
 }: {
+  blocked?: boolean
+  followUp?: Queue | undefined
   brief?: boolean
   files: FileDraft
   name: string
@@ -63,15 +70,42 @@ export function Composer({
 }) {
   const input = useRef<HTMLTextAreaElement>(null)
   const [expanded, expand] = useState(false)
+  const [queueing, queueBusy] = useState(false)
   const tooLong = prompt.length > promptLimit
   const ready = Boolean(
     (prompt.trim() || files.files.length) &&
     !tooLong &&
+    !blocked &&
     selection &&
     !running &&
+    !queueing &&
     !files.busy &&
     !files.unsupported,
   )
+  const queued = followUp?.state.followUps?.some((item) => item.id === followUp.threadId)
+  const canQueue =
+    !blocked &&
+    running &&
+    followUp?.runId &&
+    followUp.state.followUps &&
+    !queued &&
+    !files.busy &&
+    !files.files.length &&
+    selection &&
+    !tooLong &&
+    prompt.trim()
+  async function queue() {
+    if (!followUp?.runId || !canQueue || queueing) return
+    queueBusy(true)
+    const ok = await followUp.dispatch({
+      type: 'followUp.queue',
+      id: followUp.threadId,
+      after: followUp.runId,
+      prompt: prompt.trim(),
+    })
+    if (ok) setPrompt('')
+    queueBusy(false)
+  }
   function submit() {
     if (!ready) return
     // Start fetching the formatter while the model prepares its first token.
@@ -107,7 +141,7 @@ export function Composer({
   const field = (
     <textarea
       value={prompt}
-      readOnly={files.busy}
+      readOnly={files.busy || queueing}
       maxLength={promptLimit}
       aria-invalid={tooLong}
       rows={1}
@@ -202,12 +236,14 @@ export function Composer({
   )
   return (
     <form
-      className={cn('composer', brief && 'brief-composer')}
+      data-has-draft={prompt || files.files.length ? '' : undefined}
+      className={cn('composer', brief && 'brief-composer', (queued || canQueue) && 'flex-wrap')}
       onSubmit={(e) => {
         e.preventDefault()
         submit()
       }}
     >
+      {followUp && <FollowUpCard {...followUp} />}
       <SelectedFiles draft={files} />
       {tooLong && (
         <p role="alert" className="basis-full px-2 text-sm text-destructive">
@@ -251,6 +287,28 @@ export function Composer({
       ) : (
         <>
           {field}
+          {canQueue && (
+            <section
+              aria-label="Queue option"
+              className="flex min-w-0 basis-full items-center gap-2 px-2"
+            >
+              <span className="min-w-0 flex-1 text-xs text-muted-foreground">
+                After this reply, with the same model
+              </span>
+              <Button
+                type="button"
+                className="min-h-11 shrink-0 rounded-full text-indigo-700 dark:text-indigo-300"
+                variant="outline"
+                disabled={queueing}
+                onPointerDown={(event) => {
+                  if (document.activeElement === input.current) event.preventDefault()
+                }}
+                onClick={() => void queue()}
+              >
+                Queue follow-up
+              </Button>
+            </section>
+          )}
           <div className="mt-1 flex items-center gap-1">
             {actions}
             {submitButton}
@@ -301,6 +359,7 @@ export type Streaming = Ask & {
 export function Conversation({
   state,
   threadId,
+  jump,
   botId,
   turns,
   live,
@@ -309,6 +368,7 @@ export function Conversation({
 }: {
   state: Workspace
   threadId: string
+  jump?: TurnTarget | undefined
   botId: string
   turns: Turn[] | undefined
   live: Streaming | undefined
@@ -350,6 +410,11 @@ export function Conversation({
   useLayoutEffect(() => {
     follow()
   }, [last?.reply, last?.status, last?.id, scrolled, turns])
+  const unread = state.unread?.find((m) => m.kind === 'thread' && m.id === threadId)
+  const final = (id?: string) =>
+    !!id && !!turns?.some((t) => t.id === id && (t.status === 'completed' || t.status === 'failed'))
+  useVisibleResult(pane, unread, final(unread?.entryId))
+  useRevealEntry(pane, jump?.threadId === threadId ? jump : undefined, final(jump?.turnId), reading)
   useEffect(() => {
     const target = pane.current?.firstElementChild
     if (!target) return
@@ -382,7 +447,11 @@ export function Conversation({
             return (
               <article key={turn.id} className="chat-turn">
                 {turn.prompt && (
-                  <p className="ml-auto w-fit max-w-[84%] rounded-[20px] rounded-br-md bg-secondary px-3.5 py-2 text-base leading-6 whitespace-pre-wrap">
+                  <p
+                    data-prompt={turn.id}
+                    tabIndex={-1}
+                    className="ml-auto w-fit max-w-[84%] scroll-mt-3 rounded-[20px] rounded-br-md bg-secondary px-3.5 py-2 text-base leading-6 whitespace-pre-wrap focus:ring-2 focus:ring-indigo-500/60"
+                  >
                     {turn.prompt}
                   </p>
                 )}
@@ -423,11 +492,19 @@ export function Conversation({
                     <ApprovalCard item={approval} state={state} dispatch={dispatch} />
                   ) : streaming || turn.status === 'completed' ? (
                     <>
-                      <div className="prose" aria-busy={streaming}>
+                      <div
+                        className="prose scroll-mt-3 rounded-lg focus:ring-2 focus:ring-indigo-500/60"
+                        aria-busy={streaming}
+                        tabIndex={-1}
+                        data-result={streaming ? undefined : turn.id}
+                      >
                         <Suspense fallback={<p className="whitespace-pre-wrap">{turn.reply}</p>}>
                           <Markdown text={turn.reply} streaming={streaming} />
                         </Suspense>
                       </div>
+                      {turn.questionId && botId === coordinator && (
+                        <Questions state={state} dispatch={dispatch} questionId={turn.questionId} />
+                      )}
                       {turn.boardDraft && botId === coordinator && (
                         <Handoff state={state} dispatch={dispatch} draft={turn.boardDraft} />
                       )}
@@ -439,6 +516,8 @@ export function Conversation({
                     </>
                   ) : (
                     <p
+                      tabIndex={-1}
+                      data-result={turn.status === 'failed' ? turn.id : undefined}
                       className={cn(
                         'text-base leading-relaxed whitespace-pre-wrap',
                         turn.status === 'failed' && 'text-destructive',

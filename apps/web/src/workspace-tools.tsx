@@ -160,10 +160,13 @@ export function WorkspaceTools({
     ),
   )
   return (
-    <div className="@container min-h-0 flex-1 overflow-y-auto overscroll-contain">
-      <div className="mx-auto max-w-2xl px-4 pb-6">
-        <div className="mb-2 flex min-h-11 items-center justify-between">
-          <h1 className="text-2xl font-semibold tracking-[-.04em]">Tools</h1>
+    <div className="workspace-page tools-page @container">
+      <div className="page-content">
+        <div className="page-heading">
+          <div>
+            <h1>Tools</h1>
+            <p>Manage tasks, connections and what each agent can use.</p>
+          </div>
           {settings && (
             <Button
               variant="ghost"

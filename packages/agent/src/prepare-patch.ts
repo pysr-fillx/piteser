@@ -1,6 +1,11 @@
 import { createTwoFilesPatch } from 'diff'
 import { z } from 'zod'
-import { boardTakeaway, type ChatContext, type PatchWorkspace } from '@piteser/core'
+import {
+  boardTakeaway,
+  type BoardComment,
+  type ChatContext,
+  type PatchWorkspace,
+} from '@piteser/core'
 import type { Models } from './index.ts'
 import type { isolatedCheck } from './isolated-check.ts'
 import { checkText, testFile } from './patch-workspaces.ts'
@@ -79,7 +84,14 @@ function describe({ status, passed, failed }: Result) {
   return passed + (passed === 1 ? ' test' : ' tests') + ' passed offline.'
 }
 
-export type Report = { body: string; takeaway: string; patch?: string; handoff?: string }
+export type Report = {
+  body: string
+  takeaway: string
+  patch?: string
+  handoff?: string
+  patchCheck?: BoardComment['patchCheck']
+  patchSource?: BoardComment['patchSource']
+}
 
 // This is a private build, never an instruction to the host. No model output
 // controls the runner, repository, revision, file selection or command.
@@ -91,17 +103,20 @@ export async function preparePatch(
   signal: AbortSignal,
 ): Promise<Report> {
   const source = workspace.repo + '@' + workspace.sha.slice(0, 10) + ' ' + (workspace.root || '/')
+  const origin = { repo: workspace.repo, sha: workspace.sha, engineer: input.bot!.id }
   const files = await tools.load(input.bot!.id, workspace, signal).catch(() => undefined)
   signal.throwIfAborted()
   if (!files) {
     const takeaway = 'Source unavailable. Review the pinned revision and files.'
     return {
       takeaway,
+      patchSource: origin,
       body: takeaway + '\n\n' + source + ' · No patch or tests.',
       handoff: takeaway,
     }
   }
   const baseline = await tools.check(files, signal)
+  const patchSource = { ...origin, baseline }
   const reference = source + '\n\nBaseline · ' + describe(baseline)
   const visible = new Map(files)
   const heldOutTests: string[] = []
@@ -164,6 +179,7 @@ export async function preparePatch(
       const conclusion = prior ? 'Draft withdrawn after failed verification.' : 'No patch proposed.'
       return {
         takeaway: boardTakeaway(finding),
+        patchSource,
         body: [finding, evidence, reference, conclusion].join('\n\n'),
         handoff: reference + '\n' + conclusion,
       }
@@ -187,6 +203,15 @@ export async function preparePatch(
       body: [finding, evidence, checks].join('\n\n'),
       handoff: checks,
       patch,
+      patchSource,
+      patchCheck: {
+        repo: workspace.repo,
+        sha: workspace.sha,
+        baseline,
+        draft: result,
+        reduced,
+        attempt: attempt + 1,
+      },
     }
     if (!reduced && result.status !== 'failed') return report
     if (!prior || (result.failed ?? Infinity) < (priorFailures ?? Infinity)) {
@@ -199,5 +224,5 @@ export async function preparePatch(
     }
   }
   const takeaway = 'No valid patch. Review the file selection and retry.'
-  return prior ?? { takeaway, body: takeaway + '\n\n' + reference, handoff: takeaway }
+  return prior ?? { takeaway, body: takeaway + '\n\n' + reference, handoff: takeaway, patchSource }
 }

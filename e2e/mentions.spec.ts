@@ -313,7 +313,7 @@ test('a decision on another device invalidates an open reply preview', async ({ 
   expect(sent).toEqual([])
 })
 
-test('uncertain delivery offers no retry after reconnecting or reopening the PWA', async ({
+test('a paired owner checks the original reply after reconnecting without a resend or provider receipt', async ({
   page,
   app,
 }) => {
@@ -323,6 +323,7 @@ test('uncertain delivery offers no retry after reconnecting or reopening the PWA
   await button(page, 'Review reply').click()
   await button(page, 'Send to Slack').click()
   await expect(dialog(page).getByRole('status')).toContainText('Check Slack')
+  const pending = (await state(page, app)).slackRequests![0]!
   await app.restart({ mentions: true })
   await page.reload()
   await expect(page.getByRole('article', { name: /Maya/ })).toContainText('Check Slack')
@@ -330,11 +331,128 @@ test('uncertain delivery offers no retry after reconnecting or reopening the PWA
   await expect(dialog(page)).toContainText('Uncertain delivery')
   await expect(reply(page)).toHaveCount(0)
   await expect(
-    dialog(page).getByRole('button', { name: /Retry|Send to Slack|Review reply/ }),
+    dialog(page).getByRole('button', { name: /Retry|Send to Slack|Review reply|Dismiss/ }),
   ).toHaveCount(0)
-  await button(page, 'Dismiss').click()
-  await expect(dialog(page).getByRole('status')).toContainText('Dismissed')
-  expect(sent.map((command) => command.type)).toEqual(['slack.reply', 'slack.dismiss'])
+  const check = dialog(page).getByRole('region', { name: 'Slack delivery check' })
+  await expect(check).toContainText('Approved reply · Version 1')
+  await expect(check).toContainText(pending.threadTs)
+  await button(page, 'I checked Slack').click()
+  await expect(button(page, 'Save check')).toBeDisabled()
+  await check.getByRole('radio', { name: 'I couldn’t find it' }).check()
+  await button(page, 'Leave open').click()
+  expect(sent.map((c) => c.type)).toEqual(['slack.reply'])
+  await button(page, 'I checked Slack').click()
+  await expect(button(page, 'Save check')).toBeDisabled()
+  await check.getByRole('radio', { name: 'I found the reply' }).check()
+  await button(page, 'Save check').click()
+  await expect(dialog(page).getByRole('status')).toContainText('You found the reply')
+  await expect(check).toContainText('Slack did not confirm delivery.')
+  await expect(button(page, 'I checked Slack')).toHaveCount(0)
+  await button(page, 'Close').click()
+  await expect(page.getByRole('article', { name: /Maya/ })).toHaveCount(0)
+  await app.restart({ mentions: true })
+  await page.reload()
+  await button(page, 'Inbox').click()
+  await button(page, 'Handled').click()
+  await page.getByRole('button', { name: /You found the reply/ }).click()
+  await expect(check).toContainText('Uncertain delivery')
+  await expect(check).toContainText('You found this reply in Slack.')
+  await expect(reply(page)).toHaveCount(0)
+  const current = (await state(page, app)).slackRequests![0]!
+  expect(current.status).toBe('unknown')
+  expect(current.assessment).toMatchObject({ observation: 'found', version: pending.version })
+  expect(sent.map((command) => command.type)).toEqual(['slack.reply', 'slack.assess'])
+  expect(sent[1]).toEqual({
+    type: 'slack.assess',
+    id: pending.id,
+    version: pending.version,
+    replyVersion: pending.replyVersion,
+    text: 'Uncertain delivery',
+    observation: 'found',
+  })
+})
+
+test('recording that a reply was not found leaves private research open until reviewed', async ({
+  page,
+  app,
+}) => {
+  const sent = commands(page, app)
+  await button(page, 'Review mention').click()
+  await button(page, 'Research projects').click()
+  await expect(
+    dialog(page).getByRole('region', { name: 'Private project research' }),
+  ).toContainText('Review first')
+  await reply(page).fill('Uncertain delivery')
+  await button(page, 'Review reply').click()
+  await button(page, 'Send to Slack').click()
+  await button(page, 'I checked Slack').click()
+  await dialog(page).getByRole('radio', { name: 'I couldn’t find it' }).check()
+  await button(page, 'Save check').click()
+  await expect(dialog(page).getByRole('status')).toContainText('You couldn’t find the reply')
+  await button(page, 'Close').click()
+  const card = page.getByRole('article', { name: /Maya/ })
+  await expect(card).toContainText('Review first')
+  await expect(card).not.toContainText('Check Slack')
+  await button(page, 'Review mention').click()
+  await expect(reply(page)).toHaveCount(0)
+  await button(page, 'Mark research done').click()
+  await expect(button(page, 'Mark research done')).toHaveCount(0)
+  await button(page, 'Close').click()
+  await expect(card).toHaveCount(0)
+  expect((await state(page, app)).slackRequests![0]).toMatchObject({
+    status: 'unknown',
+    assessment: { observation: 'not_found' },
+    resolved: true,
+  })
+  expect(sent.map((c) => c.type)).toEqual([
+    'slack.research',
+    'slack.reply',
+    'slack.assess',
+    'slack.resolve',
+  ])
+})
+
+test('another paired device completing a Slack check invalidates an open choice', async ({
+  page,
+  app,
+  request: other,
+}) => {
+  const headers = { Origin: app.origin }
+  const paired = await other.post(app.origin + '/api/session', {
+    headers,
+    data: { code: app.code() },
+  })
+  expect(paired.ok()).toBe(true)
+  const sent = commands(page, app)
+  await button(page, 'Review mention').click()
+  await reply(page).fill('Uncertain delivery')
+  await button(page, 'Review reply').click()
+  await button(page, 'Send to Slack').click()
+  await button(page, 'I checked Slack').click()
+  await dialog(page).getByRole('radio', { name: 'I found the reply' }).check()
+  await expect(button(page, 'Save check')).toBeEnabled()
+  const { id, version, replyVersion, reply: text } = (await state(page, app)).slackRequests![0]!
+  const command = {
+    type: 'slack.assess',
+    id,
+    version,
+    replyVersion,
+    text,
+    observation: 'not_found',
+  }
+  const response = await other.post(app.origin + '/api/commands', {
+    headers,
+    data: { requestId: crypto.randomUUID(), command },
+  })
+  expect(response.ok()).toBe(true)
+  await expect(dialog(page).getByRole('status')).toContainText('You couldn’t find the reply')
+  await expect(button(page, 'Save check')).toHaveCount(0)
+  const stale = await page.request.post(app.origin + '/api/commands', {
+    headers,
+    data: { requestId: crypto.randomUUID(), command: { ...command, observation: 'found' } },
+  })
+  expect(stale.status()).toBe(409)
+  expect(sent.map((c) => c.type)).toEqual(['slack.reply'])
 })
 
 test('Slack alert taps open the Inbox and leave an open review draft intact', async ({

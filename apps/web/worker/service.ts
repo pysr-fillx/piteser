@@ -57,29 +57,33 @@ worker.addEventListener('push', (event) => {
   const approval = tag === 'piteser-approval'
   const board = tag === 'piteser-board'
   const mention = tag === 'piteser-mention'
+  const digest = tag === 'piteser-digest'
   let body = 'A reply is ready.'
   if (approval) body = 'A request needs your approval.'
   if (mention) body = 'A Slack request needs review.'
   if (board) body = 'A discussion is complete.'
+  if (digest) body = 'Your morning digest is ready.'
   if (tag === 'piteser-test') body = 'Notifications are on.'
   event.waitUntil(
     worker.registration.showNotification('Piteser', {
       icon: '/icon-192.png',
       body,
       tag: typeof tag === 'string' ? tag : 'piteser',
-      data: { approval, board, mention },
+      data: { approval, board, mention, digest },
     }),
   )
 })
 worker.addEventListener('notificationclick', (event) => {
   const data = event.notification.data
-  const target = data?.mention
-    ? 'brief'
-    : data?.board
-      ? 'board'
-      : data?.approval
-        ? 'approvals'
-        : 'latest'
+  const target = data?.digest
+    ? 'inbox'
+    : data?.mention
+      ? 'brief'
+      : data?.board
+        ? 'board'
+        : data?.approval
+          ? 'approvals'
+          : 'latest'
   event.notification.close()
   event.waitUntil(
     (async () => {

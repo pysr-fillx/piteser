@@ -13,7 +13,11 @@ import { z } from 'zod'
 
 const version = document.querySelector<HTMLMetaElement>('meta[name="piteser-version"]')?.content
 const draftKey = 'piteser:update-drafts'
-const saved = z.object({ expires: z.number(), drafts: z.record(z.string(), z.string()) })
+const saved = z.object({
+  expires: z.number(),
+  drafts: z.record(z.string(), z.string()),
+  versions: z.record(z.string(), z.string()).optional(),
+})
 const messages = {
   idle: '',
   checking: 'Checking for updates…',
@@ -37,16 +41,18 @@ const UpdateContext = createContext<Updates | null>(null)
 
 // Persist unsent input only for an explicit update, never for normal browsing.
 export function useDrafts() {
-  const [drafts, setDrafts] = useState<Record<string, string>>(() => {
+  const [initial] = useState(() => {
     try {
       const stored = saved.safeParse(JSON.parse(sessionStorage.getItem(draftKey) ?? 'null'))
       sessionStorage.removeItem(draftKey)
-      if (stored.success && stored.data.expires > Date.now()) return stored.data.drafts
+      if (stored.success && stored.data.expires > Date.now()) return stored.data
     } catch {
       /* Session storage may be disabled. */
     }
-    return {}
+    return undefined
   })
+  const [drafts, setDrafts] = useState<Record<string, string>>(initial?.drafts ?? {})
+  const [versions, setVersions] = useState<Record<string, string>>(initial?.versions ?? {})
   useEffect(() => {
     const save = (event: Event) => {
       const active = Object.fromEntries(Object.entries(drafts).filter(([, text]) => text))
@@ -54,7 +60,11 @@ export function useDrafts() {
       try {
         sessionStorage.setItem(
           draftKey,
-          JSON.stringify({ drafts: active, expires: Date.now() + 60000 }),
+          JSON.stringify({
+            drafts: active,
+            versions: Object.fromEntries(Object.entries(versions).filter(([id]) => active[id])),
+            expires: Date.now() + 60000,
+          }),
         )
       } catch {
         event.preventDefault()
@@ -62,8 +72,8 @@ export function useDrafts() {
     }
     window.addEventListener('piteser:reload', save)
     return () => window.removeEventListener('piteser:reload', save)
-  }, [drafts])
-  return [drafts, setDrafts] as const
+  }, [drafts, versions])
+  return [drafts, setDrafts, versions, setVersions] as const
 }
 
 export function UpdateProvider({ children }: { children: ReactNode }) {

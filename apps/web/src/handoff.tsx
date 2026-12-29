@@ -1,6 +1,6 @@
 import { createContext, useContext, useState } from 'react'
 import { ArrowUpRight, UsersRound } from 'lucide-react'
-import type { Workspace } from '@piteser/core'
+import type { ProjectKey, Workspace } from '@piteser/core'
 import { Button } from '@piteser/ui'
 import { Delegation } from './delegation.tsx'
 import type { Dispatch } from './tools.tsx'
@@ -17,7 +17,13 @@ export function Handoff({
 }: {
   state: Workspace
   dispatch: Dispatch
-  draft: { id: string; title: string; body: string; specialistIds?: string[] }
+  draft: {
+    id: string
+    title: string
+    body: string
+    specialistIds?: string[]
+    project?: ProjectKey | undefined
+  }
   keepDraft?: boolean
 }) {
   const open = useContext(OpenBoard)

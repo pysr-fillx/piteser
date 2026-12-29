@@ -1,6 +1,10 @@
 import { useState, type ReactNode } from 'react'
 import {
+  Activity,
   Blocks,
+  CalendarClock,
+  FolderKanban,
+  Workflow,
   Ellipsis,
   LayoutList,
   Inbox,
@@ -16,13 +20,42 @@ import {
   UsersRound,
   X,
 } from 'lucide-react'
-import { botLabel, type ThreadSummary, type Workspace } from '@piteser/core'
+import {
+  botLabel,
+  projectKey,
+  projectNames,
+  type ProjectKey,
+  type ThreadSummary,
+  type Workspace,
+} from '@piteser/core'
 import { Button, cn, Menu, Panel } from '@piteser/ui'
 import { Orb } from './welcome.tsx'
 import { BotAvatar, BotShortcuts, botDraft, coordinator } from './bots.tsx'
 import type { Dispatch, Tool } from './tools.tsx'
 
-export type Section = 'brief' | 'activity' | 'board' | 'tools'
+import { HistorySearch } from './history-search.tsx'
+import type { TurnTarget } from './continuity.tsx'
+
+export const sections = [
+  'brief',
+  'activity',
+  'board',
+  'tools',
+  'projects',
+  'workflows',
+  'schedules',
+  'timeline',
+] as const
+export type Section = (typeof sections)[number]
+const destinations = [
+  ['projects', 'Projects', FolderKanban],
+  ['board', 'Board', LayoutList],
+  ['workflows', 'Workflows', Workflow],
+  ['schedules', 'Schedules', CalendarClock],
+  ['timeline', 'Timeline', Activity],
+  ['bots', 'Agents', UsersRound],
+  ['tools', 'Tools', Blocks],
+] as const
 export type Edit = { action: 'rename' | 'delete'; room: ThreadSummary }
 type Open = (tool: Tool) => void
 type Actions = { edit: (edit: Edit) => void; dispatch: Dispatch }
@@ -151,6 +184,7 @@ export function Sidebar({
   state,
   active,
   select,
+  jumpToTurn,
   begin,
   open,
   close,
@@ -164,7 +198,8 @@ export function Sidebar({
   state: Workspace
   active: string
   select: (id: string) => void
-  begin: (id: string) => void
+  jumpToTurn: (target: TurnTarget, quote?: string) => void
+  begin: (id: string, project?: ProjectKey) => void
   open: Open
   close: () => void
   compact: boolean
@@ -181,19 +216,33 @@ export function Sidebar({
   const chats = state.threads.filter((room) => room.source === 'web')
   const rooms = chats
     .filter((room) =>
-      [room.title, room.preview, recipient(room), drafts[room.id]].some((item) =>
-        item?.toLowerCase().includes(query),
-      ),
+      [
+        room.title,
+        room.preview,
+        recipient(room),
+        room.project && projectNames[room.project],
+        drafts[room.id],
+      ].some((item) => item?.toLowerCase().includes(query)),
     )
     .toSorted((a, b) => b.updatedAt - a.updatedAt)
   const grouped = [
     { label: 'Pinned', items: rooms.filter((room) => room.pinned) },
     { label: 'Recent', items: rooms.filter((room) => !room.pinned) },
   ]
-  const pendingDrafts = state.bots.filter((b) => drafts[botDraft(b.id)]?.trim())
+  const pendingDrafts = state.bots.flatMap((bot) =>
+    [undefined, ...projectKey.options].flatMap((project) => {
+      const key = botDraft(bot.id, project)
+      const value = drafts[key]
+      const title = botLabel(bot) + (project ? ' · ' + projectNames[project] : '')
+      return value?.trim() ? [{ bot, key, project, title, value }] : []
+    }),
+  )
+  const unread = new Set(
+    state.unread?.filter((record) => record.kind === 'thread').map((record) => record.id),
+  )
   const empty = !chats.length && !pendingDrafts.length
-  const results = pendingDrafts.filter((b) =>
-    ('new chat ' + botLabel(b) + ' ' + drafts[botDraft(b.id)]).toLowerCase().includes(query),
+  const results = pendingDrafts.filter(({ title, value }) =>
+    ('new chat ' + title + ' ' + value).toLowerCase().includes(query),
   )
   return (
     <aside className="sidebar flex min-h-0 flex-col" aria-label="Private chats">
@@ -215,33 +264,20 @@ export function Sidebar({
         </Button>
       </header>
       {notices}
-      <div className="flex shrink-0 items-center justify-between gap-1 px-4 pb-3">
-        <h1 className="text-[22px] font-semibold tracking-tight">Chats</h1>
-        <Button
-          className="h-[44px] gap-1.5 rounded-full text-[14px]"
-          onClick={() => begin(coordinator)}
-        >
-          <SquarePen className="size-[17px]" />
-          New chat
-        </Button>
-      </div>
-      {!empty && (
-        <div className="relative mx-[16px] mb-2">
-          <Search className="pointer-events-none absolute top-1/2 left-[14px] size-[16px] -translate-y-1/2 text-muted-foreground" />
-          <input
-            className="h-11 w-full rounded-2xl bg-secondary pr-[12px] pl-[40px] text-base placeholder:text-muted-foreground"
-            type="search"
-            aria-label="Search chats"
-            placeholder="Search chats"
-            value={filter}
-            onChange={(e) => set(e.target.value)}
-          />
-        </div>
-      )}
+      <Button
+        className="create-chat"
+        onClick={() => {
+          set('')
+          begin(coordinator)
+        }}
+      >
+        <SquarePen className="size-[17px]" />
+        New chat
+      </Button>
       <div className="room-list min-h-0 flex-1 overflow-y-auto overscroll-contain px-2 pb-3">
         {!query && (
           <>
-            <nav aria-label="Workspace" className="mx-1 mb-2 border-b pb-2">
+            <nav aria-label="Workspace" className="workspace-nav">
               {compact && (
                 <Button
                   variant="ghost"
@@ -251,25 +287,17 @@ export function Sidebar({
                   <Inbox /> Inbox
                 </Button>
               )}
-              <Button
-                variant="ghost"
-                className="sidebar-action"
-                aria-current={section === 'board' ? 'page' : undefined}
-                onClick={() => navigate('board')}
-              >
-                <LayoutList /> Board
-              </Button>
-              <Button variant="ghost" className="sidebar-action" onClick={() => open('bots')}>
-                <UsersRound /> Agents
-              </Button>
-              <Button
-                variant="ghost"
-                className="sidebar-action"
-                aria-current={section === 'tools' ? 'page' : undefined}
-                onClick={() => navigate('tools')}
-              >
-                <Blocks /> Tools
-              </Button>
+              {destinations.map(([id, label, Icon]) => (
+                <Button
+                  key={id}
+                  variant="ghost"
+                  className="sidebar-action"
+                  aria-current={section === id ? 'page' : undefined}
+                  onClick={() => (id === 'bots' ? open('bots') : navigate(id))}
+                >
+                  <Icon /> {label}
+                </Button>
+              ))}
             </nav>
             <BotShortcuts
               bots={state.bots}
@@ -278,6 +306,35 @@ export function Sidebar({
               manage={() => open('bots')}
             />
           </>
+        )}
+        <div className="chat-search">
+          <h1>Chats</h1>
+          {!empty && (
+            <div className="relative min-w-0 flex-1">
+              <Search className="pointer-events-none absolute top-1/2 left-2.5 size-[15px] -translate-y-1/2 text-muted-foreground" />
+              <input
+                className="h-10 w-full rounded-xl border bg-background pr-2 pl-8 text-base placeholder:text-muted-foreground"
+                type="search"
+                aria-label="Search chats"
+                placeholder="Search chats"
+                value={filter}
+                onChange={(e) => {
+                  set(e.target.value)
+                  e.currentTarget.closest('.room-list')?.scrollTo(0, 0)
+                }}
+              />
+            </div>
+          )}
+        </div>
+        {query && (
+          <HistorySearch
+            query={filter.trim()}
+            state={state}
+            open={(target, quote) => {
+              set('')
+              jumpToTurn(target, quote)
+            }}
+          />
         )}
         {empty ? (
           <p className="px-2 py-4 text-sm leading-relaxed text-muted-foreground">
@@ -288,29 +345,27 @@ export function Sidebar({
           !results.length && (
             <p
               role="status"
-              className="flex flex-col items-center gap-3 px-2 py-8 text-center text-sm text-muted-foreground"
+              className="no-chat-matches flex flex-col items-center gap-3 px-2 py-8 text-center text-sm text-muted-foreground"
             >
               <SearchX />
               No chats found.
             </p>
           )
         )}
-        {results.map((b) => (
+        {results.map(({ bot: b, project, key, value, title }) => (
           <button
-            key={b.id}
+            key={key}
             className="flex w-full items-center gap-3 rounded-2xl px-2 py-3 text-left hover:bg-accent"
-            onClick={() => begin(b.id)}
-            aria-label={'Resume draft with ' + botLabel(b)}
+            onClick={() => begin(b.id, project)}
+            aria-label={'Resume draft with ' + title}
           >
             <span className="relative shrink-0">
               <BotAvatar id={b.id} name={b.name} className="size-[44px]" />
               <Pencil className="absolute -right-1 -bottom-1 size-[17px] rounded-full bg-background p-0.5" />
             </span>
             <span className="min-w-0">
-              <span className="block truncate text-sm font-semibold">New chat · {botLabel(b)}</span>
-              <span className="block truncate text-sm text-muted-foreground">
-                {drafts[botDraft(b.id)]}
-              </span>
+              <span className="block truncate text-sm font-semibold">New chat · {title}</span>
+              <span className="block truncate text-sm text-muted-foreground">{value}</span>
             </span>
           </button>
         ))}
@@ -336,7 +391,10 @@ export function Sidebar({
                       <button
                         type="button"
                         className="flex min-w-0 flex-1 items-center gap-2.5 rounded-2xl py-3 pl-2 text-left"
-                        onClick={() => select(room.id)}
+                        onClick={() => {
+                          set('')
+                          select(room.id)
+                        }}
                         aria-label={'Open chat ' + room.title}
                         aria-current={selected ? 'page' : undefined}
                       >
@@ -347,6 +405,9 @@ export function Sidebar({
                         />
                         <span className="min-w-0 flex-1">
                           <span className="flex items-center gap-2">
+                            {unread.has(room.id) && (
+                              <span className="unread-dot" aria-label="Unread result" />
+                            )}
                             <span className="room-title min-w-0 flex-1 truncate font-semibold tracking-tight">
                               {room.title}
                             </span>
@@ -358,6 +419,11 @@ export function Sidebar({
                             </time>
                           </span>
                           <span className="room-preview mt-0.5 block truncate text-muted-foreground">
+                            {room.project && (
+                              <span className="font-medium text-[var(--brand)]">
+                                {projectNames[room.project]} ·{' '}
+                              </span>
+                            )}
                             <span className="font-medium">{recipient(room)} · </span>
                             {unsent ? (
                               <>

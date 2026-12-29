@@ -11,7 +11,51 @@
 }
 .brief-decision {
   letter-spacing: -0.012em;
-  padding-block: 12px;
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  background: var(--surface);
+  padding: 4px 14px 10px;
+  min-width: 0;
+}
+.brief-decisions {
+  display: grid;
+  gap: 10px;
+  padding-bottom: 14px;
+}
+.brief-ranking {
+  padding-block: 5px;
+  color: var(--muted);
+  font-size: 0.8125rem;
+}
+.brief-ranking summary {
+  display: flex;
+  align-items: center;
+  min-height: 44px;
+  gap: 6px;
+  cursor: pointer;
+}
+.brief-ranking summary::-webkit-details-marker {
+  display: none;
+}
+.brief-ranking p {
+  padding: 0 4px 10px;
+  line-height: 1.5;
+}
+.brief-reason {
+  border-radius: 8px;
+  padding: 3px 7px;
+  background: var(--brand-surface);
+  color: var(--brand);
+  font-size: 0.74rem;
+  font-weight: 550;
+  flex-shrink: 0;
+}
+.brief-decision[data-priority='0'] .brief-reason {
+  background: color-mix(in srgb, var(--destructive) 9%, transparent);
+  color: var(--destructive);
+}
+.brief-stage .brief-decision {
+  margin-top: 10px;
 }
 .brief-source,
 .brief-work-row,
@@ -47,8 +91,8 @@ button:hover > .brief-source {
   font-weight: 550;
   font-size: 0.84375rem;
   line-height: 1.4;
-  color: var(--background);
-  background: var(--foreground);
+  color: var(--brand);
+  background: var(--brand-surface);
 }
 .brief-review:hover > span {
   opacity: 0.88;
@@ -72,7 +116,7 @@ button:hover > .brief-source {
     font-size: 0.75rem;
   }
   .brief-time,
-  .brief-actions svg,
+  .brief-actions .brief-review svg,
   .activity-filter-label {
     display: none;
   }
