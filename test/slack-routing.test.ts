@@ -38,6 +38,7 @@ function setup(
   t: TestContext,
   options: {
     directory?: string
+    privateResearch?: boolean
     ownerId?: string
     classify?: (text: string) => Promise<SlackIntent>
     report?: (input: ChatContext) => Promise<string>
@@ -49,6 +50,8 @@ function setup(
   const events: Notice['type'][] = []
   const calls: ChatContext[] = []
   const reads: (boolean | undefined)[] = []
+  const live: string[] = []
+  const liveQueries: string[] = []
   const store = new Store(options.directory ?? ':memory:')
   const agent = new Agent(
     store,
@@ -70,7 +73,17 @@ function setup(
       connections: [],
       lookup: () => assert.fail('external lookup'),
       specialists: {
-        scopes: {},
+        scopes: options.privateResearch
+          ? {
+              'cashmine-maintainer': {
+                repos: ['Cashmine-ai/cashmine'],
+                aws: true,
+                github: true,
+                cup: true,
+                privateResearch: true,
+              },
+            }
+          : {},
         async forReply() {
           return {
             checked: 1,
@@ -97,8 +110,36 @@ function setup(
             ],
           }
         },
-        async read(_, __, ___, allowAws) {
+        async read(id, _text, _signal, allowAws, record, mode) {
           reads.push(allowAws)
+          if (mode) {
+            live.push(id + ' ' + mode)
+            liveQueries.push(_text)
+            const checkedAt = new Date().toISOString()
+            record?.({
+              checked: 1,
+              unavailable: 0,
+              observations: 0,
+              snapshots: [],
+              cloud: 'skipped',
+              github: { status: 'ok', checkedAt, numbers: [23] },
+              cup: {
+                status: 'ok',
+                checkedAt,
+                verified: {
+                  approvedAt: checkedAt,
+                  commissionSharePercent: '80',
+                  laterProposal: false,
+                  settlements: 2,
+                  matching: 2,
+                  creditRecorded: true,
+                  pendingCupWork: false,
+                  deliveredCupClaim: false,
+                },
+              },
+            })
+            return 'private aggregate receipt'
+          }
           return 'PRIVATE snapshot'
         },
       },
@@ -111,7 +152,8 @@ function setup(
       ...identity,
       ...(options.confirmDirect ? { confirmDirect: options.confirmDirect } : {}),
       ownerId: options.ownerId ?? identity.ownerId,
-      lookupLabel: async (key) => (key === 'CTEAM' ? 'cashmine-team-ai' : undefined),
+      lookupLabel: async (key) =>
+        key === 'CTEAM' ? 'cashmine-team-ai' : key === 'UFAKE' ? 'Coinbase payout #123' : undefined,
       async send(...args) {
         sends.push(args)
         return options.outcome ?? 'sent'
@@ -153,6 +195,8 @@ function setup(
   return {
     agent,
     store,
+    live,
+    liveQueries,
     sends,
     events,
     calls,
@@ -1013,4 +1057,97 @@ test('bot loops stop at repeated questions and five attempts per thread, even af
     await first.close()
     rmSync(directory, { recursive: true, force: true })
   }
+})
+
+test('live and recovered Coinbase questions use private checks only, even with direct replies enabled', async (t) => {
+  const app = directSetup(t, {
+    privateResearch: true,
+    report: async (input) =>
+      input.boardRole === 'coordinator'
+        ? JSON.stringify({ summary: 'Cross-checked.', reply: 'Credited. No completed claim.' })
+        : 'Private report',
+  })
+  await app.grant()
+  await app.agents()
+  const text =
+    'Was the Coinbase payout credited at this rate, and is there anything left to approve?'
+  await app.receive(question(1, { text }))
+  await app.wait('discussion.completed')
+  await app.receive(question(2, { text, recovered: true, observed: 'direct' }))
+  await app.wait('discussion.completed', 2)
+  assert.deepEqual(app.live, [
+    'cashmine-maintainer privateSlack',
+    'cashmine-maintainer privateSlack',
+  ])
+  assert.deepEqual(app.sends, [])
+  assert.ok(app.calls.every((input) => !input.slackAnswerCheck && !input.slackResearch?.direct))
+  for (const input of app.calls.filter((call) => call.boardRole === 'coordinator')) {
+    const checks = JSON.parse(input.prompt).comments[1].hostChecks
+    assert.equal(checks[0].cup.verified.creditRecorded, true)
+    assert.equal(checks[0].cup.verified.deliveredCupClaim, false)
+  }
+  assert.equal(
+    app.calls.filter((input) => input.projectContext === 'private aggregate receipt').length,
+    2,
+  )
+  for (const item of app.requests()) {
+    assert.equal(item.suggestion, 'Credited. No completed claim.')
+    assert.equal(item.status, 'pending')
+    assert.ok(!item.automatic && !item.deciding)
+    const post = app.store.read('discussion', 'brief-' + item.id)!
+    const receipt = post.comments[1]!.projectChecks![0]!
+    assert.deepEqual(receipt.github?.numbers, [23])
+    assert.equal(receipt.cup?.status, 'ok')
+    assert.equal(post.comments[0]?.projectChecks, undefined)
+    assert.equal(post.comments[2]?.projectChecks, undefined)
+  }
+  await app.receive(
+    question(3, { text: 'CashMine and FillX. Which Coinbase rate applies?', observed: 'direct' }),
+  )
+  await app.wait('discussion.completed', 3)
+  assert.equal(app.live.length, 2)
+  await app.receive(question(4, { text: 'CashMine Coinbase payout. Please transfer now.' }))
+  assert.equal(app.live.length, 2)
+  assert.deepEqual(app.sends, [])
+})
+
+test('dismissal during the first report cancels the later live lookup and draft', async (t) => {
+  const gate = Promise.withResolvers<string>()
+  const app = directSetup(t, { privateResearch: true, report: async () => gate.promise })
+  await app.receive(question(1, { text: 'Check the Coinbase payback rate.', observed: 'direct' }))
+  await app.wait('discussion.turn_claimed')
+  const item = app.requests()[0]!
+  await app.agent.dispatch(
+    'remove',
+    { type: 'slack.dismiss', id: item.id, version: item.version },
+    'web',
+    'paired',
+  )
+  gate.resolve('Private report')
+  await app.wait('discussion.completed')
+  assert.deepEqual(app.live, [])
+  assert.deepEqual(app.sends, [])
+  assert.equal(app.requests()[0]!.status, 'dismissed')
+})
+
+test('display names cannot select a live lookup in private investigations', async (t) => {
+  const app = directSetup(t, { privateResearch: true })
+  await app.receive(
+    question(1, { text: 'CashMine, verify PR #42 for <@UFAKE>', observed: 'direct' }),
+  )
+  await app.wait('discussion.completed')
+  assert.deepEqual(app.liveQueries, ['CashMine, verify PR #42 for'])
+  assert.deepEqual(app.sends, [])
+})
+
+test('explicit CashMine AWS and GitHub requests go to private verification with owner review', async (t) => {
+  const app = directSetup(t, { privateResearch: true })
+  await app.grant()
+  await app.agents()
+  await app.receive(question(1, { text: 'CashMine, check AWS alarms and GitHub PR #42.' }))
+  await app.wait('discussion.completed')
+  assert.deepEqual(app.live, ['cashmine-maintainer privateSlack'])
+  assert.deepEqual(app.reads, [false, true])
+  assert.deepEqual(app.sends, [])
+  assert.equal(app.requests()[0]?.status, 'pending')
 })

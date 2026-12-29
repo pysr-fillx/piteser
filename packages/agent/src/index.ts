@@ -65,7 +65,10 @@ function withProjects(models: Models, projects: Connectors['specialists']): Mode
   if (!projects) return models
   return {
     providers: () => models.providers(),
-    async *generate({ projectQuery, allowAws, recordProjectCheck, ...context }, signal) {
+    async *generate(
+      { projectQuery, allowAws, maintainerAccess, recordProjectCheck, ...context },
+      signal,
+    ) {
       const bot = context.bot
       if (projectQuery && bot && !bot.coordinator && specialistProject(bot.id)) {
         signal.throwIfAborted()
@@ -75,6 +78,7 @@ function withProjects(models: Models, projects: Connectors['specialists']): Mode
           signal,
           allowAws ?? true,
           recordProjectCheck,
+          context.discussion ? maintainerAccess : 'paired',
         )
         signal.throwIfAborted()
       }
@@ -139,12 +143,14 @@ export class Agent {
     this.team = new Team(store, this.models, this.shutdown.signal, Boolean(services.specialists))
     this.workflows = new Workflows(store, services, this.board)
     this.schedules = new Schedules(store, this.workflows)
+    const maintainer = services.specialists?.scopes['cashmine-maintainer']
     this.slackInbox = new SlackInbox(
       store,
       this.shutdown.signal,
       (request) => this.board.fromSlack(request, this.running.size + this.team.assignments.running),
       services.research,
       models,
+      !!(maintainer?.privateResearch && (maintainer.github || maintainer.aws)),
     )
     // A terminated process cannot confirm a partially completed action.
     for (const approval of store.list('approval')) {

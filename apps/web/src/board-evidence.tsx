@@ -9,8 +9,24 @@ const slackStatuses = {
   incomplete: 'Incomplete check',
   unavailable: 'Check unavailable',
 }
+
+const liveStatuses = {
+  ok: 'Checked',
+  no_match: 'No match',
+  unsupported: 'Outside lookup scope',
+  unavailable: 'Check unavailable',
+  inconsistent: 'Records disagree',
+}
+
+const cupStages = {
+  identity: 'Could not verify the AWS identity.',
+  target: 'Could not confirm the configured host is running.',
+  session: 'The read-only session could not complete.',
+  receipt: 'Could not validate the result.',
+}
+
 function ProjectProof({ check }: { check: ProjectCheck }) {
-  const { cloud, snapshots, observations, unavailable } = check
+  const { cloud, snapshots, observations, unavailable, github, cup } = check
   return (
     <div className="space-y-1 text-muted-foreground">
       {snapshots.map((snapshot, i) => (
@@ -35,7 +51,71 @@ function ProjectProof({ check }: { check: ProjectCheck }) {
           {check.checked} checks finished · {unavailable} unavailable or incomplete
         </div>
       )}
-      {!snapshots.length && !unavailable && <div>Repository checks skipped</div>}
+      {!snapshots.length && !unavailable && !github && <div>Repository checks skipped</div>}
+      {github && (
+        <div>
+          CashMine on GitHub ·{' '}
+          {github.status === 'ok' && (github.policyUnavailable || github.searchUnavailable)
+            ? 'Partial check'
+            : liveStatuses[github.status]}{' '}
+          · <time dateTime={github.checkedAt}>{new Date(github.checkedAt).toLocaleString()}</time>
+          {github.status === 'ok' && github.example && (
+            <div>
+              Policy example · {github.example.commissionSharePercent}% of eligible commission ·{' '}
+              {github.example.totalSavingsPercent}% total member savings against standard fees
+            </div>
+          )}
+          {github.searchUnavailable && (
+            <div className="text-[var(--warning)]">Issue and pull request lookup unavailable.</div>
+          )}
+          {github.policyUnavailable && (
+            <div className="text-[var(--warning)]">Coinbase settlement policy unavailable.</div>
+          )}
+          {github.status === 'ok' && github.numbers.length > 0 && (
+            <div className="flex flex-wrap gap-x-3">
+              {github.numbers.map((number) => (
+                <a
+                  key={number}
+                  className="inline-flex min-h-10 items-center gap-1 text-[var(--brand)] underline"
+                  href={`https://github.com/Cashmine-ai/cashmine/issues/${number}`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  #{number} <ArrowUpRight className="size-3" />
+                </a>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+      {cup && (
+        <div className={cup.status === 'ok' ? undefined : 'text-[var(--warning)]'}>
+          Coinbase Cup on AWS · Nov 2026 · {liveStatuses[cup.status]} ·{' '}
+          <time dateTime={cup.checkedAt}>{new Date(cup.checkedAt).toLocaleString()}</time>
+          {cup.status === 'unavailable' && cup.stage && <div>{cupStages[cup.stage]}</div>}
+          {cup.status === 'ok' && cup.verified && (
+            <>
+              <div>
+                Approved share · {cup.verified.commissionSharePercent}% of eligible commission
+                received by CashMine ·{' '}
+                {cup.verified.laterProposal ? 'Later proposal found' : 'No later proposal'}
+              </div>
+              <div>
+                {cup.verified.settlements
+                  ? `${cup.verified.matching} of ${cup.verified.settlements} settlements matched`
+                  : 'No settlements found'}{' '}
+                · {cup.verified.pendingCupWork ? 'Pending Cup work' : 'No pending Cup work'}
+              </div>
+              <div>
+                {cup.verified.creditRecorded ? 'Credit recorded' : 'No credit recorded'} ·{' '}
+                {cup.verified.deliveredCupClaim
+                  ? 'At least one delivered claim'
+                  : 'No delivered claim recorded'}
+              </div>
+            </>
+          )}
+        </div>
+      )}
       {observations > 0 && (
         <div>
           {observations} saved operator {observations === 1 ? 'observation' : 'observations'} ·

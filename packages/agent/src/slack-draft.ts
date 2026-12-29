@@ -1,6 +1,7 @@
-import { boardTakeaway, slackReplyLimit, type SlackRequest } from '@piteser/core'
+import { boardTakeaway, projectRecipients, slackReplyLimit, type SlackRequest } from '@piteser/core'
 import { z } from 'zod'
 import { apiBrief } from './api-brief.ts'
+import { isCupQuestion } from './maintainer-github.ts'
 import { checkText } from './patch-workspaces.ts'
 import { privateFollowup } from './slack-decision.ts'
 import type { DomainEvent, Store } from './store.ts'
@@ -19,10 +20,21 @@ export function asksForSilence(text: string) {
   )
 }
 
+export function verificationQuestion(text: string) {
+  return (
+    isCupQuestion(text) ||
+    (projectRecipients(text).includes('cashmine-maintainer') &&
+      /\b(?:aws|cloudwatch|github)\b/i.test(text))
+  )
+}
+
 export function researchReply(request: SlackRequest) {
   return (
     request.intent === 'investigate' &&
-    (request.agentQuestion || privateFollowup(request) || !!apiBrief(request.text))
+    (request.agentQuestion ||
+      privateFollowup(request) ||
+      verificationQuestion(request.text) ||
+      !!apiBrief(request.text))
   )
 }
 

@@ -150,6 +150,92 @@ test('bounds output, favors an explicit project and reports missing or invalid c
   })
 })
 
+test('a broad Coinbase rate question finds CashMine settlement and approval owners on the primary revision', async (t) => {
+  const implementation = 'src/coinbase-payback/'
+  const policy = 'docs/adr/0001-coinbase-settlement.md'
+  const { project, git, sha } = checkout(
+    t,
+    {
+      ...Object.fromEntries(
+        Array.from({ length: 80 }, (_, i) => [
+          'backend/src/cli/coinbase-' + i + '.ts',
+          'Coinbase exchange rate payout approval',
+        ]),
+      ),
+      [implementation + 'cup-offer.ts']: 'Coinbase\nconst approval = decideCupOffer()',
+      // This module names the exchange only in the path.
+      [implementation + 'cup.ts']: 'const payback = eligible.mul(share) // private-source',
+      [implementation + 'settle.ts']: 'settleCoinbaseCommission() // signed rate approval',
+      [implementation + 'statements.ts']: 'claim portions\nfunction paidHistory() {}',
+      [implementation + 'secrets.ts']: 'Coinbase payout approval',
+      [policy]: 'Coinbase settlement\nRequire a separate approval of the commission share.',
+      'backend/src/services/bybit-payback/settle.ts': 'payout rate approved',
+    },
+    'cashmine',
+  )
+  const ref = 'refs/piteser/reviewed/older'
+  git('update-ref', ref, sha)
+  git(
+    '-c',
+    'user.name=Test',
+    '-c',
+    'user.email=test@example.invalid',
+    'commit',
+    '--allow-empty',
+    '-qm',
+    'Current',
+  )
+  const current = git('rev-parse', 'HEAD')
+  const brief =
+    'Follow-up on the Coinbase rate. Was the Coinbase payout paid at 79.25%, and is anything left for Avery to approve?'
+  const result = await searchProjects(brief, [{ ...project, ref }, project], signal, 'specialist')
+  assert.equal(result.checked, 2)
+  assert.equal(result.hits.length, 8)
+  const primary = result.hits.filter((h) => h.sha === current && !h.reviewed)
+  for (const path of [
+    policy,
+    ...['cup-offer', 'cup', 'settle', 'statements'].map((name) => implementation + name + '.ts'),
+  ])
+    assert.ok(
+      primary.some((h) => h.path === path),
+      'Missing ' + path,
+    )
+  assert.deepEqual(result.overview?.find((s) => s.sha === current)?.sample, {
+    candidates: 85,
+    inspected: 64,
+  })
+  assert.equal(primary.find((hit) => hit.path === implementation + 'cup-offer.ts')?.line, 2)
+  const terms = new Set(primary.flatMap((hit) => hit.terms))
+  for (const term of ['rate', 'approval', 'payout']) assert.ok(terms.has(term))
+  assert.doesNotMatch(JSON.stringify(result), /Avery|79\.25|private-source|secrets|bybit/i)
+  assert.deepEqual((await searchProjects(brief, [project], signal)).hits, [])
+})
+
+test('reviewed hits cannot displace the primary snapshot even with higher scores', async (t) => {
+  const { project, git, sha } = checkout(t, {
+    ...Object.fromEntries(
+      Array.from({ length: 10 }, (_, i) => [
+        'old/coinbase-' + i + '.ts',
+        'Coinbase payout rate approval',
+      ]),
+    ),
+    'src/current.ts': 'Coinbase',
+  })
+  const ref = 'refs/piteser/reviewed/old'
+  git('update-ref', ref, sha)
+  git('rm', '-qr', 'old')
+  git('-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '-qm', 'Current')
+  const result = await searchProjects(
+    'Coinbase payout rate approval',
+    [{ ...project, ref }, project],
+    signal,
+    'specialist',
+  )
+  assert.equal(result.hits.length, 8)
+  assert.ok(result.hits.some((h) => !h.reviewed && h.path === 'src/current.ts'))
+  assert.ok(result.hits.some((h) => h.reviewed && h.sha === sha))
+})
+
 test('API research follows registered plugins, response schemas and typed callbacks at approved commits only', async (t) => {
   const { project, git, sha } = checkout(t, {
     'backend/src/app.ts': [

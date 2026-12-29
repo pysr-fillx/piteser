@@ -12,7 +12,13 @@ import {
 } from 'lucide-react'
 import { bot, botLabel, type Bot, type Model, type ProjectKey, type Workspace } from '@piteser/core'
 import { Button, cn, Panel } from '@piteser/ui'
-import { projectScope, toolAccess, type ToolAccess } from './agent-access.ts'
+import {
+  liveChecks,
+  projectScope,
+  toolAccess,
+  type ProjectScope,
+  type ToolAccess,
+} from './agent-access.ts'
 import { AgentAvatar as BotAvatar } from './agent-avatar.tsx'
 import { ModelPicker } from './model-picker.tsx'
 import type { Dispatch } from './tools.tsx'
@@ -377,7 +383,8 @@ export function Bots({
                       : scope
                         ? scope.repos.length +
                           (scope.repos.length === 1 ? ' repo' : ' repos') +
-                          (scope.aws ? ' · AWS limited' : ' · AWS off')
+                          (scope.aws || scope.cup ? ' · AWS limited' : ' · AWS off') +
+                          (scope.github ? ' · GitHub' : '')
                         : access.length + ' tools'}
                     {!available(state, item) && ' · Unavailable'}
                   </span>
@@ -439,15 +446,22 @@ export function projectAccess(state: Workspace, id: string) {
   const scope = state.specialistScopes?.[id]
   if (!scope) return ''
   const git = scope.repos.length === 1 ? '1 repository' : scope.repos.length + ' repositories'
-  return git + (scope.aws ? ' · CloudWatch counts on request' : ' · AWS off')
+  const checks = liveChecks(scope)
+  return (
+    git +
+    (scope.aws ? ' · CloudWatch counts on request' : scope.cup ? '' : ' · AWS off') +
+    (checks ? ' · ' + checks : '')
+  )
 }
 
-function ProjectAccess({ scope }: { scope: { repos: string[]; aws: boolean } }) {
+function ProjectAccess({ scope }: { scope: ProjectScope }) {
+  const checks = liveChecks(scope)
   return (
     <details className="rounded-xl border px-3 text-sm">
       <summary className="cursor-pointer py-3 font-medium">
         {scope.repos.length} {scope.repos.length === 1 ? 'repository' : 'repositories'} ·{' '}
-        {scope.aws ? 'AWS read-only' : 'AWS off'}
+        {scope.aws || scope.cup ? 'AWS read-only' : 'AWS off'}
+        {scope.github && ' · GitHub read-only'}
       </summary>
       <div className="space-y-2 pb-3 text-xs text-muted-foreground">
         <p>
@@ -455,7 +469,20 @@ function ProjectAccess({ scope }: { scope: { repos: string[]; aws: boolean } }) 
           matching terms. Changing the name or role keeps the same project access.
         </p>
         {scope.aws && (
-          <p>Explicit AWS requests can include regional CloudWatch metric alarm counts.</p>
+          <p>
+            Explicit AWS requests can include regional CloudWatch metric alarm counts
+            {scope.privateResearch
+              ? ', including in private Slack investigations'
+              : ' in the paired app'}
+            .
+          </p>
+        )}
+        {checks && (
+          <p>
+            Related questions can include read-only results from {checks}.
+            {scope.privateResearch &&
+              ' Private Slack investigations can also use these checks. You approve each reply.'}
+          </p>
         )}
         <ul className="space-y-1 wrap-anywhere">
           {scope.repos.map((repo) => (

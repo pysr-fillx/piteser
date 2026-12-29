@@ -11,6 +11,30 @@ export function projectScope(state: Workspace, bot: Bot) {
     : undefined
 }
 
+export type ProjectScope = NonNullable<Workspace['specialistScopes']>[string]
+
+const maintainerTools = [
+  {
+    key: 'github',
+    label: 'CashMine on GitHub',
+    detail:
+      'The Maintainer can check related issues, pull requests and the Coinbase settlement policy in Cashmine-ai/cashmine.',
+  },
+  {
+    key: 'cup',
+    label: 'Coinbase Cup on AWS',
+    detail:
+      'The Maintainer can check the November 2026 Champions Cup rate, approvals, credits and claims in production. Only aggregate results reach the model.',
+  },
+] as const
+
+export function liveChecks(scope: ProjectScope) {
+  return maintainerTools
+    .filter(({ key }) => scope[key])
+    .map(({ label }) => label)
+    .join(' and ')
+}
+
 function slackAccess(state: Workspace) {
   if (!state.slack) return 'The Slack bot is off on this server.'
   if (!state.slackReplies) return 'Owner messages only. Channel mentions are off.'
@@ -30,6 +54,11 @@ function slackAccess(state: Workspace) {
 export function toolAccess(state: Workspace) {
   const coordinator = state.bots.filter((bot) => bot.coordinator && bot.id === 'piteser')
   const specialists = state.bots.filter((bot) => !bot.coordinator)
+  const maintainer = specialists.find((bot) => bot.id === 'cashmine-maintainer')
+  const scope = maintainer && projectScope(state, maintainer)
+  const privateAccess = scope?.privateResearch
+    ? ' Also available for private Slack investigations. Replies using these checks require your approval.'
+    : ' Off for Slack investigations.'
   const search = state.connections.map((app) => ({
     id: app.id,
     label: apps[app.id],
@@ -55,8 +84,24 @@ export function toolAccess(state: Workspace) {
       mode: 'On request',
       agents: specialists.filter((bot) => projectScope(state, bot)?.aws),
       detail:
-        'Regional alarm counts only, when you ask about AWS in the paired app. No shell or session access. Off for automatic Slack research and mixed teams.',
+        'Regional alarm counts on explicit AWS or CloudWatch requests. Off for mixed teams.' +
+        (scope?.aws && scope.privateResearch
+          ? ' The CashMine Maintainer can also check counts during private Slack investigations.'
+          : ' Paired app only.'),
     },
+    ...maintainerTools.flatMap(({ key, label, detail }) =>
+      maintainer && scope?.[key]
+        ? [
+            {
+              id: 'cashmine-' + key,
+              label,
+              mode: 'Read only',
+              agents: [maintainer],
+              detail: detail + privateAccess,
+            },
+          ]
+        : [],
+    ),
     {
       id: 'patch',
       label: 'Private patches',

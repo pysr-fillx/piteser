@@ -167,7 +167,11 @@ const engineering: Record<string, string[]> = {
   exchange: ['exchanges'],
   events: ['event'],
   commission: ['commissions'],
-  settlement: ['settlements'],
+  settlement: ['settlements', 'settle', 'settled'],
+  payout: ['payouts', 'paid'],
+  rate: ['rates'],
+  approval: ['approvals', 'approve', 'approved', 'proposal', 'proposed'],
+  claim: ['claims', 'claimed'],
   payback: ['paybacks'],
   webhook: ['webhooks'],
   wallet: ['wallets'],
@@ -185,6 +189,16 @@ const engineering: Record<string, string[]> = {
   release: ['releases'],
   alarms: ['alarm', 'cloudwatch'],
 }
+const paybackTopics = [
+  'approval',
+  'payout',
+  'claim',
+  'share',
+  'settlement',
+  'payback',
+  'commission',
+  'rate',
+]
 const specialistTopics = new Set([
   ...exchanges,
   ...Object.keys(engineering),
@@ -273,11 +287,33 @@ function queryFor(text: string, projects: readonly Project[], specialist: boolea
   // In a large app, looking up every occurrence of "event" or "test" can
   // swamp a specific exchange request. Narrow to the named exchanges first.
   const named = focus.filter((term) => exchanges.includes(term))
+  // Settlement modules often name their exchange only in the directory.
+  // Expand only from fixed specialist vocabulary, never a pasted path or rate.
+  const payback = named.length > 0 && focus.some((term) => paybackTopics.includes(term))
+  const related: string[] = []
+  if (payback) {
+    for (const term of paybackTopics) add(term, forms(term))
+    for (const name of named)
+      related.push('*' + name + '-payback/*.ts', 'docs/adr/*-' + name + '-*.md')
+  }
   const subjectsToSearch = named.length ? named : focus
   return {
     patterns,
     titles,
     direct,
+    related,
+    // Give the pricing, authorization, settlement and claim owners a place
+    // in both the sampled paths and the final citations.
+    owner: (path: string) =>
+      payback &&
+      named.some(
+        (name) =>
+          (path.includes('/' + name + '-payback/') &&
+            /\/(?:cup(?:-offer)?|settle|statements|rate|approval|claims?)\.ts$/.test(path)) ||
+          (path.startsWith('docs/adr/') &&
+            path.includes('-' + name + '-') &&
+            /-(?:settlement|payback|payout|rate|approval)\.md$/.test(path)),
+      ),
     focus,
     specialist,
     narrow: specialist
@@ -321,14 +357,19 @@ function rank(
   const preferred = query.preferred(project)
   for (const [path, lines] of byFile) {
     const title = [...query.titles].find((term) => lines.has(term))
-    const topic = (query.focus.length ? query.focus : query.direct).find((term) => lines.has(term))
+    const owner = query.owner(path)
+    // An approval or payment line is more useful here than the first
+    // incidental occurrence of the exchange name (often just an import).
+    const topic =
+      (owner ? paybackTopics.find((term) => lines.has(term)) : undefined) ??
+      (query.focus.length ? query.focus : query.direct).find((term) => lines.has(term))
     const job = /(?:^\.github\/workflows\/|\.timer$|\.cron$|crontab$)/.test(path)
     const reference =
       /(?:^|[._/-])(?:docs?|tests?|spec|fixtures?|examples?|mdx?|rst)(?:[._/-]|$)/i.test(path)
     const exact = Boolean(title) && !reference
     if (!title && !topic && (query.focus.length || lines.size < 2)) continue
     const first = title ?? topic ?? [...lines.keys()][0]!
-    const named = normalize(path).includes(first)
+    const named = owner || normalize(path).includes(first)
     // A lone topic in an unrelated deployment manifest is not evidence of a job.
     if (!title && query.titles.size && ((!named && reference) || lines.size < 2)) continue
     if (
@@ -348,6 +389,7 @@ function rank(
       )
       .slice(0, 8)
     const score =
+      (owner ? 72 : 0) +
       (exact ? 100 : title ? 35 : 0) +
       (query.specialist ? 16 * query.focus.filter((term) => lines.has(term)).length : 0) +
       (job && lines.has('schedule') ? 18 : 0) +
@@ -587,6 +629,10 @@ async function inspect(
   let paths = files
   if (query.focus.length || snapshot) {
     paths = await matchingPaths(query.narrow.length ? query.narrow : [...query.patterns.keys()])
+    if (query.related.length) {
+      const related = await matchingPaths([...query.patterns.keys()], query.related)
+      paths = [...new Set([...paths, ...related.filter(query.owner)])]
+    }
     if (!paths.length) return []
     // Broad terms can yield thousands of paths. Count matching topics via
     // filename-only scans before requesting line evidence for a bounded sample.
@@ -622,6 +668,8 @@ async function inspect(
           scores.set(name, (scores.get(name) ?? 0) + 8 + Number(named))
         }
       }
+      for (const name of paths)
+        if (query.owner(name)) scores.set(name, (scores.get(name) ?? 0) + 40)
       snapshot.sample = { candidates: paths.length, inspected: limit }
       paths = paths.sort((a, b) => (scores.get(b) ?? 0) - (scores.get(a) ?? 0)).slice(0, limit)
       for (const file of byFile.keys()) if (!paths.includes(file)) byFile.delete(file)
@@ -720,9 +768,15 @@ export async function searchProjects(
     }
   }
   signal.throwIfAborted()
-  const hits = ranked
-    .sort((a, b) => b.score - a.score)
+  // Keep the best historical evidence without letting reviewed snapshots
+  // consume the entire budget. With few primary matches, use every free slot.
+  const compare = (a: Ranked, b: Ranked) =>
+    b.score - a.score || Number(!!a.reviewed) - Number(!!b.reviewed)
+  ranked.sort(compare)
+  const primary = ranked.filter((hit) => !hit.reviewed).slice(0, 6)
+  const hits = [...new Set([...primary, ...ranked])]
     .slice(0, 8)
+    .sort(compare)
     .map(({ score: _score, ...hit }) => hit)
   return {
     checked,

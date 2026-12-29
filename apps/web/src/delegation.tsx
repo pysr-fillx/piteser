@@ -17,6 +17,7 @@ import {
   type Workspace,
 } from '@piteser/core'
 import { Button, cn, Panel } from '@piteser/ui'
+import { liveChecks } from './agent-access.ts'
 import { available, BotAvatar, route } from './bots.tsx'
 import type { Dispatch } from './tools.tsx'
 
@@ -45,12 +46,12 @@ function Access({
   state,
   bot,
   mixed,
-  gitOnly,
+  cloudWatch,
 }: {
   state: Workspace
   bot: Bot
   mixed: boolean
-  gitOnly: boolean
+  cloudWatch: boolean
 }) {
   const scope = state.specialistScopes?.[bot.id]
   if (!scope) return null
@@ -61,7 +62,7 @@ function Access({
       <span className="wrap-anywhere">
         {repos[0] ?? 'No repository'}
         {repos.length > 1 && ' +' + (repos.length - 1)}
-        {aws && !gitOnly && (mixed ? ' · AWS off for mixed teams' : ' · AWS read-only')}
+        {aws && cloudWatch && (mixed ? ' · AWS off for mixed teams' : ' · AWS read-only')}
       </span>
     </span>
   )
@@ -112,17 +113,21 @@ export function Delegation({
   const first = specialists[0]
   const engineer =
     !mixed && first?.id.endsWith('-engineer') && specialistProject(first.id) ? first : undefined
-  const gitOnly =
-    !!ownerComment ||
-    !!(
-      post?.fromSlack &&
-      state.slackRequests?.some(
-        (request) =>
-          'brief-' + request.id === post.id &&
-          request.status === 'pending' &&
-          request.intent === 'investigate',
-      )
+  const privateResearch = !!ownerComment || !!post?.fromSlack
+  const maintainer = specialists.find((bot) => bot.id === 'cashmine-maintainer')
+  const scope = maintainer && scopes?.[maintainer.id]
+  const slackChecks =
+    post?.fromSlack &&
+    scope?.privateResearch &&
+    state.slackRequests?.some(
+      (request) =>
+        'brief-' + request.id === post.id &&
+        request.status === 'pending' &&
+        request.intent === 'investigate' &&
+        !request.deciding,
     )
+  const checks =
+    scope && !mixed && !workspace && (!post?.fromSlack || slackChecks) ? liveChecks(scope) : ''
   const sources = !ownerComment && engineer ? scopes?.[engineer.id]?.workspaces : undefined
   function changeTeam(team: Bot[] | null) {
     approve(undefined)
@@ -218,10 +223,16 @@ export function Delegation({
         Each agent sees the brief and reports from its project. Piteser
         {coordinator && ' (' + route(state, coordinator) + ')'} summarizes all reports on the Board.
         Board attachments and other comments stay private.
-        {gitOnly &&
+        {checks &&
+          maintainer &&
+          ` For related questions, ${botLabel(maintainer)} can check ${checks}. Its model receives read-only results.`}
+        {privateResearch &&
           !workspace &&
-          ' Research uses repository snapshots only. You review any Slack reply.'}
-        {!gitOnly &&
+          !checks &&
+          !(slackChecks && scope?.aws && !mixed) &&
+          ' Research uses repository snapshots only.'}
+        {post?.fromSlack && !workspace && ' You review any Slack reply.'}
+        {!privateResearch &&
           state.slackVerificationEnabled &&
           !mixed &&
           first &&
@@ -350,7 +361,9 @@ export function Delegation({
                     state={state}
                     bot={bot}
                     mixed={mixed && selected}
-                    gitOnly={gitOnly && !workspace}
+                    cloudWatch={
+                      !privateResearch || (!!slackChecks && bot.id === 'cashmine-maintainer')
+                    }
                   />
                 </span>
               </span>

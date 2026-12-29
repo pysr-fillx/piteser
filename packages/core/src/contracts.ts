@@ -312,7 +312,14 @@ export type Workspace = MessagingChannels & {
   bots: Bot[]
   specialistScopes?: Record<
     string,
-    { repos: string[]; aws: boolean; workspaces?: PatchWorkspace[] }
+    {
+      repos: string[]
+      aws: boolean
+      github?: boolean
+      cup?: boolean
+      privateResearch?: boolean
+      workspaces?: PatchWorkspace[]
+    }
   >
   tasks: Task[]
   memories: Memory[]
@@ -365,6 +372,7 @@ export type ChatContext = {
   }
   projectQuery?: string
   allowAws?: boolean
+  maintainerAccess?: 'paired' | 'privateSlack'
   projectContext?: string
   patchRequest?: boolean
   bot?: Bot

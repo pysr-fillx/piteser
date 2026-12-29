@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import type { Bot, Workspace } from '@piteser/core'
-import { projectScope, toolAccess } from '../apps/web/src/agent-access.ts'
+import { liveChecks, projectScope, toolAccess } from '../apps/web/src/agent-access.ts'
 
 function bot(id: string, name = id): Bot {
   return {
@@ -83,6 +83,39 @@ test('only Piteser can propose connected searches or use personal memory and ena
     agents(state, 'tasks'),
     state.bots.map((item) => item.id),
   )
+})
+
+test('the Maintainer’s live checks stay distinct from general GitHub search and CloudWatch', () => {
+  const state = workspace()
+  const id = 'cashmine-maintainer'
+  const scope = {
+    repos: ['Cashmine-ai/cashmine'],
+    aws: false,
+    github: true,
+    cup: true,
+    privateResearch: false,
+  }
+  state.specialistScopes = { custom: scope, 'fillx-engineer': scope }
+  assert.equal(
+    toolAccess(state).some((tool) => tool.id.startsWith('cashmine-')),
+    false,
+  )
+  state.specialistScopes[id] = scope
+  assert.deepEqual(agents(state, 'github'), ['piteser'])
+  assert.deepEqual(agents(state, 'aws'), [])
+  assert.deepEqual(agents(state, 'cashmine-github'), [id])
+  assert.deepEqual(agents(state, 'cashmine-cup'), [id])
+  assert.equal(liveChecks(scope), 'CashMine on GitHub and Coinbase Cup on AWS')
+  const details = () => toolAccess(state).find((item) => item.id === 'cashmine-cup')!.detail
+  assert.match(details(), /Off for Slack investigations/)
+  scope.privateResearch = true
+  scope.github = false
+  assert.match(details(), /private Slack investigations.*require your approval/)
+  assert.equal(liveChecks(scope), 'Coinbase Cup on AWS')
+  assert.ok(!toolAccess(state).some((tool) => tool.id === 'cashmine-github'))
+  scope.cup = false
+  assert.equal(liveChecks(scope), '')
+  assert.ok(!toolAccess(state).some((tool) => tool.id === 'cashmine-cup'))
 })
 
 test('file input reflects the default model and the current provider status', () => {

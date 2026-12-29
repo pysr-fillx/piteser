@@ -2,19 +2,19 @@
 
 The paired app can include read-only evidence in a specialist chat, a task report or a Board delegation. This evidence goes to the selected model. The specialist can cite it in a report that Piteser and the owner can read. Regular Board invitations and tasks started in messaging channels receive no project evidence.
 
-| Specialist          | Git scope                           | Optional AWS reads                      |
-| ------------------- | ----------------------------------- | --------------------------------------- |
-| CashMine Engineer   | Configured Cashmine-ai repositories | Regional CloudWatch metric alarm counts |
-| CashMine Maintainer | Configured Cashmine-ai repositories | None                                    |
-| FillX Engineer      | Configured FillX-io repositories    | Regional CloudWatch metric alarm counts |
+| Specialist          | Git scope                                                     | Optional AWS reads                               |
+| ------------------- | ------------------------------------------------------------- | ------------------------------------------------ |
+| CashMine Engineer   | Configured Cashmine-ai repositories                           | Regional CloudWatch metric alarm counts          |
+| CashMine Maintainer | Configured Cashmine-ai repositories and scoped GitHub lookups | Regional alarm counts and the Coinbase Cup check |
+| FillX Engineer      | Configured FillX-io repositories                              | Regional CloudWatch metric alarm counts          |
 
 ## Automatic Slack research
 
 When [automatic Board research](../README.md#automatic-board-research) is enabled, the request text determines whether CashMine or FillX specialists should investigate. If no project is named, Piteser checks the source channel name. A general request goes to Planner and Reviewer when available. Display names cannot select a project or grant access. Piteser reads the reports and posts a short private conclusion.
 
-The configured models see the Slack brief including resolved mentions. Project specialists can receive their own project’s read-only snapshot evidence. Automatic Board runs cannot use AWS, fetch Slack report history, load a patch workspace, send a message or publish changes. With a current workspace reply grant the Slack inbox can acknowledge a general live investigation when it starts or answer a readiness check after it finishes.
+The configured models see the Slack brief including resolved mentions. Project specialists can receive their own project’s read-only snapshot evidence. By default automatic research uses snapshots only. A separate [CashMine Maintainer setting](#cashmine-maintainer-verification) can enable live checks for private investigations. Automatic Board runs cannot fetch Slack report history, load a patch workspace, send a message or publish changes. With a current workspace reply grant the Slack inbox can acknowledge a general live investigation when it starts or answer a readiness check after it finishes.
 
-For endpoint investigations and investigations from private Slack follow-ups, Piteser keeps the mention available for the actual answer. The coordinator returns a private Board conclusion and a separate reply for the owner to review by default. Only a completed run on the same pending request can update that suggestion. Sending, dismissing or replacing a draft invalidates earlier approvals. To include new information in an existing investigation, choose **Research** on your own text-only comment and review the team. The new run uses the brief and that comment with repository snapshots only.
+For endpoint investigations and investigations from private Slack follow-ups, Piteser keeps the mention available for the actual answer. The coordinator returns a private Board conclusion and a separate reply for the owner to review by default. Only a completed run on the same pending request can update that suggestion. Sending, dismissing or replacing a draft invalidates earlier approvals. To include new information in an existing investigation, choose **Research** on your own text-only comment and review the team. The new run uses the brief and that comment. The Maintainer can repeat enabled live checks while the investigation is pending.
 
 With **Direct replies to agents** enabled, a live, direct bot question can receive a research answer in its original Slack thread. The grant belongs to the paired owner, workspace and app. It covers only messages posted after opt-in. The Slack app needs permission to list joined channels and read the original thread. Shared channels, messages from people, indirect mentions and history recovery are outside this grant.
 
@@ -119,7 +119,33 @@ For an engineer that needs CloudWatch information, install the AWS CLI and confi
 
 The host checks identity with `sts get-caller-identity` for an explicit AWS or CloudWatch request. A matching account and role allow a fixed `cloudwatch describe-alarms` query. Only regional metric alarm counts by state go to the model. Unverified identity, expired sign-in or missing permissions produce an unavailable result. Mixed-project delegations skip AWS reads. Models cannot choose a profile, issue CLI commands or change infrastructure.
 
-For an authorized CashMine host check, the engineer should use AWS Systems Manager **StartSession**. Prefer its own live session if the account, role, region and target still match. Otherwise request a new session. This is guidance for the handoff. The current connector does not launch or attach to interactive shells. A report must identify any host checks still outstanding.
+For an authorized CashMine host check, the engineer should use AWS Systems Manager **StartSession**. Prefer its own live session if the account, role, region and target still match. Otherwise request a new session. This is guidance for the engineer’s handoff. The engineer connector never opens a shell. A report must identify any host checks still outstanding.
+
+## CashMine Maintainer verification
+
+To give the built-in CashMine Maintainer additional evidence, first configure a trusted `Cashmine-ai/cashmine` checkout in `specialist-projects.json`. Put `cashmine-maintainer.json` beside that file, owned by the service user with mode `0600`. Replace these example settings with verified values. Each source is optional.
+
+```json
+{
+  "github": true,
+  "privateResearch": false,
+  "aws": {
+    "profile": "cashmine-reader",
+    "region": "ap-southeast-1",
+    "accountId": "123456789012",
+    "role": "ExampleReader",
+    "cupInstanceId": "i-00000000000000000"
+  }
+}
+```
+
+- For GitHub, install `gh` for the service account. Use a read-only `PITESER_GITHUB_TOKEN` or that account’s existing GitHub CLI sign-in. The host checks up to three issue or pull request numbers, or searches up to five merged pull requests using known topics. It sends no free-form question to GitHub. For Coinbase payback questions it also checks the settlement policy at a specific commit on `main`. The model gets selected metadata, links and recognized policy facts. A policy example can explain total savings against standard fees, including the upfront discount and payback. The approved share applies to eligible commission received by CashMine.
+- For regional metric alarm counts, configure the AWS CLI profile as above and explicitly request AWS or CloudWatch in a paired chat, task or delegation. Omit `cupInstanceId` to keep production settlement checks off.
+- For the November 2026 Coinbase Champions Cup check, install the Session Manager plugin and provision the separately reviewed `cashmine-cup-check.sh` alongside the settings with mode `0600`. Keep it outside the repository. The host checks the account, assumed role, region and exact running instance before opening a new Session Manager session. Only the service user’s regular file matching the [reviewed digest](../packages/agent/src/maintainer-aws.ts) can run. The fixed, time-limited read-only transaction takes no request parameters. It returns aggregate approval, settlement, credit and claim information. No shell, host identifiers, raw output or member records go to the model. A recorded credit alone cannot establish delivery.
+
+Restart the service after changing settings. Review the configured sources under **Agents**. Use a paired specialist chat, task or CashMine-only research delegation. Set `privateResearch` to `true` to also allow GitHub, requested CloudWatch counts and Cup checks in screened, pending private Slack investigations. Only the screened question, eligible earlier context and a selected owner clarification can select a check. Mixed teams, patch runs, delivery workflows and direct automatic Slack answers cannot use those checks. Review the suggested reply before sending.
+
+Open **What was checked** to see timestamps, GitHub references and any partial or unavailable results. If credentials expire, the private check changes or the results disagree, treat that verification as unresolved. Other sources can still answer their part. Remove the settings file and restart to disable the Maintainer’s live access.
 
 ## Delivery and recovery
 
