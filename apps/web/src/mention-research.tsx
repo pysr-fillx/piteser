@@ -7,7 +7,7 @@ import {
   LockKeyhole,
   RefreshCw,
 } from 'lucide-react'
-import type { SlackRequest, SlackResearch } from '@piteser/core'
+import { slackCheckClosed, type SlackRequest, type SlackResearch } from '@piteser/core'
 import { Button } from '@piteser/ui'
 import { researchTitle } from './mention.ts'
 import type { Dispatch } from './tools.tsx'
@@ -66,7 +66,7 @@ export function MentionResearch({ request, enabled, dispatch }: Props) {
     enabled &&
     !resolved &&
     !!request.text.trim() &&
-    (status === 'pending' || status === 'failed' || status === 'sent')
+    (status === 'pending' || status === 'failed' || slackCheckClosed(request))
   async function act(type: 'slack.research' | 'slack.resolve') {
     setBusy(true)
     try {
@@ -128,13 +128,13 @@ export function MentionResearch({ request, enabled, dispatch }: Props) {
       {!running && (
         <div className="space-y-2">
           <Evidence report={research} />
-          {status === 'sent' && !resolved && (
+          {slackCheckClosed(request) && !resolved && (
             <Button
               disabled={busy}
               className="h-11 w-full rounded-full"
               onClick={() => act('slack.resolve')}
             >
-              <Check /> Mark done
+              <Check /> {status === 'unknown' ? 'Mark research done' : 'Mark done'}
             </Button>
           )}
         </div>

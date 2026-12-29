@@ -1,12 +1,28 @@
 import { randomUUID } from 'node:crypto'
-import type { Command, Memory, Source } from '@piteser/core'
-import { learnFromPrompt, preferenceKey } from './learn.ts'
+import type { Command, Memory, MemoryConflict, Source } from '@piteser/core'
+import { learnFromPrompt, normalizeMemory, preferenceKey } from './learn.ts'
 import { historyPreview, importHistory } from './memory-history.ts'
 import { MemoryIndex } from './recall.ts'
 import { AgentError, type DomainEvent, type Store } from './store.ts'
 
 type MemoryCommand = Extract<Command, { type: `memory.${string}` }>
 type Save = Extract<DomainEvent, { memory: Memory }>
+type Conflict = Extract<DomainEvent, { type: 'memory.conflict_detected' }>
+
+// Compare only exact, unqualified slots already recognized by the learner.
+// Different formulations of the same answer style or definition are harmless.
+function meaning(key: string, raw: string) {
+  const text = normalizeMemory(raw)
+  if (key === 'preference:response-length') return /detailed|ละเอียด/u.test(text) ? 'long' : 'short'
+  if (key === 'preference:language') return /thai|ไทย/u.test(text) ? 'th' : 'en'
+  return text.replace(/^.*?(?:\bmeans? |หมายถึง *)/u, '').replace(/^(?:an?|the) /u, '')
+}
+
+function proposed(prompt: string) {
+  const [fact] = learnFromPrompt(prompt)
+  const text = fact?.text ?? prompt
+  return { text, key: fact?.key ?? preferenceKey(text), automatic: !!fact }
+}
 
 export class PersonalMemory {
   private readonly store: Store
@@ -22,6 +38,8 @@ export class PersonalMemory {
     store.subscribe(({ type, id }) => {
       if (type === 'memory.automatic_changed') {
         this.enabled = store.read('memorySettings', 'automatic')!.enabled
+        this.generation++
+      } else if (type === 'memory.conflict_resolved') {
         this.generation++
       } else if (type === 'memory.forgotten') {
         // An older, slower reply must not bring a forgotten note back.
@@ -47,6 +65,27 @@ export class PersonalMemory {
     return historyPreview(this.store, this.index, this.enabled)
   }
 
+  private review(ref: Conflict['conflict']): MemoryConflict | undefined {
+    const { id, revision, source, threadId, turnId } = ref
+    const thread = this.store.read('thread', threadId)
+    if (
+      !thread ||
+      thread.project ||
+      thread.source !== source ||
+      (thread.botId ?? 'piteser') !== 'piteser'
+    )
+      return
+    const turn = thread.turns.find((turn) => turn.id === turnId)
+    if (!turn || turn.status !== 'completed' || turn.approvalId || turn.attachments) return
+    const { key, text } = proposed(turn.prompt)
+    if (!key || this.index.definition(key)?.id !== id || this.index.hasText(text)) return
+    return { id, revision, source, proposed: text, createdAt: turn.createdAt }
+  }
+
+  conflicts() {
+    return this.store.list('memoryConflict').flatMap((ref) => this.review(ref) ?? [])
+  }
+
   recall(prompt: string, history: readonly { prompt: string }[]) {
     return this.index
       .select(
@@ -58,6 +97,21 @@ export class PersonalMemory {
 
   dispatch(key: string, cmd: MemoryCommand) {
     switch (cmd.type) {
+      case 'memory.resolve': {
+        const ref = this.store.read('memoryConflict', cmd.id)
+        const review = ref && ref.revision === cmd.revision && this.review(ref)
+        if (!review) throw new AgentError('Memory changed. Review it again.', 409)
+        // Accepting is an explicit owner edit. The replacement stays if the
+        // source conversation is deleted, just like a hand-written correction.
+        const facts: DomainEvent[] = [{ type: 'memory.conflict_resolved', id: cmd.id }]
+        if (cmd.choice === 'replace')
+          facts.unshift({
+            type: 'memory.updated',
+            memory: { id: cmd.id, createdAt: Date.now(), text: review.proposed },
+          })
+        this.store.commit(key, ...facts)
+        return cmd.choice === 'keep' ? 'Saved memory kept.' : 'Memory updated.'
+      }
       case 'memory.skip':
       case 'memory.import':
         return importHistory(this.store, this.index, this.enabled, key, cmd)
@@ -104,28 +158,41 @@ export class PersonalMemory {
   prepare(prompt: string, source: Source, threadId: string, turnId: string) {
     if (!this.enabled) return
     const generation = this.generation
-    const [candidate] = learnFromPrompt(prompt)
+    const { key, text, automatic } = proposed(prompt)
+    const previous = key ? this.index.definition(key) : undefined
     // A future review can apply additional rules to eligible messages that
     // did not match. Never retry duplicate, rejected or interrupted saves.
-    if (!candidate) {
-      const key = preferenceKey(prompt)
+    if (!automatic && !previous) {
       const eligible = () => generation === this.generation && !(key && this.index.definition(key))
       if (eligible()) return { review: eligible }
       return
     }
-    if (this.index.hasText(candidate.text)) return
-    const { text } = candidate
-    const key = candidate.key ?? preferenceKey(text)
-    const previous = key ? this.index.definition(key) : undefined
-    if (previous && !previous.learned) return
+    if (this.index.hasText(text)) return
     const startRevision = this.store.revision
-    const save = (): Save | undefined => {
+    const save = (): Save | Conflict | undefined => {
       if (generation !== this.generation || this.index.hasText(text)) return
       const current = key ? this.index.definition(key) : undefined
       // Never undo an owner edit or removal, or overwrite a newer correction
       // just because the older model call finished later.
       if (previous && previous.id !== current?.id) return
-      if (current && (!current.learned || current.learned.startRevision > startRevision)) return
+      if (current && key) {
+        if (!previous && !current.learned) return
+        if ((current.learned?.startRevision ?? 0) > startRevision) return
+        const pending = this.store.read('memoryConflict', current.id)
+        if (pending && pending.revision > startRevision) return
+        if (meaning(key, current.text) === meaning(key, text)) return
+        // Preserve direct corrections to a learned definition. An ambiguous
+        // restatement, preference change or owner note always needs review.
+        const explicit =
+          key.startsWith('definition:') &&
+          /^(?:by |when (?:i|we) say |actually\b|correction\b|ขอแก้ไข)/iu.test(prompt.trim())
+        if (!current.learned || !explicit)
+          return {
+            type: 'memory.conflict_detected',
+            conflict: { id: current.id, revision: startRevision, source, threadId, turnId },
+          }
+      }
+      if (!automatic) return
       return {
         type: current ? 'memory.updated' : 'memory.saved',
         memory: {

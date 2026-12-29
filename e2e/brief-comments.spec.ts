@@ -81,7 +81,12 @@ test('Board replies lead with a takeaway and keep the full report available on d
   const body = '**My notes**\n' + 'Wait for a verified delivery before switching. '.repeat(4).trim()
   await page.getByRole('textbox', { name: 'Comment', exact: true }).fill(body)
   await button(page, 'Post reply').click()
-  await expect(page.getByText(body, { exact: true })).toBeVisible()
+  // The editor already contains this text. Wait for the saved reply before reloading.
+  const saved = page
+    .getByRole('article', { name: 'Comment by you' })
+    .getByText(body, { exact: true })
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  await expect(saved).toBeVisible()
 
   // Earlier releases saved only the full Markdown.
   await page.addInitScript(() => {
@@ -95,7 +100,7 @@ test('Board replies lead with a takeaway and keep the full report available on d
     }
   })
   await page.reload()
-  await expect(page.getByText(body, { exact: true })).toBeVisible()
+  await expect(saved).toBeVisible()
   await expect(takeaway).toHaveText(quote)
   await expect(show).toHaveAttribute('aria-expanded', 'false')
 })
@@ -149,6 +154,11 @@ test('a private patch requires fresh approval for the selected source, team and 
   await expect(button(page, 'Download patch')).toHaveCount(0)
   await engineer.getByRole('button', { name: 'Show details' }).click()
   const diff = engineer.getByLabel('Private patch')
+  const proof = engineer.getByRole('region', { name: 'Draft verification' })
+  await expect(proof).toContainText('Baseline')
+  await expect(proof).toContainText('Draft 1')
+  await expect(proof).toContainText('1 passed · 0 failed')
+  await expect(proof).toContainText('Nothing was applied or published.')
   await expect(diff).toContainText("-export const day = 'Tue'")
   await expect(diff).toContainText("+export const day = 'Mon'")
   const download = page.waitForEvent('download')
@@ -201,4 +211,70 @@ test('a model coming online cannot join an already approved patch', async ({ pag
     { id: 'cashmine-engineer' },
   ])
   await expect(page.getByText('Summary ready')).toBeVisible()
+})
+
+test('host evidence and line comments stay with the reviewed draft until the owner stages a new brief', async ({
+  page,
+  app,
+}) => {
+  await page.getByLabel('Title', { exact: true }).fill('CashMine digest')
+  await page.getByLabel('Brief', { exact: true }).fill('Move the digest to Monday.')
+  await button(page, 'Review private patch').click()
+  const consent = page.getByRole('checkbox', { name: 'Allow these files for this run' })
+  await consent.check()
+  await button(page, 'Start patch and tests').click()
+  await expect(page.getByText('Summary ready')).toBeVisible()
+  const summary = page.getByRole('article', { name: 'Comment by Piteser' })
+  await summary.getByText('What was checked', { exact: true }).click()
+  const evidence = summary.locator('details')
+  await expect(evidence).toContainText('CashMine Engineer · cod')
+  await expect(evidence).toContainText('64 of 140 candidate files inspected')
+  await expect(evidence).toContainText('1 unavailable or incomplete')
+  await expect(evidence).toContainText('CloudWatch skipped')
+  await expect(evidence).toContainText('Offline tests · Cashmine-ai/cashmine · aaaaaaaaaa')
+  await expect(evidence).toContainText('Baseline · 0 passed · 1 failed')
+  await expect(evidence).toContainText('Draft 1 · 1 passed · 0 failed')
+  await expect(evidence).toContainText('Slack delivery · Skipped')
+  const engineer = page.getByRole('article', { name: 'Comment by CashMine Engineer' }).first()
+  await engineer.getByRole('button', { name: 'Show details' }).click()
+  const diff = engineer.getByLabel('Private patch', { exact: true })
+  const original = await diff.textContent()
+  const line = engineer.getByRole('button', {
+    name: 'Comment on added line 1 in jobs/digest/send.mjs',
+  })
+  await line.click()
+  const text = 'Please confirm the timezone before publishing.'
+  await engineer.getByRole('textbox', { name: 'Private line comment', exact: true }).fill(text)
+  const sent: string[] = []
+  page.on('request', (request) => {
+    if (request.url() === app.origin + '/api/commands')
+      sent.push(request.postDataJSON().command.type)
+  })
+  await button(page, 'Save privately').click()
+  await expect(engineer.getByText(text, { exact: true })).toBeVisible()
+  expect(await diff.textContent()).toBe(original)
+  await button(page, 'Draft follow-up').click()
+  const draft = page.getByRole('textbox', { name: 'Brief', exact: true })
+  await expect(draft).toHaveValue(/Please confirm the timezone/)
+  await expect(draft).toHaveValue(/added line 1 in jobs\/digest\/send.mjs/)
+  await expect(draft).not.toHaveValue(/export const/)
+  await button(page, 'Review private patch').click()
+  await expect(consent).not.toBeChecked()
+  await button(page, 'Close').click()
+  expect(sent).toEqual(['discussion.patch_note'])
+  await page.reload()
+  await engineer.getByRole('button', { name: 'Show details' }).click()
+  await expect(engineer.getByText(text, { exact: true })).toBeVisible()
+  await button(page, 'Delegate').click()
+  await button(page, 'Review private patch').click()
+  await consent.check()
+  await button(page, 'Start patch and tests').click()
+  await expect(page.getByRole('article', { name: 'Comment by CashMine Engineer' })).toHaveCount(2)
+  await expect(engineer.getByText(/Outdated draft/)).toBeVisible()
+  await expect(engineer.getByRole('button', { name: 'Draft follow-up' })).toHaveCount(0)
+  await expect(line).toHaveCount(0)
+  await expect(engineer.getByText(text, { exact: true })).toBeVisible()
+  await engineer.getByRole('button', { name: 'Remove', exact: true }).click()
+  await button(page, 'Delete comment').click()
+  await expect(engineer.getByText(text, { exact: true })).toHaveCount(0)
 })

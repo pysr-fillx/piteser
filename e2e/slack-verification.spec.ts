@@ -54,8 +54,20 @@ test('the paired PWA shows the saved Slack post independently of the model reply
   )
   await expect(link).toHaveAttribute('rel', /noreferrer/)
   await expect(evidence).toHaveCount(0)
+  // Allow the foreground read receipt to commit before reloading. Expanding
+  // evidence after reload must not run the delegation or the check again.
+  await expect.poll(() => commands).toEqual(['discussion.delegate', 'result.seen'])
+  await expect
+    .poll(async () => (await (await page.request.get(app.origin + '/api/state')).json()).unread)
+    .toEqual([])
   await page.reload()
   await expect(link).toBeVisible()
+  await summary.getByText('What was checked', { exact: true }).click()
+  await expect(summary.getByRole('link', { name: 'Open delivery receipt' })).toHaveAttribute(
+    'href',
+    'https://example.slack.com/archives/C123/p1800000000123456',
+  )
+  await expect(summary).toContainText('scheduler execution remain unverified')
   await summary.getByRole('button', { name: 'Show details' }).click()
   await expect(evidence).toContainText('Weekly digest · #digest-verified')
   await expect(evidence).toContainText('Bot B123')
@@ -74,7 +86,7 @@ test('the paired PWA shows the saved Slack post independently of the model reply
   await summary.getByRole('button', { name: 'Hide details' }).click()
   await expect(evidence).toHaveCount(0)
   await expect(link).toBeVisible()
-  expect(commands).toEqual(['discussion.delegate'])
+  expect(commands).toEqual(['discussion.delegate', 'result.seen'])
 })
 
 test('the summary distinguishes missing or repeated posts from failed Slack reads', async ({

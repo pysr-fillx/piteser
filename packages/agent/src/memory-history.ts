@@ -42,7 +42,7 @@ function exclusions(store: Store, through: number) {
       FROM entities e JOIN json_each(e.data,'$.turns') t
         JOIN json_each(t.value,'$.learnedMemoryIds') receipt
         JOIN events s ON s.command='web:' || (t.value ->> 'id') AND s.entity=e.id
-      WHERE e.kind='thread' AND e.data ->> 'source'='web'
+      WHERE e.kind='thread' AND e.data ->> 'source'='web' AND e.data ->> 'project' IS NULL
         AND coalesce(e.data ->> 'botId','piteser')='piteser' AND s.type='run.started'
     `)
       .iterate()
@@ -87,7 +87,7 @@ function scan(store: Store, index: MemoryIndex, enabled: boolean) {
         SELECT min(revision) FROM events WHERE entity=e.id AND revision > s.revision
           AND type IN ('run.completed','run.cancelled','run.failed','run.started')
       )
-    WHERE e.kind='thread' AND e.data ->> 'source' = 'web'
+    WHERE e.kind='thread' AND e.data ->> 'source' = 'web' AND e.data ->> 'project' IS NULL
       AND done.type='run.completed' AND done.revision > ?
       AND coalesce(e.data ->> 'botId','piteser') = 'piteser'
       AND s.type = 'run.started' AND s.revision > ?

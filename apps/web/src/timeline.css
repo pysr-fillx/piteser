@@ -1,0 +1,123 @@
+.timeline-toolbar,
+.timeline-filters,
+.timeline-stats {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.timeline-toolbar {
+  justify-content: space-between;
+  gap: 6px 16px;
+  margin-bottom: 10px;
+}
+.timeline-filters {
+  gap: 2px;
+}
+.timeline-filters button {
+  min-height: 44px;
+  min-width: 44px;
+  padding-inline: 12px;
+  border-radius: 9px;
+  font-size: 0.875rem;
+  font-weight: 550;
+  color: var(--muted);
+}
+.timeline-filters button:is(:hover, [aria-pressed='true']) {
+  background: var(--brand-surface);
+  color: var(--brand);
+}
+.timeline-stats {
+  gap: 4px 14px;
+  color: var(--muted);
+  font-size: 0.75rem;
+  font-variant-numeric: tabular-nums;
+}
+.timeline-stats strong {
+  color: var(--foreground);
+  font-size: 0.875rem;
+  font-weight: 610;
+}
+.timeline-list > li {
+  border-top: 1px solid var(--line);
+}
+.timeline-list details[open] {
+  background: var(--surface-subtle);
+}
+.timeline-list summary {
+  display: grid;
+  grid-template-columns: 86px minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 4px 12px;
+  font-size: 0.75rem;
+  line-height: 1.5;
+  color: var(--muted);
+  list-style: none;
+  padding: 10px;
+  cursor: pointer;
+}
+.timeline-list summary:hover {
+  background: var(--surface-subtle);
+}
+.timeline-list summary::-webkit-details-marker {
+  display: none;
+}
+.timeline-source {
+  display: grid;
+  gap: 2px;
+}
+.timeline-source > span:last-child {
+  padding-inline-start: 20px;
+}
+.timeline-details {
+  margin-inline: 108px 10px;
+  padding-bottom: 10px;
+}
+.timeline-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-weight: 550;
+}
+.timeline-status[data-status='running'] {
+  color: var(--brand);
+}
+.timeline-status[data-status='completed'] {
+  color: var(--positive);
+}
+.timeline-status[data-status='failed'] {
+  color: var(--destructive);
+}
+.timeline-empty {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding-block: 22px;
+  color: var(--muted);
+  font-size: 0.875rem;
+}
+@container (width < 630px) {
+  .timeline-filters button {
+    padding-inline: 8px;
+  }
+  .timeline-list summary {
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    gap: 3px 6px;
+    padding-inline: 6px;
+  }
+  .timeline-source {
+    display: flex;
+    align-items: center;
+    gap: 0 8px;
+    flex-wrap: wrap;
+  }
+  .timeline-source > span:last-child {
+    padding: 0;
+  }
+  .timeline-message {
+    grid-area: 2 / 1 / auto / -1;
+  }
+  .timeline-details {
+    margin-inline: 6px;
+  }
+}

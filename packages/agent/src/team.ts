@@ -1,5 +1,11 @@
 import { randomUUID } from 'node:crypto'
-import { projectSpecialists } from '@piteser/core'
+import {
+  projectMembers,
+  projectSpecialists,
+  runLimit,
+  taskGraph,
+  type ProjectKey,
+} from '@piteser/core'
 import type { Approval, Bot, ProviderInfo, Source, Task, TeamCommand } from '@piteser/core'
 import type { Models } from './index.ts'
 import { AgentError, type DomainEvent, type Store } from './store.ts'
@@ -40,9 +46,10 @@ function normalize(name: string) {
   return name.normalize('NFKC').toLowerCase()
 }
 
-function createTask(title: string, bot: Bot): Task {
+function createTask(title: string, bot: Bot, project?: ProjectKey): Task {
   return {
     id: randomUUID(),
+    ...(project ? { project } : {}),
     createdAt: Date.now(),
     title,
     done: false,
@@ -138,9 +145,28 @@ export class Team {
     if (!bot) throw new AgentError('This bot is no longer available. Choose another bot.', 404)
     if (bot.coordinator) throw new AgentError('Assign this task to a specialist first.', 409)
     this.checkModel(bot)
-    if (running + this.assignments.running >= 4)
+    if (running + this.assignments.running >= runLimit)
       throw new AgentError('Too many simultaneous runs.', 429)
     return bot
+  }
+
+  private member(project: ProjectKey | undefined, bot: Bot) {
+    if (project && !projectMembers(project, [bot], this.store.list('project')).length)
+      throw new AgentError('Choose an agent on this project’s team.', 409)
+    return bot
+  }
+
+  private link(task: Task, dependsOn: string[]) {
+    const updated = { ...task, dependsOn, dependencyVersion: randomUUID() }
+    const graph = taskGraph(this.store.list('task'))
+    const forbidden = graph.excluded(task)
+    if (dependsOn.some((id) => forbidden.has(id)))
+      throw new AgentError('A task cannot depend on itself or one of its dependents.', 409)
+    if (graph.dependencies(updated).some((parent) => !parent))
+      throw new AgentError('Choose existing tasks in the same project or personal list.', 409)
+    // Keep a pre-existing report available under Previous runs. Its inputs
+    // were selected before these prerequisites were specified.
+    return archive(updated)
   }
 
   approve(key: string, source: Source, approval: Approval, confirmed: boolean, running: number) {
@@ -151,10 +177,11 @@ export class Team {
         409,
       )
     const bot = this.specialist(action.bot.id, running, action.bot)
+    this.member(approval.project, bot)
     return this.assignments.start(
       key,
       source,
-      createTask(action.title, this.get(coordinator)),
+      createTask(action.title, this.get(coordinator), approval.project),
       bot,
       true,
       approval,
@@ -179,18 +206,25 @@ export class Team {
         this.store.commit(key, { type: 'bot.deleted', id: cmd.id })
         return bot.name + ' removed.'
       }
-      case 'task.create':
+      case 'task.create': {
+        const task = createTask(
+          cmd.title,
+          this.member(cmd.project, this.get(cmd.botId ?? coordinator)),
+          cmd.project,
+        )
         this.store.commit(key, {
           type: 'task.created',
-          task: createTask(cmd.title, this.get(cmd.botId ?? coordinator)),
+          task: cmd.dependsOn?.length ? this.link(task, cmd.dependsOn) : task,
         })
         return 'Added task “' + cmd.title + '”.'
+      }
       case 'task.delegate': {
         const bot = this.specialist(cmd.botId, running, cmd.expectedBot)
+        this.member(cmd.project, bot)
         return this.assignments.start(
           key,
           source,
-          createTask(cmd.title, this.get(coordinator)),
+          createTask(cmd.title, this.get(coordinator), cmd.project),
           bot,
           true,
         )
@@ -200,15 +234,33 @@ export class Team {
     if (!task) throw new AgentError('Task not found.', 404)
     if (cmd.type === 'task.stop') return this.assignments.stop(key, task)
     if (busy(task)) throw new AgentError('Stop the assigned work before changing this task.', 409)
+    if (
+      source === 'web' &&
+      (cmd.expectedDependencies ?? 'initial') !== (task.dependencyVersion ?? 'initial')
+    )
+      throw new AgentError('Dependencies changed. Review this task again.', 409)
     switch (cmd.type) {
+      case 'task.dependencies': {
+        if (task.done)
+          throw new AgentError('Reopen this task before changing its dependencies.', 409)
+        const previous = new Set(task.dependsOn)
+        if (previous.size === cmd.dependsOn.length && cmd.dependsOn.every((id) => previous.has(id)))
+          throw new AgentError('These dependencies are already saved.', 409)
+        this.store.commit(key, {
+          type: 'task.dependencies_changed',
+          task: this.link(task, cmd.dependsOn),
+        })
+        return 'Task dependencies updated.'
+      }
       case 'task.run': {
         if (task.done) throw new AgentError('Reopen this task before running it.', 409)
         const bot = this.specialist(task.botId ?? coordinator, running, cmd.expectedBot)
+        this.member(task.project, bot)
         return this.assignments.start(key, source, task, bot, false)
       }
       case 'task.assign': {
         if (task.done) throw new AgentError('Reopen this task before assigning it.', 409)
-        const bot = this.get(cmd.botId)
+        const bot = this.member(task.project, this.get(cmd.botId))
         const assigned = task.botId === bot.id ? task : archive(task)
         this.store.commit(key, {
           type: 'task.assigned',
@@ -216,10 +268,18 @@ export class Team {
         })
         return 'Assigned “' + task.title + '” to ' + bot.name + '.'
       }
-      case 'task.set':
+      case 'task.set': {
+        const graph = taskGraph(this.store.list('task'))
+        if (cmd.done && graph.blocked(task))
+          throw new AgentError('Complete all dependencies before finishing this task.', 409)
+        if (!cmd.done && task.done && !graph.canReopen(task))
+          throw new AgentError('Stop or reopen dependent tasks first.', 409)
         this.store.commit(key, { type: 'task.updated', task: { ...task, done: cmd.done } })
         return cmd.done ? 'Task completed.' : 'Task reopened.'
+      }
       case 'task.delete': {
+        if (taskGraph(this.store.list('task')).dependents(task).length)
+          throw new AgentError('Remove this dependency from other tasks before deleting it.', 409)
         const related = this.store.list('approval').filter((a) => a.taskId === task.id)
         this.store.commit(
           key,

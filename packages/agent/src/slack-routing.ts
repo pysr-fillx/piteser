@@ -231,7 +231,7 @@ export class SlackRouting {
       ) {
         const team = run.delegation?.specialists.map((bot) => bot.id)
         this.answer(
-          current,
+          { ...current, readinessRunId: run.id },
           readiness(!!team?.includes('cashmine-engineer') && team.includes('cashmine-maintainer')),
           waiting.grant,
         )

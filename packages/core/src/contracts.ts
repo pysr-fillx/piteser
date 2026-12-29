@@ -6,10 +6,18 @@ import {
   type AttachmentType,
 } from './attachments.ts'
 import type { DiscussionSummary, PatchWorkspace } from './board.ts'
+import { projectKey, projectUpdate, projectVersion, type ProjectProfile } from './projects.ts'
+import type { Question, Workflow } from './workflows.ts'
+import type { Schedule } from './schedules.ts'
+import type { ResultMark } from './continuity.ts'
+import type { FollowUp } from './follow-up.ts'
 import type { SlackRequest, SlackRule } from './mentions.ts'
+import type { InboxRecord } from './inbox.ts'
 import type { SlackVerification } from './slack-verification.ts'
 
 export const id = z.string().regex(/^[A-Za-z0-9_:.~-]{1,160}$/)
+// Chats, specialist tasks and Board runs share this host-wide limit.
+export const runLimit = 4
 const text = (limit: number) => z.string().trim().min(1).max(limit)
 export const provider = z.enum(['cod', 'codeo', 'claude'])
 export const modelId = z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9_.:/[\]-]{0,159}$/)
@@ -40,8 +48,16 @@ export const taskWork = z.object({
   approvalId: id.optional(),
 })
 export type TaskWork = z.infer<typeof taskWork>
+const dependencyIds = z
+  .array(id)
+  .max(32)
+  .refine((ids) => new Set(ids).size === ids.length)
+const dependencyVersion = z.union([z.literal('initial'), z.uuid()])
 export const task = z.object({
   id,
+  dependsOn: dependencyIds.optional(),
+  dependencyVersion: z.uuid().optional(),
+  project: projectKey.optional(),
   title: text(300),
   done: z.boolean(),
   createdAt: z.number(),
@@ -72,6 +88,13 @@ export type MemoryHistoryPreview = {
   candidates: { id: string; text: string; source: Source; createdAt: number }[]
   more: boolean
 }
+export type MemoryConflict = {
+  id: string
+  revision: number
+  source: Source
+  proposed: string
+  createdAt: number
+}
 const personalActions = [
   z.object({ kind: z.literal('search'), service, query: text(300) }).strict(),
   z.object({ kind: z.literal('task'), title: text(300) }).strict(),
@@ -92,6 +115,11 @@ export const proposal = z.discriminatedUnion('kind', [
   ...personalActions,
   z.object({ kind: z.literal('delegate'), title: task.shape.title, botId: id }).strict(),
   boardBrief.extend({ kind: z.literal('board') }),
+  boardBrief.extend({
+    kind: z.literal('clarify'),
+    question: text(160).regex(/^[^\r\n]+$/),
+    finish: text(800),
+  }),
 ])
 export const action = z.discriminatedUnion('kind', [
   ...personalActions,
@@ -104,7 +132,11 @@ export const resultItem = z.object({
 })
 export const approval = z.object({
   id,
+  project: projectKey.optional(),
   action,
+  decidedAt: z.number().optional(),
+  decidedVia: source.optional(),
+  finishedAt: z.number().optional(),
   createdAt: z.number(),
   source,
   threadId: id.optional(),
@@ -123,7 +155,8 @@ export const turn = model
     createdAt: z.number(),
     status: z.enum(['running', 'completed', 'failed', 'cancelled']),
     approvalId: id.optional(),
-    boardDraft: boardBrief.extend({ id }).optional(),
+    boardDraft: boardBrief.extend({ id, project: projectKey.optional() }).optional(),
+    questionId: id.optional(),
     learnedMemoryIds: z.array(id).optional(),
     // The server can exclude a turn permanently, including during a pause.
     // Older messages lack this field and require a matching journal receipt.
@@ -133,6 +166,7 @@ export const turn = model
   .refine((value) => value.prompt || value.attachments, 'Write a message or attach a file.')
 const threadFields = z.object({
   id,
+  project: projectKey.optional(),
   title: z.string(),
   pinned: z.boolean().optional(),
   preview: z.string().max(120).optional(),
@@ -158,18 +192,51 @@ export const teamCommand = z.discriminatedUnion('type', [
   botFields.extend({ type: z.literal('bot.create') }),
   botFields.extend({ type: z.literal('bot.update'), id }),
   z.object({ type: z.literal('bot.delete'), id }),
-  z.object({ type: z.literal('task.create'), title: task.shape.title, botId: id.optional() }),
-  z.object({ type: z.literal('task.assign'), id, botId: id }),
+  z.object({
+    type: z.literal('task.create'),
+    title: task.shape.title,
+    botId: id.optional(),
+    project: projectKey.optional(),
+    dependsOn: dependencyIds.optional(),
+  }),
+  z.strictObject({
+    type: z.literal('task.dependencies'),
+    id,
+    dependsOn: dependencyIds,
+    expectedDependencies: dependencyVersion,
+  }),
+  z.object({
+    type: z.literal('task.assign'),
+    id,
+    botId: id,
+    expectedDependencies: dependencyVersion.optional(),
+  }),
   z.object({
     type: z.literal('task.delegate'),
+    dependsOn: z.never().optional(),
+    project: projectKey.optional(),
     title: task.shape.title,
     botId: id,
     expectedBot: bot.optional(),
   }),
-  z.object({ type: z.literal('task.run'), id, expectedBot: bot.optional() }),
+  z.object({
+    type: z.literal('task.run'),
+    id,
+    expectedBot: bot.optional(),
+    expectedDependencies: dependencyVersion.optional(),
+  }),
   z.object({ type: z.literal('task.stop'), id }),
-  z.object({ type: z.literal('task.set'), id, done: z.boolean() }),
-  z.object({ type: z.literal('task.delete'), id }),
+  z.object({
+    type: z.literal('task.set'),
+    id,
+    done: z.boolean(),
+    expectedDependencies: dependencyVersion.optional(),
+  }),
+  z.object({
+    type: z.literal('task.delete'),
+    id,
+    expectedDependencies: dependencyVersion.optional(),
+  }),
 ])
 export type TeamCommand = z.infer<typeof teamCommand>
 export const memoryReviewSize = 100
@@ -178,6 +245,7 @@ const memorySelection = {
   ids: z.array(id).min(1).max(memoryReviewSize),
 }
 export const agentCommand = z.discriminatedUnion('type', [
+  projectUpdate,
   ...teamCommand.options,
   z.object({ type: z.literal('memory.save'), text: memory.shape.text }),
   z.object({
@@ -193,6 +261,12 @@ export const agentCommand = z.discriminatedUnion('type', [
     learnedTurnId: id.optional(),
   }),
   z.object({ type: z.literal('memory.automatic'), enabled: z.boolean() }),
+  z.strictObject({
+    type: z.literal('memory.resolve'),
+    id,
+    revision: z.int().positive(),
+    choice: z.enum(['keep', 'replace']),
+  }),
   z.strictObject({ type: z.literal('memory.import'), ...memorySelection }),
   z.strictObject({ type: z.literal('memory.skip'), ...memorySelection }),
   z.object({ type: z.literal('lookup.request'), service, query: text(300) }),
@@ -209,6 +283,8 @@ export const agentCommand = z.discriminatedUnion('type', [
 ])
 export const ask = model
   .extend({
+    project: projectKey.optional(),
+    projectVersion: projectVersion.optional(),
     runId: id,
     threadId: id,
     prompt: turn.shape.prompt,
@@ -228,6 +304,10 @@ export type ProviderInfo = {
 export type Connection = { id: Service; available: boolean; description: string }
 export type MessagingChannels = { slack: boolean; telegram: boolean }
 export type Workspace = MessagingChannels & {
+  projects?: ProjectProfile[]
+  workflows?: Workflow[]
+  schedules?: Schedule[]
+  questions?: Question[]
   revision: number
   bots: Bot[]
   specialistScopes?: Record<
@@ -238,8 +318,12 @@ export type Workspace = MessagingChannels & {
   memories: Memory[]
   automaticMemory?: boolean
   memoryHistory?: boolean
+  memoryConflicts?: MemoryConflict[]
   approvals: Approval[]
+  inbox?: InboxRecord[]
   threads: ThreadSummary[]
+  unread?: ResultMark[]
+  followUps?: FollowUp[]
   slackRequests?: SlackRequest[]
   slackRules?: SlackRule[]
   slackReplies?: boolean
@@ -266,6 +350,8 @@ export type ChatContext = {
   // Verified by the host for this Slack-originated research run only.
   slackResearch?: { model: string; owner?: string; direct?: true }
   slackAnswerCheck?: true
+  recordProjectCheck?: (result: import('./board-evidence.ts').ProjectCheck) => void
+  projectBrief?: { name: string; brief: string }
   slackDecision?: true
   slackFollowup?: true
   attachments?: AttachmentContent[]

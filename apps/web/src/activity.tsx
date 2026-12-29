@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useMemo, useState, type ReactNode } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import {
   AtSign,
@@ -14,7 +14,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react'
-import type { ThreadSummary, Workspace } from '@piteser/core'
+import type { InboxFocus, ThreadSummary, Workspace } from '@piteser/core'
 import { Button, cn, Panel } from '@piteser/ui'
 import { api } from './api.ts'
 import { Conversation } from './chat.tsx'
@@ -38,7 +38,15 @@ import { SlackMonitoring } from './slack-monitoring.tsx'
 import { type Edit } from './sidebar.tsx'
 import { sourceLabel, type Dispatch, type Tool } from './tools.tsx'
 
+import type { ProjectKey } from '@piteser/core'
+import { ProjectFilter } from './project-filter.tsx'
+
 type Props = {
+  visible: Workspace
+  project: ProjectKey | undefined
+  changeProject: (project?: ProjectKey) => void
+  supplements?: ReactNode
+  focus?: InboxFocus | undefined
   state: Workspace
   selected: ThreadSummary | undefined
   select: (id: string) => void
@@ -176,7 +184,9 @@ function Exit({ close }: { close: () => void }) {
 
 export function Inbox(props: Props) {
   const { state, selected, close, dispatch, select, open, discuss } = props
-  const [activity, setActivity] = useState(() => sessionStorage.getItem('inbox-history') === '1')
+  const [activity, setActivity] = useState(
+    () => !props.focus && sessionStorage.getItem('inbox-history') === '1',
+  )
   function show(enabled: boolean) {
     if (enabled) sessionStorage.setItem('inbox-history', '1')
     else sessionStorage.removeItem('inbox-history')
@@ -200,6 +210,13 @@ export function Inbox(props: Props) {
           <h1 className="min-w-0 flex-1 truncate text-lg font-semibold tracking-tight">
             {history ? 'Channel activity' : 'Inbox'}
           </h1>
+          {!history && !!state.projects && (
+            <ProjectFilter
+              value={props.project}
+              change={props.changeProject}
+              label="Filter Inbox by project"
+            />
+          )}
           <Exit close={close} />
         </header>
       )}
@@ -212,10 +229,15 @@ export function Inbox(props: Props) {
           }}
         />
       ) : (
-        <div className="reading-column min-h-0 flex-1 overflow-y-auto overscroll-contain pb-3">
+        <div className="inbox-content reading-column min-h-0 flex-1 overflow-y-auto overscroll-contain pb-3">
           <Briefing
+            key={props.project}
             mode="inbox"
-            state={state}
+            showDigest={!props.project}
+            focus={props.focus}
+            supplements={props.supplements}
+            state={props.visible}
+            taskState={state}
             dispatch={dispatch}
             select={select}
             open={open}

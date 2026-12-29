@@ -11,7 +11,70 @@
 }
 .brief-decision {
   letter-spacing: -0.012em;
-  padding-block: 12px;
+  padding: 3px 4px 4px;
+  min-width: 0;
+}
+.brief-decisions {
+  display: grid;
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
+}
+.brief-ranking {
+  color: var(--muted);
+  font-size: 0.8125rem;
+}
+.brief-ranking summary {
+  display: flex;
+  align-items: center;
+  min-height: 44px;
+  gap: 6px;
+  cursor: pointer;
+}
+.brief-ranking summary::-webkit-details-marker {
+  display: none;
+}
+.brief-ranking p {
+  padding: 0 4px 10px;
+  line-height: 1.5;
+}
+.brief-reason {
+  border-radius: 5px;
+  padding: 2px 6px;
+  background: var(--brand-surface);
+  color: var(--brand);
+  font-size: 0.74rem;
+  font-weight: 550;
+  flex-shrink: 0;
+}
+.brief-decision[data-priority='0'] .brief-reason {
+  background: color-mix(in srgb, var(--destructive) 9%, transparent);
+  color: var(--destructive);
+}
+:is(.brief-decisions, .inbox-content) > .workflow-questions {
+  border: 0;
+  background: transparent;
+  border-radius: 0;
+  padding-inline: 0;
+}
+:is(.brief-decisions, .inbox-content) > .workflow-questions > button {
+  gap: 9px;
+  padding: 8px 4px;
+  min-height: 44px;
+}
+:is(.brief-decisions, .inbox-content) > .workflow-questions > button > span > span {
+  margin-block: 1px;
+}
+.brief-stage .brief-decision {
+  border: 1px solid var(--line);
+  background: var(--surface);
+  border-radius: 12px;
+  padding-inline: 12px;
+}
+.inbox-content .brief-decision + .brief-decision,
+.inbox-content > .brief-decisions + .workflow-questions,
+.brief-stage .brief-next + :is(.brief-next, .workflow-questions),
+.brief-stage .workflow-questions + .brief-next {
+  border-top: 1px solid var(--line);
 }
 .brief-source,
 .brief-work-row,
@@ -27,6 +90,7 @@
   flex: none;
 }
 .brief-source {
+  min-height: 32px;
   gap: 6px;
   color: var(--muted);
   font-size: 0.8125rem;
@@ -36,31 +100,34 @@ button:hover > .brief-source {
 }
 .brief-review {
   min-height: 44px;
-  border-radius: 24px;
+  border-radius: 9px;
 }
 .brief-review > span {
   display: flex;
   align-items: center;
   gap: 7px;
-  border-radius: 24px;
-  padding: 9px 15px;
+  border-radius: 9px;
+  padding: 7px 11px;
   font-weight: 550;
   font-size: 0.84375rem;
   line-height: 1.4;
-  color: var(--background);
-  background: var(--foreground);
+  color: var(--brand);
+  background: var(--brand-surface);
 }
 .brief-review:hover > span {
   opacity: 0.88;
 }
 .brief-group-title {
-  padding-block: 10px;
+  padding-block: 6px;
   font-size: 0.875rem;
   font-weight: 500;
 }
 .brief-work-row {
   align-items: flex-start;
-  padding: 10px 2px;
+  padding: 6px 4px;
+}
+.brief-work-row.brief-next {
+  align-items: center;
 }
 .brief-work-row:hover,
 .brief-group-title:hover {
@@ -72,7 +139,7 @@ button:hover > .brief-source {
     font-size: 0.75rem;
   }
   .brief-time,
-  .brief-actions svg,
+  .brief-actions .brief-review svg,
   .activity-filter-label {
     display: none;
   }

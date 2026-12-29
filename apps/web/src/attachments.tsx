@@ -115,6 +115,15 @@ export function useFiles(
     error,
     add,
     forget,
+    move: (from: string, to: string) => {
+      set((previous) => {
+        const incoming = previous[from]
+        if (!incoming?.length || previous[to]?.length || from === to) return previous
+        const next = { ...previous, [to]: incoming }
+        delete next[from]
+        return next
+      })
+    },
     restore: () => {
       if (files.length)
         set((previous) => (previous[key]?.length ? previous : { ...previous, [key]: files }))

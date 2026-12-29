@@ -12,6 +12,7 @@ import {
 import {
   matchesRule,
   movingFromChatToSlack,
+  slackCheckClosed,
   slackChecks,
   slackDisplayText,
   slackReplyLimit,
@@ -35,6 +36,7 @@ import { MentionBody } from './mention-body.tsx'
 import { AgentDiscussion } from './agent-discussion.tsx'
 import { Handoff } from './handoff.tsx'
 import { MentionResearch } from './mention-research.tsx'
+import { SlackAssessment } from './slack-assessment.tsx'
 import type { Dispatch } from './tools.tsx'
 
 type Props = {
@@ -321,12 +323,15 @@ export function MentionReview({ request, state, dispatch }: Props & { request: S
   const followup = followupLabel(request)
   const channel = new URLSearchParams({ channel: channelId, team: teamId })
   const canDelegate =
-    request.text.trim() && !request.deciding && !request.resolved && (editable || status === 'sent')
+    request.text.trim() &&
+    !request.deciding &&
+    !request.resolved &&
+    (editable || slackCheckClosed(request))
   return (
     <div data-mention-review className="space-y-3 text-sm">
       <Identity item={request} details={!!confirming} />
       {followup && (
-        <p className="text-xs font-medium text-indigo-700 dark:text-indigo-300">
+        <p className="text-xs font-medium text-[var(--brand)]">
           {followup} · {threadTime(request.messageTs)}
         </p>
       )}
@@ -374,16 +379,13 @@ export function MentionReview({ request, state, dispatch }: Props & { request: S
             ? ' No reply sent.'
             : ''}
         </p>
-        {reply && (
+        {reply && status !== 'unknown' && (
           <p
             className="max-h-40 overflow-y-auto rounded-xl border p-3 whitespace-pre-wrap"
             dir="auto"
           >
             {reply}
           </p>
-        )}
-        {status === 'unknown' && (
-          <p>Check Slack before dismissing. Delivery is uncertain and Piteser won’t retry.</p>
         )}
         {!editable && text && text !== reply && (
           <div className="rounded-xl border p-3">
@@ -394,6 +396,9 @@ export function MentionReview({ request, state, dispatch }: Props & { request: S
           </div>
         )}
       </div>
+      {status === 'unknown' && (
+        <SlackAssessment key={id + ':' + version} request={request} dispatch={dispatch} />
+      )}
       {confirming ? (
         <div className="space-y-3 border-t pt-3">
           <h3 className="font-semibold">
@@ -434,7 +439,20 @@ export function MentionReview({ request, state, dispatch }: Props & { request: S
         </div>
       ) : (
         <>
-          {request.delegated && <AgentDiscussion id={'brief-' + request.id} />}
+          {request.delegated && (
+            <AgentDiscussion
+              id={'brief-' + request.id}
+              review={
+                state.inbox && {
+                  request,
+                  dispatch,
+                  assignment: state.discussions.find((post) => post.id === 'brief-' + id)
+                    ?.assignment,
+                  record: state.inbox.find((item) => item.id === 'mention:' + id),
+                }
+              }
+            />
+          )}
           {!request.boardQueued && (request.delegated || canDelegate) && (
             <Handoff
               state={state}
@@ -504,7 +522,7 @@ export function MentionReview({ request, state, dispatch }: Props & { request: S
           {editable && unconfirmed === version && (
             <p role="alert">Couldn’t confirm delivery. Check Slack before trying again.</p>
           )}
-          {(editable || status === 'unknown') && (
+          {editable && (
             <div className="flex flex-wrap items-center justify-between gap-2">
               <Button
                 variant="ghost"
@@ -518,7 +536,7 @@ export function MentionReview({ request, state, dispatch }: Props & { request: S
               >
                 Dismiss
               </Button>
-              {editable && state.slackReplies && (
+              {state.slackReplies && (
                 <Button
                   className="h-11 rounded-full"
                   disabled={busy || !text || overLimit}

@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { test } from 'node:test'
 import { Agent, Store, projectResearch, type ResearchSource } from '@piteser/agent'
-import { command, type SlackCommand, type SlackMentionTransport } from '@piteser/core'
+import { brief, command, type SlackCommand, type SlackMentionTransport } from '@piteser/core'
 import { recommend } from '../packages/agent/src/research.ts'
 
 const match = {
@@ -181,6 +181,54 @@ test('reply claims and private research finish independently, resolution never r
   await assert.rejects(paired(end), { status: 409 })
   await assert.rejects(paired(recheck), { status: 409 })
   assert.deepEqual(posts, [['CTEAM', '1.00', 'Checking.']])
+})
+
+test('a missing reply closes only its delivery check and leaves private research for the owner', async (t) => {
+  const gate = Promise.withResolvers<typeof found>()
+  let calls = 0
+  const { agent, post, latest, paired } = start(
+    () => gate.promise,
+    async () => {
+      calls++
+      return 'unknown'
+    },
+  )
+  t.after(async () => {
+    gate.resolve(found)
+    await agent.close()
+  })
+  await post(typo)
+  const { id, version } = latest()
+  await paired({ type: 'slack.research', id, version })
+  await paired({ type: 'slack.reply', id, version, text: 'Checking now.' })
+  const pending = latest()
+  const groups = () => brief(agent.snapshot())
+  assert.equal(groups().decisions.length, 1)
+  await paired({
+    type: 'slack.assess',
+    id,
+    version: pending.version,
+    replyVersion: version,
+    text: pending.reply!,
+    observation: 'not_found',
+  })
+  assert.equal(groups().following.length, 1)
+  assert.equal(groups().handled.length, 0)
+  gate.resolve(found)
+  await t.waitFor(() => latest().research?.status === 'completed')
+  assert.equal(groups().decisions.length, 1)
+  const marked = {
+    type: 'slack.resolve',
+    id,
+    runId: pending.research!.runId,
+    version: latest().version,
+  } as const
+  await assert.rejects(paired({ ...marked, version: pending.version }), { status: 409 })
+  await paired(marked)
+  assert.equal(groups().handled.length, 1)
+  assert.equal(latest().assessment?.observation, 'not_found')
+  assert.equal(latest().status, 'unknown')
+  assert.equal(calls, 1)
 })
 
 test('missing configuration, interrupted jobs and unavailable checkouts cannot authorize changes', async (t) => {

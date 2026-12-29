@@ -220,16 +220,16 @@
     container-type: inline-size;
   }
   .start-content {
-    justify-content: center;
+    justify-content: safe center;
     overflow-y: auto;
-    padding-block: 24px clamp(50px, 14vh, 150px);
+    padding-block: 20px clamp(30px, 8vh, 80px);
   }
   .start-inner h2 {
-    font-size: clamp(30px, 5cqw, 42px);
+    font-size: clamp(26px, 4cqw, 34px);
     line-height: 1.15;
   }
   .suggestions {
-    margin-top: 20px;
+    margin-block: 12px 10px;
   }
   .composer {
     @apply rounded-[26px] border bg-background p-3;
@@ -371,7 +371,7 @@
     }
     .suggestions {
       gap: 6px;
-      margin-top: 24px;
+      margin-top: 12px;
     }
     .suggestions button {
       padding-inline: 12px;
@@ -401,13 +401,6 @@
     #root > main:not(.home) {
       margin-inline: auto;
       max-width: 620px;
-    }
-    .start-content {
-      justify-content: safe center;
-      padding-block: 20px clamp(30px, 8vh, 80px);
-    }
-    .start-inner h2 {
-      font-size: 36px;
     }
     .panel {
       width: min(512px, calc(100% - var(--left) - var(--right) - 32px));

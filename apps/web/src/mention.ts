@@ -1,4 +1,5 @@
 import {
+  informationalFollowup,
   slackDisplayText,
   slackUserTag,
   type DiscussionSummary,
@@ -41,13 +42,7 @@ export function followupLabel(item: SlackRequest) {
 export const mentionTitle = (item: SlackRequest) =>
   followupLabel(item) ? 'Slack follow-up' : 'Slack mention'
 
-// Keep informational follow-ups out of the review count without closing them.
-// An owner-initiated investigation brings the request back for review.
-export function informationalFollowup(item: SlackRequest) {
-  return (
-    item.status === 'pending' && item.intent === 'ignore' && !!followupLabel(item) && !item.research
-  )
-}
+export { informationalFollowup }
 
 // Don't let a group of recipients crowd the message out of a one-line preview.
 // A single mention can be the subject of a sentence, so leave it in place.
@@ -141,6 +136,10 @@ export function mentionStatus(item: SlackRequest) {
     case 'failed':
       return 'Send failed'
     case 'unknown':
+      if (item.assessment)
+        return item.assessment.observation === 'found'
+          ? 'You found the reply'
+          : 'You couldn’t find the reply'
       return 'Check Slack'
   }
 }

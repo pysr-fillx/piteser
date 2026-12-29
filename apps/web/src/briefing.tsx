@@ -1,4 +1,4 @@
-import { lazy, Suspense, useContext, useMemo, useState } from 'react'
+import { lazy, Suspense, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
 import {
   Activity,
   ArrowRight,
@@ -10,20 +10,40 @@ import {
   ChevronRight,
   CircleAlert,
   ClipboardCheck,
+  Clock3,
+  CalendarClock,
+  Sunrise,
+  Undo2,
+  ListOrdered,
   MessagesSquare,
 } from 'lucide-react'
-import { describeAction, type Workspace } from '@piteser/core'
-import { Button, Panel } from '@piteser/ui'
+import {
+  boardReviewDue,
+  describeAction,
+  inboxKey,
+  inboxTarget,
+  needsSlackCheck,
+  priority,
+  projectNames,
+  slackCheckClosed,
+  taskGraph,
+  type TaskGraph,
+  type InboxFocus,
+  type InboxRecord,
+  type Workspace,
+} from '@piteser/core'
+import { Button, Menu, Panel } from '@piteser/ui'
 import { brief, itemTime, type BriefItem } from './brief.ts'
 import { BotAvatar } from './bots.tsx'
 import { AgentDiscussion } from './agent-discussion.tsx'
+import { Questions } from './workflows.tsx'
+import { MorningDigest } from './notification-preferences.tsx'
 import { OpenBoard } from './handoff.tsx'
 import {
   boardStatus,
   channelName,
   followupLabel,
   inboxMentions,
-  informationalFollowup,
   mentionStatus,
   mentionPreview,
   mentionTitle,
@@ -47,14 +67,125 @@ export type ReviewProps = {
 
 type Props = ReviewProps &
   (
-    | { mode: 'home'; split: boolean }
-    | { mode: 'inbox'; open: (key: Tool) => void; activity: () => void }
+    | { mode: 'home'; split: boolean; showAll: () => void; results: ReactNode }
+    | {
+        mode: 'inbox'
+        open: (key: Tool) => void
+        activity: () => void
+        supplements?: ReactNode
+        showDigest?: boolean
+        focus?: InboxFocus | undefined
+        taskState?: Workspace
+      }
   )
 
-const groups = { following: 'Following up', handled: 'Handled' }
+const groups = { following: 'Following up', snoozed: 'Snoozed', handled: 'Handled' }
 type Group = keyof typeof groups
-type Selection = { kind: BriefItem['kind']; id: string }
+type Selection = InboxFocus
 const services = { github: 'GitHub', gmail: 'Gmail', notion: 'Notion' }
+
+// A snooze can expire without a revision. Schedule only the next wake-up,
+// including when this is the badge on a device with the Inbox closed.
+export function useBrief(state: Workspace) {
+  const [wake, setWake] = useState(0)
+  const summary = useMemo(() => brief(state, Math.max(Date.now(), wake)), [state, wake])
+  useEffect(() => {
+    const due = summary.nextWake
+    if (!due) return
+    const timer = setTimeout(
+      () => setWake(Date.now()),
+      Math.min(2_147_483_647, Math.max(1, due - Date.now())),
+    )
+    return () => clearTimeout(timer)
+  }, [summary])
+  return {
+    ...summary,
+    actionable:
+      summary.decisions.length +
+      (state.questions?.length ?? 0) +
+      (state.memoryConflicts?.length ?? 0),
+  }
+}
+
+function snoozeUntil(when: 'hour' | 'tomorrow' | 'monday') {
+  const date = new Date()
+  if (when === 'hour') return date.getTime() + 3_600_000
+  const days = when === 'tomorrow' ? 1 : 7 - ((date.getDay() + 6) % 7)
+  date.setDate(date.getDate() + days)
+  return date.setHours(9, 0, 0, 0)
+}
+
+function Snooze({
+  item,
+  record,
+  dispatch,
+}: {
+  item: BriefItem
+  record: InboxRecord | undefined
+  dispatch: Dispatch
+}) {
+  if (priority(item) === 0) return null
+  const snooze = (when: Parameters<typeof snoozeUntil>[0]) =>
+    void dispatch({ type: 'inbox.snooze', ...inboxTarget(item, record), until: snoozeUntil(when) })
+  return (
+    <Menu
+      trigger={
+        <Button
+          size="icon"
+          variant="ghost"
+          className="ml-auto size-11 rounded-full text-muted-foreground"
+          aria-label="Snooze"
+        >
+          <Clock3 />
+        </Button>
+      }
+      items={[
+        { label: 'In one hour', icon: <Clock3 />, onSelect: () => snooze('hour') },
+        { label: 'Tomorrow at 9 AM', icon: <Sunrise />, onSelect: () => snooze('tomorrow') },
+        { label: 'Next Monday at 9 AM', icon: <CalendarClock />, onSelect: () => snooze('monday') },
+      ]}
+    />
+  )
+}
+
+function Restore({
+  item,
+  record,
+  dispatch,
+}: {
+  item: BriefItem
+  record: InboxRecord
+  dispatch: Dispatch
+}) {
+  const [busy, setBusy] = useState(false)
+  if (!record.snooze) return null
+  const until = new Date(record.snooze.until)
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-2 pb-2 pl-5 text-xs text-muted-foreground">
+      <time dateTime={until.toISOString()}>
+        {until.toLocaleString(undefined, {
+          weekday: 'short',
+          month: 'short',
+          day: 'numeric',
+          hour: 'numeric',
+          minute: '2-digit',
+        })}
+      </time>
+      <Button
+        variant="outline"
+        className="min-h-11 rounded-full"
+        disabled={busy}
+        onClick={async () => {
+          setBusy(true)
+          await dispatch({ type: 'inbox.restore', ...inboxTarget(item, record) })
+          setBusy(false)
+        }}
+      >
+        <Undo2 /> Restore
+      </Button>
+    </div>
+  )
+}
 
 function timestamp(time: number, now: Date) {
   const date = new Date(time)
@@ -63,17 +194,28 @@ function timestamp(time: number, now: Date) {
     : date.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })
 }
 
-function decision(item: BriefItem) {
+function decision(item: BriefItem, record?: InboxRecord) {
   if (item.kind === 'mention') {
     const request = item.value
+    const board = boardReviewDue(item.assignment, request, record) ? item.assignment : undefined
     return {
       source: 'Slack · ' + channelName(request),
       reason:
-        request.research && (request.status === 'pending' || request.status === 'sent')
-          ? researchTitle(request.research)
-          : request.boardQueued
-            ? boardStatus(request)
-            : mentionStatus(request),
+        needsSlackCheck(request) || request.status === 'failed'
+          ? mentionStatus(request)
+          : board?.status === 'failed'
+            ? 'Board run failed'
+            : board?.status === 'cancelled'
+              ? 'Board run stopped'
+              : board?.status === 'completed' && slackCheckClosed(request)
+                ? 'Review findings'
+                : request.research &&
+                    !request.resolved &&
+                    (request.status === 'pending' || slackCheckClosed(request))
+                  ? researchTitle(request.research)
+                  : request.boardQueued
+                    ? boardStatus(request)
+                    : mentionStatus(request),
       title: senderName(request) + ' · ' + senderKind[request.sender],
       detail: mentionPreview(request),
       prompt: undefined,
@@ -95,13 +237,20 @@ function decision(item: BriefItem) {
   const { action, source } = item.value
   const common = {
     source: sourceLabel[source],
-    reason: 'Needs approval',
+    reason: item.value.status === 'failed' ? 'Search interrupted' : 'Needs approval',
     prompt: 'What should I consider before approving this request?\n\n' + describeAction(action),
   }
   switch (action.kind) {
     case 'delegate':
       return { ...common, title: 'Delegate to ' + action.bot.name + '?', detail: action.title }
     case 'search':
+      if (item.value.status === 'failed')
+        return {
+          ...common,
+          title: services[action.service] + ' search failed',
+          detail: action.query,
+          prompt: undefined,
+        }
       return { ...common, title: 'Search ' + services[action.service] + '?', detail: action.query }
     case 'task':
       return { ...common, title: 'Add this task?', detail: action.title }
@@ -112,57 +261,91 @@ function decision(item: BriefItem) {
 
 function reviewTitle(item: BriefItem) {
   if (item.kind === 'mention') return mentionTitle(item.value)
-  if (item.kind === 'approval') return 'Review request'
+  if (item.kind === 'approval')
+    return item.value.status === 'failed' ? 'Review search' : 'Review request'
   return item.value.work?.report ? 'Review report' : 'Review task'
 }
 
 function Decision({
   item,
   featured,
+  compact,
   review,
   discuss,
-}: Pick<Props, 'discuss'> & { item: BriefItem; review: () => void; featured: boolean }) {
-  const { source, reason, title, detail, prompt } = decision(item)
+  dispatch,
+  record,
+  enabled,
+}: Pick<Props, 'discuss' | 'dispatch'> & {
+  item: BriefItem
+  review: () => void
+  featured: boolean
+  compact: boolean
+  record: InboxRecord | undefined
+  enabled: boolean
+}) {
+  const { source, reason, title, detail, prompt } = decision(item, record)
+  const project = item.kind === 'mention' ? item.assignment?.project : item.value.project
   const openBoard = useContext(OpenBoard)
   const bot = item.kind === 'task' && item.value.work?.bot
   const followup = item.kind === 'mention' && followupLabel(item.value)
   const snippet = detail?.slice(0, 480).toWellFormed()
+  if (compact) {
+    return (
+      <button type="button" className="brief-work-row brief-next" onClick={review}>
+        <CircleAlert className="size-4 text-[var(--brand)]" />
+        <span className="min-w-0 flex-1">
+          <span className="block truncate text-sm font-medium">
+            {item.kind === 'task' ? title : snippet || title}
+          </span>
+          <span className="block truncate text-xs text-muted-foreground">
+            {project && projectNames[project] + ' · '}
+            {source} · {item.kind !== 'task' && title + ' · '}
+            {reason}
+          </span>
+        </span>
+        <ChevronRight className="size-4 text-muted-foreground" />
+      </button>
+    )
+  }
   return (
-    <article className="brief-decision" aria-label={title}>
+    <article className="brief-decision" aria-label={title} data-priority={priority(item, record)}>
       <button className="block w-full text-left" onClick={review}>
         <span className="brief-source">
           {item.kind === 'mention' ? (
-            <AtSign className="size-4 text-fuchsia-700 dark:text-fuchsia-300" />
+            <AtSign className="size-4 text-[var(--brand)]" />
           ) : bot ? (
             <BotAvatar id={bot.id} name={bot.name} className="size-5 text-[11px]" />
           ) : (
             <ClipboardCheck className="size-4 text-muted-foreground" />
           )}
-          <span className="truncate font-medium text-foreground">{source}</span>
-          <span className="shrink-0">{reason}</span>
+          <span className="truncate font-medium text-foreground">
+            {project && projectNames[project] + ' · '}
+            {source}
+          </span>
+          <span className="brief-reason">{reason}</span>
           <span className="brief-time ml-auto shrink-0 text-xs">
             {timestamp(itemTime(item), new Date())}
           </span>
           <ChevronRight className="size-3.5" />
         </span>
         {item.kind === 'mention' ? (
-          <span className="flex flex-wrap items-center gap-x-2 gap-y-1 text-lg leading-tight font-semibold tracking-[-.032em]">
+          <span className="flex flex-wrap items-center gap-x-2 gap-y-1 text-base leading-tight font-semibold tracking-tight">
             <bdi className="max-w-full truncate">{senderName(item.value)}</bdi>
             <span className="shrink-0 rounded-full bg-secondary px-2 py-0.5 text-xs font-medium tracking-normal text-muted-foreground">
               {senderKind[item.value.sender]}
             </span>
             {followup && (
-              <span className="text-xs font-medium tracking-normal text-indigo-700 dark:text-indigo-300">
+              <span className="text-xs font-medium tracking-normal text-[var(--brand)]">
                 {followup}
               </span>
             )}
           </span>
         ) : (
-          <span className="line-clamp-2 text-lg leading-tight font-semibold tracking-[-.032em]">
+          <span className="line-clamp-2 text-base leading-tight font-semibold tracking-tight">
             {title}
           </span>
         )}
-        <span className="mt-1 line-clamp-2 text-[.9375rem] leading-snug">
+        <span className="mt-0.5 line-clamp-2 text-sm leading-snug">
           {snippet && item.kind === 'task' && item.value.work?.report ? (
             <Suspense fallback={snippet}>
               <Markdown text={snippet} preview />
@@ -177,7 +360,7 @@ function Decision({
           <AgentDiscussion id={'brief-' + item.value.id} />
         </div>
       )}
-      <div className="brief-actions mt-2 flex flex-wrap items-center gap-x-2">
+      <div className="brief-actions mt-1 flex flex-wrap items-center gap-x-1">
         <button className="brief-review" onClick={review}>
           <span>
             {item.kind === 'mention'
@@ -197,7 +380,7 @@ function Decision({
             Open on Board <ArrowUpRight />
           </Button>
         )}
-        {prompt && (
+        {prompt && item.kind !== 'mention' && !item.value.project && (
           <Button
             className="min-h-11 rounded-full px-3 text-[.8125rem]"
             variant="ghost"
@@ -206,16 +389,24 @@ function Decision({
             Discuss
           </Button>
         )}
+        {enabled && <Snooze item={item} dispatch={dispatch} record={record} />}
       </div>
     </article>
   )
 }
 
-function workLabel(item: BriefItem) {
-  if (item.kind === 'mention') return mentionStatus(item.value)
+function workLabel(item: BriefItem, graph: TaskGraph) {
+  if (item.kind === 'mention') {
+    if (item.assignment?.status === 'running' || item.assignment?.status === 'stopping')
+      return 'Board working'
+    if (item.value.boardQueued) return 'Queued for Board'
+    if (item.value.research?.status === 'running') return 'Searching projects'
+    return mentionStatus(item.value)
+  }
   if (item.kind === 'approval')
     return item.value.status === 'completed' ? 'Completed' : 'In progress'
   if (item.value.done) return 'Done'
+  if (graph.blocked(item.value)) return 'Blocked'
   switch (item.value.work?.status) {
     case 'running':
       return 'Working'
@@ -224,17 +415,13 @@ function workLabel(item: BriefItem) {
     case 'cancelled':
       return 'Stopped'
     default:
-      return 'Open'
+      return 'Ready'
   }
 }
 
 function workSummary(item: BriefItem) {
   if (item.kind === 'mention')
     return {
-      finished:
-        item.value.status === 'sent' ||
-        item.value.status === 'dismissed' ||
-        informationalFollowup(item.value),
       owner: ['Slack', channelName(item.value), followupLabel(item.value)]
         .filter(Boolean)
         .join(' · '),
@@ -242,34 +429,52 @@ function workSummary(item: BriefItem) {
     }
   if (item.kind === 'task')
     return {
-      finished: item.value.done,
       owner: item.value.work?.bot.name ?? item.value.botName ?? 'Piteser',
       title: item.value.title,
     }
   // Approval history outlives a forgotten memory. Don't repeat its text on
   // the home screen, even when the original request is still inspectable.
   return {
-    finished: item.value.status === 'completed',
     owner: sourceLabel[item.value.source],
     title:
-      item.value.action.kind === 'memory' ? 'Saved a memory' : describeAction(item.value.action),
+      item.value.action.kind === 'memory'
+        ? item.value.status === 'completed'
+          ? 'Saved a memory'
+          : 'Save a memory'
+        : describeAction(item.value.action),
   }
 }
 
-function WorkRow({ item, show }: { item: BriefItem; show: () => void }) {
-  const { finished, owner, title } = workSummary(item)
+function WorkRow({
+  item,
+  record,
+  group,
+  graph,
+  show,
+}: {
+  item: BriefItem
+  record: InboxRecord | undefined
+  group: Group
+  graph: TaskGraph
+  show: () => void
+}) {
+  const { owner, title } = workSummary(item)
+  const project = item.kind === 'mention' ? item.assignment?.project : item.value.project
   return (
     <button onClick={show} className="brief-work-row">
-      {finished ? (
-        <Check className="mt-0.5 size-4 text-emerald-700 dark:text-emerald-300" />
+      {group === 'handled' && item.kind === 'mention' && item.value.assessment ? (
+        <ClipboardCheck className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
+      ) : group === 'handled' ? (
+        <Check className="mt-0.5 size-4 text-[var(--positive)]" />
       ) : (
-        <span className="mt-1.5 mx-1 size-2 shrink-0 rounded-full bg-indigo-500 dark:bg-indigo-300" />
+        <span className="mt-1.5 mx-1 size-2 shrink-0 rounded-full bg-[var(--brand)]" />
       )}
       <span className="min-w-0">
         <span className="block truncate text-xs text-muted-foreground">
-          {owner} · {workLabel(item)}
+          {project && projectNames[project] + ' · '}
+          {owner} · {group === 'snoozed' ? decision(item, record).reason : workLabel(item, graph)}
         </span>
-        <span className="mt-1 line-clamp-2 text-sm leading-snug font-medium">{title}</span>
+        <span className="line-clamp-2 text-sm leading-snug font-medium">{title}</span>
       </span>
     </button>
   )
@@ -291,15 +496,21 @@ function findItem(state: Workspace, selected: Selection): BriefItem | undefined 
 export function Briefing(props: Props) {
   const { state, dispatch, select, discuss } = props
   const inbox = useMemo(() => ({ ...state, slackRequests: inboxMentions(state) }), [state])
-  const summary = useMemo(() => brief(inbox), [inbox])
-  const { decisions, latest } = summary
+  const summary = useBrief(inbox)
+  // A project filter can hide a prerequisite of a legacy personal task.
+  // Inspect and validate a selected task against the full dependency graph.
+  const taskState = props.mode === 'inbox' && props.taskState ? props.taskState : state
+  const graph = useMemo(() => taskGraph(taskState.tasks), [taskState.tasks])
+  const { decisions, latest, actionable } = summary
   const subject =
     latest &&
     ('source' in latest
       ? latest.latestPrompt || latest.title
       : channelName(latest) + ' · ' + mentionStatus(latest))
   const [group, show] = useState<Group | null>(null)
-  const [current, inspect] = useState<Selection | null>(null)
+  const [current, inspect] = useState<Selection | null>(() =>
+    props.mode === 'inbox' ? (props.focus ?? null) : null,
+  )
   const choose = (item: BriefItem) => inspect({ kind: item.kind, id: item.value.id })
   const close = () => {
     inspect(null)
@@ -308,8 +519,11 @@ export function Briefing(props: Props) {
   const selected = current && findItem(inbox, current)
   const sourceId = selected?.kind === 'approval' && selected.value.threadId
   const source = sourceId && state.threads.find((thread) => thread.id === sourceId)
-  const featured = props.mode === 'home'
-  const cards = featured ? (props.split ? [] : decisions.slice(0, 1)) : decisions
+  const home = props.mode === 'home' && !props.split
+  const cards = props.mode === 'inbox' ? decisions : home ? decisions.slice(0, 3) : []
+  const [more, expand] = useState(false)
+  const following = summary.following
+  const memoryCount = state.memoryConflicts?.length ?? 0
   return (
     <>
       {props.mode === 'inbox' && (
@@ -329,44 +543,115 @@ export function Briefing(props: Props) {
           <ChevronRight className="size-4 text-muted-foreground" />
         </button>
       )}
-      {featured && !cards.length ? (
-        <div className="flex min-h-full flex-col items-center justify-center gap-4 py-4 text-center">
-          <BotAvatar id="piteser" name="Piteser" className="hero-orb size-14" />
-          <h2 className="text-2xl font-semibold tracking-tight">What can I take on?</h2>
-        </div>
-      ) : (
-        <div className={featured ? 'py-3' : 'divide-y'}>
-          {featured && (
-            <div className="flex items-center gap-2 pt-1 text-sm">
-              <BotAvatar id="piteser" name="Piteser" className="size-7" />
-              <strong>Piteser</strong>
-              <span className="text-xs text-muted-foreground">Private</span>
+      {props.mode === 'inbox' && !!actionable && (
+        <details className="brief-ranking">
+          <summary>
+            <span className="font-semibold text-foreground">Needs you · {actionable}</span>
+            <ListOrdered className="ml-auto size-4" /> How it’s sorted
+          </summary>
+          <p>
+            Unconfirmed deliveries come first, then failures and approvals, reports, and other
+            requests. Each group shows the newest first. Questions and memory changes also count as
+            decisions. Unread results are separate. New outcomes wake snoozed items.
+          </p>
+        </details>
+      )}
+      {(home ? actionable > 0 : cards.length > 0) && (
+        <div className="brief-decisions">
+          {home && (
+            <div className="flex min-h-11 items-center gap-2 text-sm">
+              <h2 className="text-xl font-semibold tracking-tight">Needs you</h2>
+              {actionable > 1 && (
+                <button
+                  type="button"
+                  className="ml-auto inline-flex min-h-11 items-center gap-1 px-2 text-sm font-medium text-[var(--brand)]"
+                  onClick={props.showAll}
+                >
+                  View all {actionable} <ArrowUpRight className="size-4" />
+                </button>
+              )}
             </div>
           )}
-          {cards.map((item) => (
+          {cards.map((item, index) => (
             <Decision
-              key={item.kind + item.value.id}
+              key={inboxKey(item)}
               item={item}
-              featured={featured}
+              featured={home}
+              compact={home && index > 0}
+              dispatch={dispatch}
+              enabled={!!state.inbox}
+              record={summary.records.get(inboxKey(item))}
               review={() => choose(item)}
               discuss={discuss}
             />
           ))}
+          {home && <Questions state={state} dispatch={dispatch} />}
+          {home && memoryCount > 0 && (
+            <button
+              type="button"
+              className="brief-work-row brief-next text-sm font-medium"
+              onClick={props.showAll}
+            >
+              <ClipboardCheck className="size-4 text-[var(--brand)]" />
+              Review memory changes
+              <span className="ml-auto text-xs tabular-nums text-muted-foreground">
+                {memoryCount}
+              </span>
+              <ChevronRight className="size-4 text-muted-foreground" />
+            </button>
+          )}
+        </div>
+      )}
+      {home && (!!props.results || following.length > 0) && (
+        <div className="home-results">
+          {props.results}
+          {following.length > 0 && (
+            <section aria-label="Following up" className="min-w-0 py-1">
+              <h3 className="flex items-center gap-2 px-1 pb-1">
+                Following up
+                <span className="rounded-full bg-indigo-500/10 px-2 py-0.5 text-xs text-indigo-700 tabular-nums dark:text-indigo-300">
+                  {following.length}
+                </span>
+              </h3>
+              {(more ? following : following.slice(0, 5)).map((item) => (
+                <WorkRow
+                  key={inboxKey(item)}
+                  item={item}
+                  group="following"
+                  graph={graph}
+                  record={summary.records.get(inboxKey(item))}
+                  show={() => choose(item)}
+                />
+              ))}
+              {following.length > 5 && (
+                <Button
+                  variant="ghost"
+                  className="min-h-11 px-2 text-sm"
+                  aria-expanded={more}
+                  onClick={() => expand(!more)}
+                >
+                  {more ? 'Show fewer' : 'Show all ' + following.length + ' items'}
+                </Button>
+              )}
+            </section>
+          )}
         </div>
       )}
       {props.mode === 'inbox' && (
         <>
-          {!decisions.length && (
+          {props.showDigest && <MorningDigest />}
+          {props.supplements}
+          {!decisions.length && !props.supplements && (
             <p
               role="status"
               className="flex min-h-20 items-center gap-2 text-sm text-muted-foreground"
             >
-              <CheckCheck className="size-4 text-emerald-700 dark:text-emerald-300" />
+              <CheckCheck className="size-4 text-[var(--positive)]" />
               Nothing needs your review.
             </p>
           )}
           <div className="divide-y border-t">
-            {(['following', 'handled'] as const).map((name) => (
+            {(['following', 'snoozed', 'handled'] as const).map((name) => (
               <button
                 key={name}
                 aria-label={groups[name]}
@@ -374,10 +659,12 @@ export function Briefing(props: Props) {
                 className="brief-group-title"
                 onClick={() => show(name)}
               >
-                {name === 'following' ? (
-                  <Activity className="size-4 text-indigo-600 dark:text-indigo-300" />
+                {name === 'snoozed' ? (
+                  <Clock3 className="size-4 text-muted-foreground" />
+                ) : name === 'following' ? (
+                  <Activity className="size-4 text-[var(--brand)]" />
                 ) : (
-                  <CheckCheck className="size-4 text-emerald-700 dark:text-emerald-300" />
+                  <CheckCheck className="size-4 text-[var(--positive)]" />
                 )}
                 {groups[name]}
                 <span className="ml-auto text-sm text-muted-foreground tabular-nums">
@@ -408,9 +695,9 @@ export function Briefing(props: Props) {
               dispatch={dispatch}
             />
           ) : selected.kind === 'task' ? (
-            <TaskItem state={state} task={selected.value} dispatch={dispatch} expandReport />
+            <TaskItem state={taskState} task={selected.value} dispatch={dispatch} expandReport />
           ) : (
-            <ApprovalCard state={state} item={selected.value} dispatch={dispatch} />
+            <ApprovalCard state={taskState} item={selected.value} dispatch={dispatch} />
           )}
           {source && (
             <Button
@@ -432,14 +719,31 @@ export function Briefing(props: Props) {
             {summary[group].length ? (
               <div className="divide-y">
                 {summary[group].map((item) => (
-                  <WorkRow key={item.kind + item.value.id} item={item} show={() => choose(item)} />
+                  <div key={inboxKey(item)}>
+                    <WorkRow
+                      item={item}
+                      record={summary.records.get(inboxKey(item))}
+                      group={group}
+                      graph={graph}
+                      show={() => choose(item)}
+                    />
+                    {group === 'snoozed' && (
+                      <Restore
+                        item={item}
+                        record={summary.records.get(inboxKey(item))!}
+                        dispatch={dispatch}
+                      />
+                    )}
+                  </div>
                 ))}
               </div>
             ) : (
               <p className="py-5 text-sm text-muted-foreground">
                 {group === 'following'
                   ? 'No open tasks or searches.'
-                  : 'Completed tasks and approved actions will appear here.'}
+                  : group === 'snoozed'
+                    ? 'No snoozed items. Use the clock on a request to come back to it later.'
+                    : 'Completed tasks and approved actions will appear here.'}
               </p>
             )}
             <div className="mt-4 flex flex-wrap gap-2">

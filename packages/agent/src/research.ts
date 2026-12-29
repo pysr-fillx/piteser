@@ -2,7 +2,12 @@ import { randomUUID } from 'node:crypto'
 import { lstatSync, readFileSync } from 'node:fs'
 import { isAbsolute } from 'node:path'
 import { z } from 'zod'
-import { movingFromChatToSlack, type SlackRequest, type SlackResearch } from '@piteser/core'
+import {
+  movingFromChatToSlack,
+  slackCheckClosed,
+  type SlackRequest,
+  type SlackResearch,
+} from '@piteser/core'
 import { searchProjects, type SearchResult } from './project-search.ts'
 import { AgentError, type Store } from './store.ts'
 
@@ -214,7 +219,7 @@ export class MentionResearch {
     if (
       study?.resolved ||
       study?.status === 'running' ||
-      !['pending', 'failed', 'sent'].includes(request.status)
+      (request.status !== 'pending' && request.status !== 'failed' && !slackCheckClosed(request))
     )
       throw new AgentError('Check the current mention before starting research.', 409)
     if (!request.text.trim()) throw new AgentError('This mention has no text to research.')
@@ -234,7 +239,7 @@ export class MentionResearch {
   resolve(key: string, request: SlackRequest, runId: string) {
     const study = this.store.read('slackResearch', request.id)
     if (
-      request.status !== 'sent' ||
+      !slackCheckClosed(request) ||
       !study ||
       study.runId !== runId ||
       study.resolved ||

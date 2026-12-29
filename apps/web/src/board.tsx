@@ -1,16 +1,13 @@
-import { lazy, Suspense, useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import {
   Activity,
   ArrowDown,
   ArrowLeft,
   ArrowUp,
-  ArrowUpRight,
   AtSign,
   ChartNoAxesColumn,
-  ChevronDown,
   Clock3,
-  Download,
   LoaderCircle,
   LockKeyhole,
   MessageCircle,
@@ -23,32 +20,38 @@ import {
   UsersRound,
 } from 'lucide-react'
 import {
-  boardTakeaway,
+  type ProjectKey,
+  projectNames,
   type BoardComment,
   type Bot,
   type Discussion,
   type DiscussionRun,
   type DiscussionSummary,
-  type SlackVerification,
-  slackReportPeriod,
   type Vote,
   type Workspace,
 } from '@piteser/core'
 import { Button, cn, Panel } from '@piteser/ui'
 import { api } from './api.ts'
-import { Attachments, ExportFile, FileButton, SelectedFiles, useFiles } from './attachments.tsx'
+import { discussionProject, ProjectFilter } from './project-filter.tsx'
+import { useRevealEntry, useVisibleResult, type BoardTarget } from './continuity.tsx'
+import { Attachments, FileButton, SelectedFiles, useFiles } from './attachments.tsx'
 import { Delegation } from './delegation.tsx'
-import { ios, standalone } from './device.ts'
-import { discardUploads, saveFile } from './file-transfer.ts'
+import { SaveWorkflow } from './workflows.tsx'
+import { discardUploads } from './file-transfer.ts'
 import { Invite, Person, participantId } from './invite.tsx'
 import { displayBrief, mentionText } from './mention.ts'
 import { MentionBody } from './mention-body.tsx'
+import type { PatchDraft } from './patch-review.tsx'
+import { commentText } from './comment-text.ts'
+import CommentBody from './comment-body.tsx'
 import type { Dispatch } from './tools.tsx'
 import './board.css'
 
-const Markdown = lazy(() => import('./markdown.tsx'))
-type Props = { state: Workspace; dispatch: Dispatch }
-type Action = { kind: 'reply' | 'invite' | 'delegate'; parent?: BoardComment } | { kind: 'delete' }
+type Props = { state: Workspace; dispatch: Dispatch; jump?: BoardTarget | undefined }
+type Action =
+  | { kind: 'reply' | 'invite' | 'delegate'; parent?: BoardComment }
+  | { kind: 'delete' }
+  | { kind: 'feedback'; draft: PatchDraft }
 const orders = [
   {
     label: 'Active',
@@ -170,133 +173,8 @@ function Votes({
   )
 }
 
-export function commentText(comment: BoardComment) {
-  return comment.author ? (comment.takeaway ?? boardTakeaway(comment.body)) : comment.body
-}
-
-function PrivatePatch({ patch }: { patch: string }) {
-  const [ready, prepare] = useState<File>()
-  function download() {
-    const file = new File([patch], 'piteser.patch', { type: 'text/plain' })
-    if (!ios || !standalone()) return saveFile(file)
-    // Some iOS share sheets only accept plain text with a .txt extension.
-    prepare(
-      navigator.canShare?.({ files: [file] })
-        ? file
-        : new File([file], 'piteser.patch.txt', { type: file.type }),
-    )
-  }
-  return (
-    <div>
-      <div className="flex flex-wrap items-center justify-between gap-1 text-sm font-medium">
-        Private patch
-        <Button variant="ghost" className="h-11" onClick={download}>
-          <Download /> Download patch
-        </Button>
-      </div>
-      <pre className="max-h-72 text-xs" aria-label="Private patch">
-        {patch}
-      </pre>
-      {ready && <ExportFile file={ready} close={() => prepare(undefined)} />}
-    </div>
-  )
-}
-
-function SlackResult({ check }: { check: SlackVerification }) {
-  if (check.status !== 'verified') {
-    const status = {
-      not_found: 'No match',
-      ambiguous: 'Multiple matches',
-      no_access: 'No channel access',
-      incomplete: 'Incomplete check',
-      unavailable: 'Check unavailable',
-    }
-    return <span className="text-muted-foreground">Slack · {status[check.status]}</span>
-  }
-  return (
-    <a
-      href={check.permalink}
-      target="_blank"
-      rel="noopener noreferrer"
-      className="inline-flex min-h-11 min-w-0 items-center gap-1 text-emerald-700 hover:underline dark:text-emerald-300"
-    >
-      <span className="wrap-anywhere">
-        Verified <span className="sr-only">Slack post </span>in #{check.channel}
-      </span>
-      <ArrowUpRight className="size-3.5 shrink-0" />
-    </a>
-  )
-}
-
-function SlackEvidence({ check }: { check: SlackVerification }) {
-  const sent = check.status === 'verified' ? new Date(Number(check.messageTs) * 1000) : null
-  return (
-    <section aria-label="Slack evidence" className="text-sm wrap-anywhere">
-      <div className="font-medium">
-        <bdi>{check.title}</bdi> · #{check.channel}
-      </div>
-      {check.period && <div>{slackReportPeriod(check)}</div>}
-      <div className="text-muted-foreground">
-        {sent ? (
-          <time dateTime={sent.toISOString()}>
-            {sent.toLocaleString(undefined, {
-              year: 'numeric',
-              month: 'short',
-              day: 'numeric',
-              hour: 'numeric',
-              minute: '2-digit',
-              timeZoneName: 'short',
-            })}
-          </time>
-        ) : (
-          <>Expected {check.date}</>
-        )}{' '}
-        · Bot {check.botId}
-      </div>
-    </section>
-  )
-}
-
-export function CommentBody({ comment }: { comment: BoardComment }) {
-  const [expanded, setExpanded] = useState(false)
-  if (!comment.body) return null
-  const text = commentText(comment)
-  const check = comment.slackVerification
-  if (text === comment.body && !comment.patch && !check)
-    return <p className="text-[15px] leading-relaxed whitespace-pre-wrap">{text}</p>
-  const details = comment.body.startsWith(text + '\n\n')
-    ? comment.body.slice(text.length + 2)
-    : comment.body
-  return (
-    <div>
-      <p className="text-[15px] leading-normal">{text}</p>
-      <div className="flex flex-wrap items-center gap-x-4 text-[13px] font-medium">
-        {check && <SlackResult check={check} />}
-        <button
-          className="inline-flex min-h-11 items-center gap-1 text-muted-foreground hover:text-foreground"
-          aria-expanded={expanded}
-          onClick={() => setExpanded(!expanded)}
-        >
-          {expanded ? 'Hide details' : 'Show details'}
-          <ChevronDown className={cn('size-3.5', expanded && 'rotate-180')} />
-        </button>
-      </div>
-      {expanded && (
-        <div className="prose board-details">
-          {check && <SlackEvidence check={check} />}
-          {text !== details && (
-            <Suspense fallback={details}>
-              <Markdown text={details} />
-            </Suspense>
-          )}
-          {comment.patch && <PrivatePatch patch={comment.patch} />}
-        </div>
-      )}
-    </div>
-  )
-}
-
 function Write({
+  project,
   dispatch,
   post,
   parent,
@@ -304,6 +182,7 @@ function Write({
   created,
 }: {
   dispatch: Dispatch
+  project?: ProjectKey | undefined
   post?: Discussion
   parent?: BoardComment | undefined
   close: () => void
@@ -333,7 +212,14 @@ function Write({
             ...attachments,
             ...(parent ? { parentId: parent.id } : {}),
           }
-        : { type: 'discussion.create', id, title, body, ...attachments },
+        : {
+            type: 'discussion.create',
+            id,
+            title,
+            body,
+            ...(project ? { project } : {}),
+            ...attachments,
+          },
     )
     if (ok) {
       close()
@@ -444,7 +330,7 @@ function Progress({
     setBusy(false)
   }
   return (
-    <div className="flex items-center gap-3 rounded-2xl bg-secondary p-3">
+    <div className="flex min-w-0 flex-1 items-center gap-2">
       {live && (
         <Person
           id={member?.id ?? participantId(next, bots)}
@@ -452,7 +338,12 @@ function Progress({
           size="size-8 animate-pulse"
         />
       )}
-      <div className="min-w-0 flex-1 text-sm" role="status">
+      <div
+        className="min-w-0 flex-1 text-sm"
+        role="status"
+        data-result={run.status === 'failed' ? run.id : undefined}
+        tabIndex={run.status === 'failed' ? -1 : undefined}
+      >
         <p className="font-medium">{progressLabel(run, stopping)}</p>
         <p className="text-xs text-muted-foreground">
           {run.completed} of {run.total} {delegated ? 'steps' : 'replies'}
@@ -518,26 +409,43 @@ function Comments({
             <article
               id={comment.boardRole === 'coordinator' ? 'summary-' + comment.runId : undefined}
               tabIndex={comment.boardRole === 'coordinator' ? -1 : undefined}
-              className="space-y-2 py-3"
+              className="space-y-1.5 py-2.5"
               aria-label={'Comment by ' + (comment.author?.name ?? 'you')}
             >
-              {comment.boardRole && (
-                <div className="text-xs font-medium text-indigo-700 dark:text-indigo-300">
-                  {comment.boardRole === 'coordinator' ? 'Summary' : 'Specialist report'}
-                </div>
-              )}
-              <Byline
-                agentId={
-                  comment.author &&
-                  participantId(
-                    comment.author,
-                    comment.runId === post.run?.id ? participants : bots,
-                  )
-                }
-                at={comment.createdAt}
-                author={comment.author}
-              />
-              <CommentBody comment={comment} />
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                <Byline
+                  agentId={
+                    comment.author &&
+                    participantId(
+                      comment.author,
+                      comment.runId === post.run?.id ? participants : bots,
+                    )
+                  }
+                  at={comment.createdAt}
+                  author={comment.author}
+                />
+                {comment.boardRole && (
+                  <div className="text-xs font-medium text-indigo-700 dark:text-indigo-300">
+                    {comment.boardRole === 'coordinator' ? 'Summary' : 'Specialist report'}
+                  </div>
+                )}
+              </div>
+              <div
+                data-result={comment.id}
+                tabIndex={-1}
+                className="scroll-mt-3 rounded-lg focus:ring-2 focus:ring-indigo-500/60"
+              >
+                <CommentBody
+                  comment={comment}
+                  post={post}
+                  actions={{
+                    post,
+                    comment,
+                    dispatch,
+                    stage: (draft) => act({ kind: 'feedback', draft }),
+                  }}
+                />
+              </div>
               <Attachments items={comment.attachments} />
               <div className="board-actions">
                 <Votes post={post} comment={comment} dispatch={dispatch} />
@@ -578,11 +486,26 @@ function Comments({
   return branch()
 }
 
-function Detail({ state, dispatch, id, back }: Props & { id: string; back: () => void }) {
+function Detail({
+  state,
+  dispatch,
+  id,
+  back,
+  jump,
+  select,
+}: Props & { id: string; back: () => void; select: (id: string) => void }) {
   const [action, act] = useState<Action>()
   const [deleting, setDeleting] = useState(false)
   const query = useQuery({ queryKey: ['discussion', id], queryFn: () => api.discussion(id) })
   const post = query.data
+  const pane = useRef<HTMLDivElement>(null)
+  const unread = state.unread?.find((m) => m.kind === 'discussion' && m.id === id)
+  const ready = (entryId?: string) =>
+    !!entryId &&
+    ((post?.run?.status === 'failed' && post.run.id === entryId) ||
+      !!post?.comments.some((comment) => comment.id === entryId))
+  useVisibleResult(pane, unread, ready(unread?.entryId))
+  useRevealEntry(pane, jump?.id === id ? jump : undefined, ready(jump?.entryId))
   const display = post && displayBrief(post, state.slackRequests)
   const original =
     post &&
@@ -611,19 +534,14 @@ function Detail({ state, dispatch, id, back }: Props & { id: string; back: () =>
   }
   return (
     <>
-      <header className="board-column flex shrink-0 items-center justify-between py-2">
-        <Button
-          variant="ghost"
-          className="-ml-2 rounded-full"
-          aria-label="Back to Board"
-          onClick={back}
-        >
+      <header className="board-column flex shrink-0 items-center justify-between py-1">
+        <Button variant="ghost" className="rounded-lg" aria-label="Back to Board" onClick={back}>
           <ArrowLeft />
           Board
         </Button>
         {post?.body && (
           <Button
-            className="ml-auto mr-2 h-11 rounded-full"
+            className="board-delegate ml-auto mr-2 h-11 rounded-lg"
             disabled={post.running}
             onClick={() => act({ kind: 'delegate' })}
           >
@@ -635,7 +553,7 @@ function Detail({ state, dispatch, id, back }: Props & { id: string; back: () =>
           size="icon"
           variant="ghost"
           aria-label="Delete post"
-          className="-mr-2 text-muted-foreground"
+          className="text-muted-foreground"
           disabled={!post || post.running}
           onClick={() => act({ kind: 'delete' })}
         >
@@ -643,10 +561,17 @@ function Detail({ state, dispatch, id, back }: Props & { id: string; back: () =>
         </Button>
       </header>
       {post && display ? (
-        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
-          <div className="board-column pb-8">
-            <article className="space-y-3 pt-2 pb-4">
-              <Byline at={post.createdAt} fromSlack={post.fromSlack} />
+        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain" ref={pane}>
+          <div className="board-column board-discussion pb-6">
+            <article className="space-y-1.5 pt-2 pb-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <Byline at={post.createdAt} fromSlack={post.fromSlack} />
+                {post.project && (
+                  <span className="rounded-lg bg-[var(--brand-surface)] px-2 py-1 text-xs font-medium text-[var(--brand)]">
+                    {projectNames[post.project]}
+                  </span>
+                )}
+              </div>
               <h1 className="text-2xl leading-tight font-semibold tracking-tight">
                 {display.title}
               </h1>
@@ -680,15 +605,18 @@ function Detail({ state, dispatch, id, back }: Props & { id: string; back: () =>
               </div>
             </article>
             {post.run && (
-              <Progress
-                run={post.run}
-                bots={state.bots}
-                id={post.id}
-                dispatch={dispatch}
-                again={continueRun}
-              />
+              <div className="board-progress">
+                <Progress
+                  run={post.run}
+                  bots={state.bots}
+                  id={post.id}
+                  dispatch={dispatch}
+                  again={continueRun}
+                />
+                <SaveWorkflow state={state} dispatch={dispatch} post={post} />
+              </div>
             )}
-            <h2 className="mt-5 border-t pt-5 pb-1 text-base font-semibold">
+            <h2 className="mt-3 border-t pt-3 text-base font-semibold">
               Comments{' '}
               <span className="ml-1 text-sm font-medium text-muted-foreground">
                 {post.commentCount}
@@ -717,6 +645,15 @@ function Detail({ state, dispatch, id, back }: Props & { id: string; back: () =>
               ownerComment={action.parent}
               dispatch={dispatch}
               close={close}
+            />
+          )}
+          {action?.kind === 'feedback' && (
+            <Delegation
+              state={state}
+              draft={action.draft}
+              dispatch={dispatch}
+              close={close}
+              onStarted={select}
             />
           )}
           {action?.kind === 'reply' && (
@@ -760,14 +697,22 @@ function Detail({ state, dispatch, id, back }: Props & { id: string; back: () =>
   )
 }
 
-export function Board({ state, dispatch }: Props) {
+export function Board({
+  state,
+  dispatch,
+  jump,
+  project,
+  changeProject,
+}: Props & { project: ProjectKey | undefined; changeProject: (key?: ProjectKey) => void }) {
   const [active, select] = useState(() => sessionStorage.getItem('discussion') ?? '')
   const [writing, write] = useState<'post' | 'delegate'>()
   const [order, sort] = useState(orders[0]!)
   const current = state.discussions.find((post) => post.id === active)
   const posts = current
     ? []
-    : state.discussions.map((item) => displayBrief(item, state.slackRequests))
+    : state.discussions
+        .filter((item) => !project || project === discussionProject(item))
+        .map((item) => displayBrief(item, state.slackRequests))
   useEffect(() => {
     if (current) sessionStorage.setItem('discussion', current.id)
     else sessionStorage.removeItem('discussion')
@@ -780,6 +725,8 @@ export function Board({ state, dispatch }: Props) {
       {current ? (
         <Detail
           key={current.id}
+          select={select}
+          jump={jump}
           id={current.id}
           state={state}
           dispatch={dispatch}
@@ -787,7 +734,7 @@ export function Board({ state, dispatch }: Props) {
         />
       ) : (
         <>
-          <header className="board-column board-header flex shrink-0 items-center gap-2 pt-4 pb-3">
+          <header className="board-column board-header flex shrink-0 items-center gap-2 pt-2 pb-1">
             <h1 className="flex items-center gap-2 text-2xl font-semibold tracking-tight">
               Board <LockKeyhole aria-label="Private" className="size-4 text-muted-foreground" />
             </h1>
@@ -804,9 +751,36 @@ export function Board({ state, dispatch }: Props) {
               Delegate
             </Button>
           </header>
-          {!state.discussions.length ? (
-            <div className="flex min-h-0 flex-1 flex-col items-center justify-center overflow-y-auto px-6 pb-10 text-center">
-              <div className="mb-4 flex items-center -space-x-2" aria-hidden="true">
+          <div className="board-column board-scope">
+            {posts.length > 0 && (
+              <div className="board-sort flex shrink-0 gap-1" role="group" aria-label="Sort posts">
+                {orders.map((item) => (
+                  <button
+                    key={item.label}
+                    className="flex h-11 min-w-0 items-center justify-center gap-1.5 border-b-2 border-transparent px-3 text-sm font-medium text-muted-foreground hover:text-foreground aria-pressed:border-foreground aria-pressed:text-foreground"
+                    aria-pressed={item === order}
+                    onClick={() => sort(item)}
+                  >
+                    <item.icon className="size-4" />
+                    {item.label}
+                  </button>
+                ))}
+              </div>
+            )}
+            {state.projects && (
+              <>
+                <ProjectFilter
+                  value={project}
+                  change={changeProject}
+                  label="Filter Board by project"
+                />
+                {project && <span>New posts will open in {projectNames[project]}.</span>}
+              </>
+            )}
+          </div>
+          {!posts.length ? (
+            <div className="board-column flex min-h-0 flex-col items-center overflow-y-auto px-3 py-8 text-center">
+              <div className="mb-2 flex items-center -space-x-2" aria-hidden="true">
                 <Person id="planner" name="Planner" size="size-10" />
                 <Person id="reviewer" name="Reviewer" size="size-14" />
                 <Person name="Builder" size="size-10" />
@@ -825,30 +799,18 @@ export function Board({ state, dispatch }: Props) {
               </Button>
             </div>
           ) : (
-            <>
-              <div
-                className="board-column flex shrink-0 gap-1 border-b"
-                role="group"
-                aria-label="Sort posts"
-              >
-                {orders.map((item) => (
-                  <button
-                    key={item.label}
-                    className="flex h-11 min-w-0 items-center justify-center gap-1.5 border-b-2 border-transparent px-3 text-sm font-medium text-muted-foreground hover:text-foreground aria-pressed:border-foreground aria-pressed:text-foreground"
-                    aria-pressed={item === order}
-                    onClick={() => sort(item)}
-                  >
-                    <item.icon className="size-4" />
-                    {item.label}
-                  </button>
-                ))}
-              </div>
-              <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
-                <div className="board-column divide-y pb-8">
-                  {posts.toSorted(order.compare).map((post) => (
-                    <article key={post.id} className="py-5" aria-label={post.title}>
-                      <div className="mb-2 flex items-center justify-between gap-2">
+            <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
+              <div className="board-column divide-y pb-6">
+                {posts.toSorted(order.compare).map((post) => (
+                  <article key={post.id} className="board-row" aria-label={post.title}>
+                    <div className="min-w-0">
+                      <div className="mb-1 flex flex-wrap items-center gap-x-3 gap-y-1">
                         <Byline at={post.createdAt} fromSlack={post.fromSlack} />
+                        {discussionProject(post) && (
+                          <span className="text-xs text-[var(--brand)]">
+                            {projectNames[discussionProject(post)!]}
+                          </span>
+                        )}
                         {post.running && (
                           <span className="flex items-center gap-1.5 text-xs font-medium text-indigo-700 dark:text-indigo-300">
                             <LoaderCircle className="size-3.5 animate-spin" />
@@ -858,39 +820,47 @@ export function Board({ state, dispatch }: Props) {
                       </div>
                       <h2>
                         <button
-                          className="block w-full text-left text-lg leading-snug font-semibold tracking-tight hover:underline"
+                          aria-label={post.title}
+                          className="group flex min-h-11 w-full flex-col justify-center gap-0.5 text-left"
                           onClick={() => select(post.id)}
                         >
-                          {post.title}
+                          <span className="text-base leading-snug font-semibold tracking-tight group-hover:underline">
+                            {post.title}
+                          </span>
+                          {!(post.fromSlack && post.preview === post.title) && (
+                            <span className="line-clamp-2 text-sm text-muted-foreground">
+                              {post.preview}
+                            </span>
+                          )}
                         </button>
                       </h2>
-                      {!(post.fromSlack && post.preview === post.title) && (
-                        <p className="mt-1 line-clamp-3 text-[15px] leading-relaxed text-muted-foreground">
-                          {post.preview}
-                        </p>
-                      )}
-                      <div className="board-actions mt-3">
-                        <Votes post={post} dispatch={dispatch} />
-                        <Button variant="secondary" onClick={() => select(post.id)}>
-                          <MessageCircle />
-                          {post.commentCount} {post.commentCount === 1 ? 'comment' : 'comments'}
-                        </Button>
-                      </div>
-                    </article>
-                  ))}
-                </div>
+                    </div>
+                    <div className="board-actions">
+                      <Votes post={post} dispatch={dispatch} />
+                      <Button variant="secondary" onClick={() => select(post.id)}>
+                        <MessageCircle />
+                        {post.commentCount} {post.commentCount === 1 ? 'comment' : 'comments'}
+                      </Button>
+                    </div>
+                  </article>
+                ))}
               </div>
-            </>
+            </div>
           )}
           {writing === 'post' && (
-            <Write dispatch={dispatch} close={() => write(undefined)} created={select} />
+            <Write
+              project={project}
+              dispatch={dispatch}
+              close={() => write(undefined)}
+              created={select}
+            />
           )}
           {writing === 'delegate' && (
             <Delegation
               state={state}
               dispatch={dispatch}
               close={() => write(undefined)}
-              draft={{ title: '', body: '' }}
+              draft={{ title: '', body: '', project }}
               onStarted={select}
             />
           )}

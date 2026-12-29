@@ -21,7 +21,7 @@ function WhoHasAccess({ entry, state }: { entry: ToolAccess; state: Workspace })
   return (
     <div className="border-b last:border-b-0">
       <button
-        className="flex min-h-12 w-full items-center gap-2 rounded-xl px-1.5 py-2 text-left hover:bg-secondary"
+        className="flex min-h-11 w-full items-center gap-2 rounded-lg px-1.5 py-1.5 text-left hover:bg-secondary"
         aria-label={'Who can use ' + label}
         aria-expanded={expanded}
         onClick={() => toggle(!expanded)}
@@ -160,10 +160,21 @@ export function WorkspaceTools({
     ),
   )
   return (
-    <div className="@container min-h-0 flex-1 overflow-y-auto overscroll-contain">
-      <div className="mx-auto max-w-2xl px-4 pb-6">
-        <div className="mb-2 flex min-h-11 items-center justify-between">
-          <h1 className="text-2xl font-semibold tracking-[-.04em]">Tools</h1>
+    <div className="workspace-page tools-page @container">
+      <div className="page-content">
+        <div className="page-heading">
+          <h1>Tools</h1>
+          <label className="tool-search relative">
+            <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" />
+            <input
+              aria-label="Find tools or agents"
+              className="field h-11 pl-9"
+              type="search"
+              placeholder="Find tools or agents"
+              value={search}
+              onChange={(e) => filter(e.target.value)}
+            />
+          </label>
           {settings && (
             <Button
               variant="ghost"
@@ -175,49 +186,38 @@ export function WorkspaceTools({
             </Button>
           )}
         </div>
-        <label className="relative mb-3 block">
-          <Search className="pointer-events-none absolute top-3.5 left-3.5 size-4 text-muted-foreground" />
-          <input
-            aria-label="Find tools or agents"
-            className="field h-11 pl-10"
-            type="search"
-            placeholder="Find tools or agents"
-            value={search}
-            onChange={(e) => filter(e.target.value)}
-          />
-        </label>
-        {!!shortcuts.length && (
-          <nav aria-label="Workspace tools" className="grid items-stretch gap-x-3 @lg:grid-cols-2">
-            {shortcuts.map(({ label, icon: Icon, detail, color, action }) => (
-              <button
-                key={label}
-                className="flex min-w-0 items-center gap-2.5 rounded-xl px-1 py-2 text-left hover:bg-secondary"
-                aria-label={label}
-                onClick={action}
-              >
-                <span className={cn('grid size-9 shrink-0 place-items-center rounded-xl', color)}>
-                  <Icon className="size-[19px]" />
-                </span>
-                <span className="min-w-0 flex-1">
-                  <span className="block text-sm font-semibold">{label}</span>
-                  <span className="block text-xs text-muted-foreground">{detail}</span>
-                </span>
-                <ChevronRight className="size-4 shrink-0 text-muted-foreground" />
-              </button>
-            ))}
-          </nav>
-        )}
-        {!!access.length && (
-          <section className="mt-3 border-t pt-4" aria-label="Agent tool access">
-            <h2 className="px-1.5 font-semibold tracking-tight">Agent access</h2>
-            <p className="mb-2 px-1.5 text-[13px] text-muted-foreground">
-              Choose a tool to see its agents and limits.
-            </p>
-            {access.map((entry) => (
-              <WhoHasAccess state={state} key={entry.id} entry={entry} />
-            ))}
-          </section>
-        )}
+        <div className="tools-directory">
+          {!!shortcuts.length && (
+            <nav aria-label="Workspace tools">
+              <h2>Shortcuts</h2>
+              {shortcuts.map(({ label, icon: Icon, detail, color, action }) => (
+                <button
+                  key={label}
+                  className="flex min-w-0 items-center gap-2.5 px-1.5 py-2 text-left hover:bg-secondary"
+                  aria-label={label}
+                  onClick={action}
+                >
+                  <span className={cn('grid size-8 shrink-0 place-items-center rounded-lg', color)}>
+                    <Icon className="size-[19px]" />
+                  </span>
+                  <span className="min-w-0 flex-1">
+                    <span className="block text-sm font-medium">{label}</span>
+                    <span className="block text-xs text-muted-foreground">{detail}</span>
+                  </span>
+                  <ChevronRight className="size-4 shrink-0 text-muted-foreground" />
+                </button>
+              ))}
+            </nav>
+          )}
+          {!!access.length && (
+            <section aria-label="Agent tool access">
+              <h2>Agent access</h2>
+              {access.map((entry) => (
+                <WhoHasAccess state={state} key={entry.id} entry={entry} />
+              ))}
+            </section>
+          )}
+        </div>
         {!access.length && !shortcuts.length && (
           <p role="status" className="py-5 text-center text-sm text-muted-foreground">
             No matching tools or agents.

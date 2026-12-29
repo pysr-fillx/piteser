@@ -4,7 +4,7 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { z } from 'zod'
-import type { Workspace } from '@piteser/core'
+import { projectCheck, type ProjectCheck, type Workspace } from '@piteser/core'
 import { loadWorkspaces } from './patch-workspaces.ts'
 import { isolatedCheck } from './isolated-check.ts'
 import type { PatchTools } from './prepare-patch.ts'
@@ -20,7 +20,13 @@ export type SpecialistContext = {
   scopes: NonNullable<Workspace['specialistScopes']>
   patch?: PatchTools
   forReply?: (botId: string, text: string, signal: AbortSignal) => Promise<SearchResult | undefined>
-  read: (botId: string, text: string, signal: AbortSignal, allowAws?: boolean) => Promise<string>
+  read: (
+    botId: string,
+    text: string,
+    signal: AbortSignal,
+    allowAws?: boolean,
+    record?: (check: ProjectCheck) => void,
+  ) => Promise<string>
 }
 
 const account = z.strictObject({
@@ -160,7 +166,7 @@ export function specialistContext(directory: string, aws: AwsCommand = cli): Spe
       if (!primary?.length) return
       return searchProjects(text, primary, signal, 'specialist')
     },
-    async read(botId, text, signal, allowAws = true) {
+    async read(botId, text, signal, allowAws = true, record) {
       signal.throwIfAborted()
       const scope = access.get(botId)
       if (!scope) return ''
@@ -174,6 +180,29 @@ export function specialistContext(directory: string, aws: AwsCommand = cli): Spe
         : undefined
       signal.throwIfAborted()
       const observations = typeof git === 'string' ? undefined : workspaces.observations(git)
+      if (record) {
+        const result = typeof git === 'string' ? undefined : git
+        const proof = projectCheck.safeParse({
+          checked: result?.checked ?? 0,
+          unavailable: result?.unavailable ?? 0,
+          snapshots:
+            result?.overview?.map(({ repo, sha, reviewed, sample }) => ({
+              repo,
+              sha,
+              reviewed,
+              sample,
+              matches: result.hits.filter((hit) => hit.repo === repo && hit.sha === sha).length,
+            })) ?? [],
+          observations: observations?.length ?? 0,
+          cloud:
+            typeof cloud === 'object'
+              ? cloud
+              : !allowAws || !scope.aws || !cloud
+                ? 'skipped'
+                : 'unavailable',
+        })
+        if (proof.success) record(proof.data)
+      }
       return JSON.stringify({ git, observations, aws: cloud })
     },
   }

@@ -563,3 +563,24 @@ test('owner DMs can pause learning across transports and inspect or forget a lea
   assert.equal(agent.store.list('memory').length, 1)
   assert.ok(calls.every((c) => c.history.every((h) => !h.reply.includes('Saved to memory'))))
 })
+
+test('channel task lists identify blockers but only the paired client edits links', async (t) => {
+  const { agent, send, calls } = fixture()
+  t.after(() => agent.close())
+  await send('task Check dates')
+  const parent = agent.store.list('task')[0]!
+  await agent.dispatch(
+    'new',
+    { type: 'task.create', title: 'Review dates', botId: 'planner', dependsOn: [parent.id] },
+    'web',
+    'phone',
+  )
+  const child = agent.store.list('task').find((task) => task.title === 'Review dates')!
+  assert.match((await send('tasks'))!, /Review dates · Planner · blocked/)
+  assert.match((await send('work ' + child.id))!, /Complete all dependencies/)
+  await send('done ' + parent.id)
+  assert.equal(calls.length, 0)
+  assert.match((await send('tasks'))!, /Review dates · Planner · open/)
+  assert.match((await send('work ' + child.id))!, /cod reply/)
+  assert.equal(calls.length, 1)
+})

@@ -47,14 +47,19 @@ export async function decide(
   requestId: string,
   id: string,
   accept: boolean,
+  decidedVia: Source,
   signal: AbortSignal,
   delegate: (record: Approval) => string | Promise<string>,
 ) {
-  const record = store.read('approval', id)
-  if (!record || record.status !== 'pending')
+  const pending = store.read('approval', id)
+  if (!pending || pending.status !== 'pending')
     throw new AgentError('This request is no longer pending.', 409)
+  const record = { ...pending, decidedVia, decidedAt: Date.now() }
   if (!accept) {
-    store.commit(requestId, { type: 'approval.denied', approval: { ...record, status: 'denied' } })
+    store.commit(requestId, {
+      type: 'approval.denied',
+      approval: { ...record, status: 'denied', finishedAt: record.decidedAt },
+    })
     return 'Request denied.'
   }
   const value = record.action
@@ -72,6 +77,7 @@ export async function decide(
             type: 'task.created',
             task: {
               ...created,
+              ...(record.project ? { project: record.project } : {}),
               title: value.title,
               done: false,
               botId: 'piteser',
@@ -79,6 +85,8 @@ export async function decide(
             },
           }
         : { type: 'memory.saved', memory: { ...created, text: value.text } }
+    completed.finishedAt = created.createdAt
+    if (value.kind === 'task') completed.taskId = created.id
     store.commit(requestId, accepted, change, { type: 'action.completed', approval: completed })
     return 'Approved. ' + describeAction(value)
   }
@@ -89,9 +97,13 @@ export async function decide(
     completed.results = await services.lookup(value.service, value.query, signal)
   } catch {
     const error = 'Search failed. Check the connection and submit a new request.'
-    store.commit(null, { type: 'action.failed', approval: { ...record, status: 'failed', error } })
+    store.commit(null, {
+      type: 'action.failed',
+      approval: { ...record, status: 'failed', error, finishedAt: Date.now() },
+    })
     return error
   }
+  completed.finishedAt = Date.now()
   store.commit(null, { type: 'action.completed', approval: completed })
   return (
     completed.results

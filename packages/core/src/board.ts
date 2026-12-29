@@ -1,6 +1,9 @@
 import { z } from 'zod'
+import { patchNote, patchNoteCommands, patchFeedback } from './patch-notes.ts'
+import { projectCheck } from './board-evidence.ts'
 import { attachmentIds, attachments } from './attachments.ts'
 import { bot, id, model } from './contracts.ts'
+import { projectKey, teamProject } from './projects.ts'
 import { slackVerification } from './slack-verification.ts'
 
 const text = (limit: number) => z.string().trim().min(1).max(limit)
@@ -78,6 +81,17 @@ export const patchWorkspace = z.strictObject({
     .max(32),
 })
 export type PatchWorkspace = z.infer<typeof patchWorkspace>
+const patchResult = z.object({
+  status: z.enum(['passed', 'failed', 'unavailable']),
+  passed: z.int().nonnegative().optional(),
+  failed: z.int().nonnegative().optional(),
+})
+const patchCheck = patchWorkspace.pick({ repo: true, sha: true }).extend({
+  baseline: patchResult,
+  draft: patchResult,
+  reduced: z.boolean(),
+  attempt: z.int().positive(),
+})
 const delegation = z.object({
   specialists: z
     .array(bot)
@@ -97,6 +111,17 @@ export const boardComment = z
     body: commentBody,
     takeaway: text(takeawayLimit).optional(),
     patch: z.string().min(1).max(64000).optional(),
+    patchCheck: patchCheck.optional(),
+    patchSource: patchWorkspace
+      .pick({ repo: true, sha: true })
+      .extend({
+        engineer: id,
+        baseline: patchResult.optional(),
+      })
+      .optional(),
+    patchNotes: z.array(patchNote).max(100).optional(),
+    projectChecks: z.array(projectCheck).max(2).optional(),
+    projectRead: z.enum(['skipped', 'unreported', 'checked']).optional(),
     handoff: text(1200).optional(),
     attachments: attachments.optional(),
     createdAt: z.number(),
@@ -121,6 +146,30 @@ export const discussionRun = z.object({
 })
 export const discussionSummary = z.object({
   id,
+  project: projectKey.optional(),
+  // A paired project view can jump to the proof without loading the post.
+  // Sender, destination and permalink stay in the full Board comment.
+  lastDelivery: z
+    .object({
+      entryId: id,
+      project: projectKey,
+      date: z.iso.date(),
+      checkedAt: z.number(),
+    })
+    .optional(),
+  assignment: z
+    .object({
+      id,
+      project: projectKey.optional(),
+      historical: z.literal(true).optional(),
+      completed: progress.optional(),
+      total: progress.optional(),
+      status: discussionRun.shape.status,
+      updatedAt: z.number(),
+    })
+    .optional(),
+  workflowId: id.optional(),
+  workflowVersion: id.optional(),
   fromSlack: z.literal(true).optional(),
   title,
   preview: z.string().max(180),
@@ -139,9 +188,11 @@ export const discussion = discussionSummary
   })
   .refine((value) => value.body || value.attachments, 'Write a post or attach a file.')
 export const discussionCommand = z.discriminatedUnion('type', [
+  ...patchNoteCommands,
   z
     .object({
       type: z.literal('discussion.create'),
+      project: projectKey.optional(),
       id,
       title,
       body,
@@ -167,10 +218,11 @@ export const discussionCommand = z.discriminatedUnion('type', [
   }),
   z.strictObject({
     type: z.literal('discussion.delegate'),
+    feedback: patchFeedback.optional(),
     id,
     ...delegation.shape,
     ownerCommentId: id.optional(),
-    create: z.strictObject({ title, body: text(12000) }).optional(),
+    create: z.strictObject({ title, body: text(12000), project: projectKey.optional() }).optional(),
     reviewedBrief: z.strictObject({ title, body: text(12000) }).optional(),
   }),
   z.object({ type: z.literal('discussion.stop'), id }),
@@ -182,5 +234,31 @@ export type Participant = z.infer<typeof participant>
 export type BoardComment = z.infer<typeof boardComment>
 export type DiscussionRun = z.infer<typeof discussionRun>
 export type DiscussionSummary = z.infer<typeof discussionSummary>
+
+// A comment invitation replaces the current discussion run. Keep the last
+// delegation's identity for its own review and look up reports by that ID.
+// No roles, model prompts or error content are copied into the summary.
+export function latestAssignment(post: Discussion): DiscussionSummary['assignment'] {
+  const { run, assignment } = post
+  if (!run?.delegation) return assignment
+  if (
+    assignment?.id === run.id &&
+    assignment.status === run.status &&
+    assignment.completed === run.completed &&
+    assignment.total === run.total
+  )
+    return assignment
+  return {
+    id: run.id,
+    status: run.status,
+    // Completed delegations in pre-upgrade records have no assignment.
+    // Preserve that distinction even after a later vote or guest reply.
+    ...(!assignment && run.status === 'completed' ? { historical: true as const } : {}),
+    completed: run.completed,
+    total: run.total,
+    updatedAt: post.updatedAt,
+    project: post.project ?? teamProject(run.delegation.specialists.map((bot) => bot.id)),
+  }
+}
 export type Discussion = z.infer<typeof discussion>
 export type DiscussionCommand = z.infer<typeof discussionCommand>

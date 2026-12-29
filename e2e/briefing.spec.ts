@@ -43,10 +43,10 @@ test('one request becomes a report and moves to Handled only after owner sign-of
 }) => {
   await field(page).fill('Ask Planner to draft a plan')
   await button(page, 'Send message').click()
-  await expect(button(page, 'Allow once')).toBeVisible()
+  await expect(button(page, 'Delegate once')).toBeVisible()
   await button(page, 'Inbox').click()
   await expect(page.getByRole('article')).toContainText('Delegate to Planner?')
-  await expect(button(page, 'Allow once')).toHaveCount(0)
+  await expect(button(page, 'Delegate once')).toHaveCount(0)
   await button(page, 'Review request').click()
   const dialog = page.getByRole('dialog')
   await expect(dialog).toContainText('Planner’s role')
@@ -55,7 +55,7 @@ test('one request becomes a report and moves to Handled only after owner sign-of
   expect(before.tasks).toHaveLength(0)
   expect(before.approvals[0]?.status).toBe('pending')
   const accepted = page.waitForRequest(app.origin + '/api/commands')
-  await button(page, 'Allow once').click()
+  await button(page, 'Delegate once').click()
   expect((await accepted).postDataJSON().command).toEqual({
     type: 'approval.decide',
     id: before.approvals[0]?.id,
@@ -126,6 +126,12 @@ test('Discuss stages a private question and does not approve or send it', async 
   await expect(button(page, 'Inbox')).toContainText('3')
   await expect(page.getByRole('article')).toHaveCount(1)
   await expect(page.getByRole('article')).toContainText('Release blockers')
+  const next = page.getByRole('button', { name: /Launch checklist/ })
+  await expect(next).toBeInViewport()
+  await next.click()
+  await expect(page.getByRole('dialog')).toContainText('Launch checklist')
+  await button(page, 'Close').click()
+  await expect(button(page, 'Inbox')).toContainText('3')
   await button(page, 'Inbox').click()
   await expect(page.getByRole('article')).toHaveCount(3)
   const request = page.getByRole('article').filter({ hasText: 'First batch' })
@@ -142,4 +148,77 @@ test('Discuss stages a private question and does not approve or send it', async 
   const after = await state(page, app)
   expect(after.threads).toEqual([])
   expect(after.approvals.map((record) => record.status)).toEqual(['pending', 'pending', 'pending'])
+})
+
+test('Home lets the owner check an open task and continue a brief without losing a draft', async ({
+  page,
+  app,
+}) => {
+  await field(page).fill('Keep this note private')
+  await field(page).blur()
+  await command(page, app, { type: 'task.create', title: 'Find release owner' })
+  const home = page.getByRole('region', { name: 'Private briefing' })
+  const task = home.getByRole('button', { name: /Find release owner/ })
+  await expect(task).toBeInViewport()
+  await expect(home.getByRole('article')).toHaveCount(0)
+  await task.click()
+  await expect(button(page, 'Complete Find release owner')).toBeVisible()
+  await button(page, 'Close').click()
+  await command(page, app, {
+    type: 'workflow.create',
+    definition: {
+      title: 'Release status',
+      brief: 'Check the release notes.',
+      finish: 'List any blockers.',
+      inputs: ['Which release?'],
+      specialistIds: ['planner'],
+    },
+  })
+  const job = (await state(page, app)).workflows!.find((item) => item.title === 'Release status')!
+  await command(page, app, {
+    type: 'workflow.prepare',
+    id: job.id,
+    expected: job.version,
+    answers: [''],
+  })
+  const question = home.getByRole('button', { name: /Release status.*Which release/ })
+  await expect(question).toBeInViewport()
+  await expect(task).toBeInViewport()
+  await expect(field(page)).toBeInViewport()
+  await question.click()
+  await page.getByLabel('Which release?').fill('1.2')
+  await button(page, 'Review brief and team').click()
+  await expect(page.getByRole('dialog')).toContainText('1.2')
+  await button(page, 'Close').click()
+  await expect(field(page)).toHaveValue('Keep this note private')
+  const after = await state(page, app)
+  expect(after.discussions).toHaveLength(0)
+  expect(after.tasks).toMatchObject([{ done: false }])
+  expect(after.questions).toMatchObject([{ answers: ['1.2'] }])
+})
+
+test('snoozing a decision updates the badge and restoring it preserves the original approval', async ({
+  page,
+  app,
+}) => {
+  await command(page, app, { type: 'lookup.request', service: 'github', query: 'is:open review' })
+  const original = (await state(page, app)).approvals[0]!
+  await button(page, 'Inbox').click()
+  await button(page, 'Snooze').click()
+  await page.getByRole('menuitem', { name: 'In one hour' }).click()
+  await expect(button(page, 'Snoozed')).toContainText('1')
+  await expect(button(page, 'Review request')).toHaveCount(0)
+  await button(page, 'Close inbox').click()
+  await expect(button(page, 'Inbox')).not.toContainText('1')
+  await button(page, 'Inbox').click()
+  await button(page, 'Snoozed').click()
+  await button(page, 'Restore').click()
+  await expect(button(page, 'Restore')).toHaveCount(0)
+  await button(page, 'Close').click()
+  await button(page, 'Review request').click()
+  await expect(page.getByRole('dialog')).toContainText('is:open review')
+  expect((await state(page, app)).approvals).toEqual([original])
+  await button(page, 'Search GitHub').click()
+  await expect(page.getByRole('dialog')).toContainText('Approved via paired app')
+  await expect(page.getByRole('dialog')).toContainText(original.id.slice(0, 8))
 })

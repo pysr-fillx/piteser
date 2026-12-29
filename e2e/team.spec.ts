@@ -258,7 +258,7 @@ test('an approval shows the receiving bot and role, dispatches only after confir
   const ask = async () => {
     await input(page, 'Piteser').fill('Ask Planner to draft a plan')
     await button(page, 'Send message').click()
-    await expect(button(page, 'Allow once')).toBeVisible()
+    await expect(button(page, 'Delegate once')).toBeVisible()
   }
   await ask()
   await expect(page.getByText('Planner’s role')).toBeVisible()
@@ -282,14 +282,14 @@ test('an approval shows the receiving bot and role, dispatches only after confir
     },
   })
   expect(updated.ok()).toBe(true)
-  await expect(button(page, 'Allow once')).toBeDisabled()
+  await expect(button(page, 'Delegate once')).toBeDisabled()
   await expect(page.getByText('This bot changed or was removed.', { exact: false })).toBeVisible()
   await button(page, 'Deny').click()
   await expect(page.getByText('denied', { exact: true })).toBeVisible()
   expect(await tasks()).toEqual([])
   await ask()
   const accepted = page.waitForRequest(app.origin + '/api/commands')
-  await button(page, 'Allow once').click()
+  await button(page, 'Delegate once').click()
   expect((await accepted).postDataJSON().command).toMatchObject({
     type: 'approval.decide',
     approve: true,
@@ -358,4 +358,46 @@ test('a server rollback pauses sending and keeps the specialist draft until a su
   await recover()
   await expect(input(page, 'Reviewer')).toBeVisible()
   expect(sends).toEqual(['reviewer'])
+})
+
+test('dependency blockers guide the owner to the right task and wait for an explicit start', async ({
+  page,
+  app,
+}) => {
+  await pair(page, app, 360, 760)
+  await button(page, 'Tools').click()
+  await button(page, 'Tasks').click()
+  const title = page.getByPlaceholder('Add a task')
+  await title.fill('Check dates')
+  await button(page, 'Add').click()
+  await expect(button(page, 'Complete Check dates')).toBeVisible()
+  await title.fill('Make plan')
+  await page.getByLabel('Assign new task').selectOption('planner')
+  await page.getByText('New task dependencies', { exact: true }).click()
+  await page.getByRole('checkbox', { name: 'Check dates' }).check()
+  await expect(button(page, 'Add and run')).toBeDisabled()
+  await button(page, 'Add').click()
+  const child = page.getByRole('region', { name: 'Make plan', exact: true })
+  await expect(child).toContainText('Blocked')
+  await expect(child.getByRole('button', { name: 'Run', exact: true })).toBeDisabled()
+  await expect(button(page, 'Complete Make plan')).toBeDisabled()
+  await expect(button(page, 'Remove Check dates')).toBeDisabled()
+  await button(page, 'Blocked 1').click()
+  await child.getByRole('button', { name: 'Check dates', exact: true }).click()
+  await expect(button(page, 'Complete Make plan')).toHaveCount(0)
+  await button(page, 'Complete Check dates').click()
+  await expect(button(page, 'Reopen Check dates')).toBeEnabled()
+  await button(page, 'All tasks').click()
+  await button(page, 'Ready 1').click()
+  await expect(child).toContainText('Ready')
+  await expect(button(page, 'Run')).toBeEnabled()
+  await expect(child).not.toContainText('Working')
+  await button(page, 'Run').click()
+  await expect(child).toContainText('Report ready')
+  await child.getByRole('button', { name: 'Dependencies', exact: true }).click()
+  await child.getByRole('checkbox', { name: 'Check dates' }).uncheck()
+  await button(page, 'Save dependencies').click()
+  await expect(child).toContainText('Previous runs (1)')
+  await button(page, 'All 2').click()
+  await expect(button(page, 'Remove Check dates')).toBeEnabled()
 })

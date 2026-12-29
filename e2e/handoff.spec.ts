@@ -87,19 +87,22 @@ test('a Slack mention becomes an editable team brief without forwarding an unsen
   await expect(findings).toContainText('CashMine Engineer')
   await expect(findings).toContainText('CashMine Maintainer')
   await expect(findings).toContainText('Piteser')
+  await findings.getByText('What was checked', { exact: true }).click()
+  await expect(findings).toContainText('Slack delivery · Skipped')
   await expect(findings).not.toContainText('Private draft for the owner')
   await expect(reply).toHaveValue('Private draft for the owner')
   await reply.fill('')
   await panel.getByRole('button', { name: 'Open on Board' }).click()
   await expect(page.getByText('Find the scheduler in CashMine.', { exact: true })).toBeVisible()
-  await expect(button(page, 'View summary')).toBeVisible()
+  await button(page, 'View summary').click()
+  await expect.poll(() => commands).toEqual(['discussion.delegate', 'result.seen'])
   await expect(page.getByText('Private draft for the owner')).toHaveCount(0)
   await page.goto('about:blank')
   await page.goto(app.origin + '/#brief')
   await card.getByRole('button', { name: 'Review mention' }).click()
   await expect(button(page, 'Open on Board')).toBeVisible()
   await expect(button(page, 'Delegate on Board')).toHaveCount(0)
-  expect(commands).toEqual(['discussion.delegate'])
+  expect(commands).toEqual(['discussion.delegate', 'result.seen'])
 })
 
 test('Slack groups show names and only actionable mentions start private Board work', async ({
@@ -174,7 +177,8 @@ test('Slack groups show names and only actionable mentions start private Board w
   await expect(reply).toHaveValue('')
   await expect(button(page, 'Delegate on Board')).toHaveCount(0)
   await button(page, 'Open on Board').click()
-  await expect(button(page, 'View summary')).toBeVisible()
+  await button(page, 'View summary').click()
+  await expect.poll(() => commands).toEqual(['result.seen'])
   await expect(page.getByText('Slack mention', { exact: true })).toBeVisible()
   await expect(page.getByText(task, { exact: true })).toHaveCount(1)
   const after = await state()
@@ -186,7 +190,7 @@ test('Slack groups show names and only actionable mentions start private Board w
   await expect(
     card.filter({ hasText: task }).getByRole('button', { name: 'Open on Board' }),
   ).toBeVisible()
-  expect(commands).toEqual([])
+  expect(commands).toEqual(['result.seen'])
 })
 
 test('older Slack handoffs render readable names without editing the saved brief', async ({

@@ -131,6 +131,15 @@ test(
       post().comments.map((c) => c.slackVerification),
       [undefined, undefined, proof],
     )
+    const entry = post().comments[2]!
+    const receipt = {
+      entryId: entry.id,
+      project: 'cashmine',
+      date: target.date,
+      checkedAt: entry.createdAt,
+    }
+    assert.deepEqual(store.discussions()[0]?.lastDelivery, receipt)
+    assert.doesNotMatch(JSON.stringify(store.discussions()), /CTARGET|BAPP|slack\.com|1798430100/)
     assert.doesNotMatch(
       JSON.stringify(store.db.prepare('SELECT * FROM events').all()),
       /CTARGET|slack\.com/,
@@ -139,6 +148,7 @@ test(
     await send(delegate)
     await second
     assert.equal(checks, 2)
+    assert.deepEqual(store.discussions()[0]?.lastDelivery, receipt)
     assert.equal(post().comments.length, 6)
     assert.deepEqual(post().comments[2]?.slackVerification, proof)
     assert.deepEqual(post().comments[5]?.slackVerification, { ...target, status: 'no_access' })

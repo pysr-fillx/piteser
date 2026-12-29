@@ -3,6 +3,7 @@ import { ChevronDown, Notebook, Pencil, Search, Trash2 } from 'lucide-react'
 import type { Memory, Workspace } from '@piteser/core'
 import { Button, cn } from '@piteser/ui'
 import { MemoryHistory } from './memory-history.tsx'
+import { MemoryConflicts } from './memory-conflicts.tsx'
 import type { Dispatch } from './tools.tsx'
 
 const source = { web: 'private chat', slack: 'Slack', telegram: 'Telegram' }
@@ -67,10 +68,12 @@ export function Memories({ state, dispatch }: { state: Workspace; dispatch: Disp
             {enabled
               ? 'Piteser learns facts and preferences from your new private messages.'
               : 'Learning is paused. You can still save memories yourself.'}{' '}
-            Replies use relevant details from across all saved memories.
+            Piteser can recall relevant saved notes. Project chats neither use nor update personal
+            memory.
           </p>
         </div>
       )}
+      <MemoryConflicts state={state} dispatch={dispatch} />
       {state.memoryHistory && (
         <MemoryHistory
           key={String(enabled)}

@@ -2,12 +2,18 @@ import { useState } from 'react'
 import { ArrowRight, ChevronDown, GitBranch, Sparkles } from 'lucide-react'
 import {
   botLabel,
+  projectMembers,
+  type ProjectKey,
+  workflowBrief,
+  workflowDiscussionId,
+  type Question,
   specialistProject,
   suggestSpecialists,
   type Bot,
   type BoardComment,
   type Discussion,
   type PatchWorkspace,
+  type PatchFeedback,
   type Workspace,
 } from '@piteser/core'
 import { Button, cn, Panel } from '@piteser/ui'
@@ -23,7 +29,14 @@ type Props = {
   | { post: Discussion; draft?: never; onStarted?: never }
   | {
       post?: never
-      draft: { id?: string; title: string; body: string; specialistIds?: string[] }
+      draft: {
+        id?: string
+        feedback?: PatchFeedback
+        title: string
+        body: string
+        specialistIds?: string[]
+        project?: ProjectKey | undefined
+      }
       onStarted: (id: string) => void
     }
 )
@@ -69,7 +82,10 @@ export function Delegation({
   const [busy, setBusy] = useState(false)
   // A roster change on another device must not silently redirect an open handoff.
   // Submit the reviewed snapshots for verification by the coordinator.
-  const [bots] = useState(state.bots)
+  const project = draft?.project ?? post?.project
+  const [bots] = useState(() =>
+    project ? projectMembers(project, state.bots, state.projects) : state.bots,
+  )
   const [scopes] = useState(state.specialistScopes)
   const coordinator = bots.find((bot) => bot.coordinator)
   const roster = bots.filter((bot) => !bot.coordinator)
@@ -133,12 +149,13 @@ export function Delegation({
     const ok = await dispatch({
       type: 'discussion.delegate',
       id,
+      ...(draft?.feedback ? { feedback: draft.feedback } : {}),
       specialists,
       coordinator,
       ...(ownerComment ? { ownerCommentId: ownerComment.id } : {}),
       ...(workspace ? { workspace } : {}),
       ...(workspace && post ? { reviewedBrief: { title, body } } : {}),
-      ...(post ? {} : { create: { title, body } }),
+      ...(post ? {} : { create: { title, body, ...(project ? { project } : {}) } }),
     })
     if (ok) {
       close()
@@ -151,6 +168,12 @@ export function Delegation({
 
   return (
     <Panel title="Delegate work" close={close}>
+      {draft?.feedback && (
+        <p className="mb-3 text-sm text-muted-foreground">
+          Review the copied comment, file reference and recipients. Starting a new delegation shares
+          the edited brief. Files require a new approval.
+        </p>
+      )}
       {post ? (
         <div className="border-l-2 pl-3">
           <p className="line-clamp-2 font-medium">{title}</p>
@@ -362,6 +385,138 @@ export function Delegation({
           onClick={() => void start()}
         >
           {workspace ? 'Start patch and tests' : 'Start delegation'} <ArrowRight />
+        </Button>
+      </div>
+    </Panel>
+  )
+}
+
+// Workflow selection stays fixed throughout review. A new review is required
+// for a new recipient, model, role, repository set or saved answer.
+export function WorkflowReview({
+  state,
+  dispatch,
+  item,
+  close,
+  edit,
+  onStarted,
+  withdraw,
+}: {
+  state: Workspace
+  dispatch: Dispatch
+  item: Question
+  close: () => void
+  edit: () => void
+  withdraw: () => void
+  onStarted: (id: string) => void
+}) {
+  const [review] = useState(() => ({ item, bots: state.bots, scopes: state.specialistScopes }))
+  const [busy, setBusy] = useState(false)
+  const { workflow: job, answers } = review.item
+  const reviewedBrief = workflowBrief(review.item)
+  const specialists = job.specialistIds.flatMap((id) =>
+    review.bots.filter((b) => b.id === id && !b.coordinator),
+  )
+  const coordinator = review.bots.find((b) => b.coordinator)
+  const team = coordinator ? [...specialists, coordinator] : specialists
+  const repositories = specialists.map((bot) => review.scopes?.[bot.id]?.repos ?? [])
+  const report =
+    job.kind === 'delivery' &&
+    job.reports.find((r) => r.title === answers[0] && '#' + r.channel === answers[1])
+  const invalid =
+    item.version !== review.item.version ||
+    (job.project &&
+      projectMembers(job.project, specialists, state.projects).length !== specialists.length) ||
+    specialists.length !== job.specialistIds.length ||
+    !coordinator ||
+    team.some(
+      (b) =>
+        !available(state, b) ||
+        !state.bots.some(
+          (bot) =>
+            b.id === bot.id &&
+            b.role === bot.role &&
+            b.name === bot.name &&
+            b.model === bot.model &&
+            b.provider === bot.provider,
+        ),
+    )
+
+  async function run() {
+    if (invalid || !coordinator) return
+    setBusy(true)
+    const ok = await dispatch({
+      type: 'workflow.start',
+      id: item.id,
+      expected: review.item.version,
+      reviewedBrief,
+      coordinator,
+      specialists,
+      repositories,
+    })
+    if (ok) {
+      close()
+      onStarted(workflowDiscussionId(item.id))
+    } else setBusy(false)
+  }
+  return (
+    <Panel title="Review private brief" close={close}>
+      <h3 className="font-semibold">{reviewedBrief.title}</h3>
+      <p className="mt-2 text-sm leading-relaxed whitespace-pre-wrap">{reviewedBrief.body}</p>
+      <div className="my-4 divide-y border-y">
+        {team.map((bot, i) => (
+          <details key={bot.id} className="py-2">
+            <summary className="flex min-h-11 cursor-pointer items-center gap-3 text-sm">
+              <BotAvatar id={bot.id} name={bot.name} className="size-8" />
+              <span className="min-w-0 flex-1">
+                <strong>
+                  {bot.coordinator ? 'Summary' : i + 1} · {botLabel(bot)}
+                </strong>
+                <span className="block text-xs text-muted-foreground">{route(state, bot)}</span>
+                {!!repositories[i]?.length && (
+                  <span className="block text-xs text-muted-foreground">
+                    Read-only · {repositories[i]!.join(', ')}
+                  </span>
+                )}
+              </span>
+              <ChevronDown className="size-4" />
+            </summary>
+            <p className="pt-2 text-sm text-muted-foreground">{bot.role}</p>
+          </details>
+        ))}
+      </div>
+      <p className="text-sm leading-relaxed text-muted-foreground">
+        Specialists see this brief, their project evidence and prior reports from their project.
+        Piteser summarizes all reports. No AWS access, patching or sending.
+      </p>
+      {report && (
+        <p className="mt-2 rounded-xl bg-secondary p-3 text-sm">
+          Allow one Slack delivery check for #{report.channel} on {answers[2]} at UTC
+          {report.offsetMinutes >= 0 ? '+' : '−'}
+          {Math.floor(Math.abs(report.offsetMinutes) / 60)}:
+          {String(Math.abs(report.offsetMinutes) % 60).padStart(2, '0')}.
+          {report.period && ' Match the previous Monday–Sunday period.'} Only the result is shared
+          with the team.
+        </p>
+      )}
+      {invalid && (
+        <p role="alert" className="mt-3 text-sm text-destructive">
+          The brief or team changed, or a model is unavailable. Review it again before starting.
+        </p>
+      )}
+      <div className="mt-2 flex flex-wrap justify-between gap-1">
+        {answers.length > 0 && (
+          <Button variant="ghost" disabled={busy} onClick={edit}>
+            Edit answers
+          </Button>
+        )}
+        <Button variant="ghost" disabled={busy} onClick={withdraw}>
+          Withdraw brief
+        </Button>
+      </div>
+      <div className="invite-start sticky bottom-0 bg-background pt-2">
+        <Button size="lg" className="w-full" disabled={busy || invalid} onClick={() => void run()}>
+          {report ? 'Check Slack and start review' : 'Start private delegation'} <ArrowRight />
         </Button>
       </div>
     </Panel>

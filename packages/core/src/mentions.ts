@@ -91,6 +91,7 @@ export type SlackMentionTransport = {
 
 const reply = z.string().trim().min(1).max(slackReplyLimit)
 const version = z.int().positive()
+const observation = z.enum(['found', 'not_found'])
 export function movingFromChatToSlack(text: string) {
   return (
     /\bfrom\s+google\s+chat\b[^.!?\n]{0,100}\bto\s+slack\b/i.test(text) &&
@@ -133,9 +134,22 @@ export const slackRequest = z.strictObject({
   status: z.enum(['pending', 'sending', 'sent', 'dismissed', 'unknown', 'failed']),
   reason: z.string(),
   reply: reply.optional(),
+  // The original send and its provider outcome are immutable during owner review.
+  // Older interrupted attempts retain their text but may lack the approval version.
+  replyVersion: version.optional(),
+  assessment: z
+    .strictObject({
+      observation,
+      version,
+      at: z.int().nonnegative(),
+    })
+    .optional(),
   automatic: z.boolean(),
   // Records the research mode. Only a live grant and the original run can send.
   agentQuestion: z.literal(true).optional(),
+  // A fixed readiness answer follows one specific completed Board run.
+  // An investigation acknowledgment never carries this reference.
+  readinessRunId: id.optional(),
   intent: slackIntent.optional(),
   deciding: z.boolean().optional(),
   suggestion: reply.optional(),
@@ -148,6 +162,16 @@ export type SlackRequest = z.infer<typeof slackRequest> & {
   userLabels?: Record<string, string>
   delegated?: boolean
   boardQueued?: boolean
+}
+
+export function needsSlackCheck(request: SlackRequest) {
+  return request.status === 'unknown' && !request.assessment
+}
+
+// Closing the delivery check lets the owner finish private work independently.
+// Only status === 'sent' represents confirmation from Slack.
+export function slackCheckClosed(request: SlackRequest) {
+  return request.status === 'sent' || (request.status === 'unknown' && !!request.assessment)
 }
 
 // Ignore labels embedded in Slack text. Only the installation's directory
@@ -179,6 +203,15 @@ export const slackCommand = z.discriminatedUnion('type', [
   z.strictObject({ type: z.literal('slack.research'), id, version }),
   z.strictObject({ type: z.literal('slack.resolve'), id, version, runId: id }),
   z.strictObject({ type: z.literal('slack.reply'), id, version, text: reply }),
+  z.strictObject({
+    type: z.literal('slack.assess'),
+    id,
+    version,
+    replyVersion: version.optional(),
+    // Exact evidence, not a new draft. Do not trim or normalize this value.
+    text: z.string().min(1).max(slackReplyLimit),
+    observation,
+  }),
   z.strictObject({ type: z.literal('slack.dismiss'), id, version }),
   z.strictObject({ type: z.literal('slack.allow'), id }),
   z.strictObject({ type: z.literal('slack.revoke'), id }),

@@ -22,16 +22,15 @@ For an installed iPhone app, first open your **HTTPS** site in Safari. Open the 
 
 ## Your private briefing
 
-Piteser opens with a private composer and the first item that needs your attention. Tap **+** to attach files, pick a model or open more tools. Use **Inbox** to review all requests. Its badge counts decisions, and on wide screens the list opens beside your chat.
+Home brings together decisions, unanswered questions, unread results and work in progress. Select a row to review it or start a private chat in the composer. Tap **+** to attach files, pick a model or open more tools. Use the sidebar to switch workspaces and find chats. Open **Settings** for updates and [per-device quiet hours and morning digests](docs/notifications.md).
 
-- **Inbox** brings together Slack mentions, approvals, reports and failed assignments. Tap **Review mention** to see the original request, expand **Agent discussion** for private findings or draft a separate reply. The reports stay private. **Open on Board** opens the full discussion.
-- **Following up** and **Handled** in Inbox show work in progress and recent outcomes. A finished report waits for review until you mark the task done.
-- **Inbox → Channel activity** keeps Slack and Telegram bot exchanges separate from your chats. Filter or search history and use **Discuss privately** to stage an editable excerpt. Sending that draft goes to your selected model. Personal Telegram rooms and individual sends live in **Tools → Telegram · Scribe**.
-
-Open the sidebar to search, pin or rename chats, resume a specialist draft, visit **Board** or change notification and update preferences in **Settings**. Chat titles and pins sync across paired devices. Existing chats and local drafts survive the move from the old navigation.
-
-- **Agents** shows each agent’s avatar, role, model and knowledge. Search by agent, repository or tool, then expand a profile to see configured access and limits.
-- **Tools** collects tasks, memory, approvals, connected apps, files and other workspace actions. Search for a tool to see who can use it and when approval is required. Search for an agent to filter its tools. Browsing either directory grants no access.
+- **Inbox** ranks decisions and shows why each one needs you. Uncertain Slack deliveries stay first. Snooze an ordinary decision, check **Following up** for work in progress or open **Handled** for recent outcomes. **Review mention → Agent discussion** shows private findings. A Slack acknowledgment can leave an investigation waiting for review. [Review work, approvals and receipts](docs/review.md).
+- **Since you left** opens unread answers and Board results on any paired device. Reading a result leaves decisions open. Search the text of private chats from the sidebar, quote a match into the original chat, or queue one editable text follow-up during a reply. [Resume private work](docs/private-chats.md).
+- **Projects** groups the team, chats, tasks, decisions, Board work and reusable briefs for CashMine, FillX, NEP2 and Fanvo. Choose the project before you begin a chat to include its brief and keep personal memory off. [Set up a project](docs/projects.md).
+- **Workflows** lets you save a Board brief, collect answers across devices and review the recipients before starting. **Schedules** can prepare a draft at a local time or after a matching event. Starting the work always takes a separate review. [Create workflows and reminders](docs/workflows.md).
+- **Timeline** shows active runs, available slots, outcomes, model calls and reported usage. Open a run to inspect its source. **Tools → Tasks** lets you link prerequisites and review reports. [Trace runs and inspect private patches](docs/review.md#trace-a-run).
+- **Inbox → Channel activity** keeps Slack and Telegram bot exchanges separate from web chats. Filter or search history and use **Discuss privately** to stage an editable excerpt. Sending the draft shares it with the selected model. Personal Telegram rooms and individual sends live in **Tools → Telegram · Scribe**.
+- **Agents** shows each agent’s role, model and knowledge. **Tools** collects tasks, memory, approvals, connected apps and files. Search either directory to see who can use a tool and when approval is required. Browsing grants no access.
 
 ## Models and replies
 
@@ -64,7 +63,7 @@ In the paired app, open **Board → Delegate**. Write a brief or use **Delegate*
 
 The server adds the three project specialists once and keeps owner edits and deletions across restarts. A user-created bot with the same handle receives no project access. Use **Agents** to check configured repositories and models. See [project access and host checks](docs/project-delegation.md) for setup and limits.
 
-To check an approved Slack report, include the report title, `#channel` and delivery date in a single-project delegation. For example, ask “Did Weekly analytics arrive in #team-reports on 2026-12-28?” Open **View summary** and follow **Verified in #team-reports** to the original post. **Show details** gives the sender and time. See [Slack verification setup](docs/project-delegation.md#verify-slack-delivery) for the optional scopes and approved reports.
+For a configured report, use **Workflows → Weekly delivery check** to pick the report, channel and local date. For a one-off check on Board, include the report title, `#channel` and delivery date in a single-project delegation. For example, ask “Did Weekly analytics arrive in #team-reports on 2026-12-28?” Open **View summary** and follow **Verified in #team-reports** to the original post. **Show details** gives the sender and time. See [Slack verification setup](docs/project-delegation.md#verify-slack-delivery) for the optional scopes and approved reports.
 
 ## Private discussions
 
@@ -74,7 +73,7 @@ In the paired web app, open **Board** and choose **New post**. Add a title and e
 2. Select one to four participants and one or two rounds. **Start discussion** lets them reply in order. Each start allows at most six model calls. With four participants and two rounds, all four speak once and the first two speak again.
 3. You can comment or vote while a reply is in progress. **Stop** keeps completed replies and discards the unfinished one. Each branch supports 64 levels of replies. If a round would exceed that limit, choose an earlier comment or the post. Delete a post while idle to remove its comments and run details.
 
-Devices with notifications enabled receive one generic alert when the exchange completes. Tap it to open **Board**. Individual turns, stopped exchanges and failures stay silent. The alert omits titles, participants, replies and record IDs.
+Outside quiet hours, devices with notifications enabled can receive a generic alert when the exchange completes. Tap it to open the unread result, choose among several results or return to Board if all are read. Individual turns, stopped exchanges and failures stay silent. The alert omits titles, participants, replies and record IDs.
 
 Agent comments show one short sentence. Choose **Show details** to read a longer response, including older reports. Your own comments are shown in full.
 
@@ -100,7 +99,7 @@ Only your configured account can use private DMs and commands. Your own plain `@
 
 1. Invite Piteser to the Slack channel. When a teammate or their agent tags the bot, Slack can deliver an [app_mention event](https://docs.slack.dev/reference/events/app_mention/). This works for new events in the configured workspace. The inbox never backfills old mentions from channel history.
 2. In the paired app, open **Inbox → Review mention**. Check the sender, channel and message. Slack IDs identify the sender and destination when names are unavailable. **Dismiss** closes the request without posting. It remains in **Inbox → Channel activity → Slack**.
-3. To respond, type in **Reply to Slack**, select **Review reply**, verify the channel and exact text, then choose **Send to Slack**. Everyone in that channel can read the reply in the original thread. If delivery is uncertain, check Slack before dismissing. Piteser will not repeat a send it cannot confirm.
+3. To respond, type in **Reply to Slack**, select **Review reply**, verify the channel and exact text, then choose **Send to Slack**. Everyone in that channel can read the reply in the original thread. If delivery is uncertain, inspect the original thread and use [**I checked Slack**](docs/slack-assessments.md) to record what you found. Your observation stays separate from delivery confirmation. Piteser never automatically repeats an uncertain send.
 4. Optional — open **Automatic replies** on a mention to authorize fixed replies to future plain `ping` and `help` checks from that sender in that channel. Review both templates before enabling. The limit is one template attempt per thread, even across agents and restarts. Turn a rule off in **Inbox → Channel activity → Automatic replies**.
 
 Automatic replies start off for teammates and agents. A channel tag never creates a chat, task or memory. Opted-in notifications open the briefing without including the message, sender or channel.
@@ -198,9 +197,9 @@ For a plain-language request such as “Ask Planner to draft a picnic plan”, P
 
 ## Personal memory
 
-Piteser looks for relevant details across **all saved memories** when you chat. A project definition can resurface months later, even if you saved many unrelated notes in the meantime. An in-process index ranks matching words, giving uncommon names more weight. A short follow-up can reuse the previous question’s topic. Up to two short communication preferences can carry across topics. The selected notes fit in 6,000 serialized characters. Matching uses words and may miss synonyms.
+Piteser looks for relevant details across **all saved memories** in personal coordinator chats. Project chats keep personal memory off. A project definition can resurface months later, even if you saved many unrelated notes in the meantime. An in-process index ranks matching words, giving uncommon names more weight. A short follow-up can reuse the previous question’s topic. Up to two short communication preferences can carry across topics. The selected notes fit in 6,000 serialized characters. Matching uses words and may miss synonyms.
 
-**Automatic memory** is enabled by default. Short, clear English and Thai statements such as “Harbor is our app”, “By event I mean an announcement for users” or “I prefer concise replies” can teach Piteser directly. Related statements in one clarification stay together. A new single definition can correct an earlier automatic definition of the same term. Your manually saved or edited notes take priority.
+**Automatic memory** is enabled by default. Short, clear English and Thai statements such as “Harbor is our app”, “By event I mean an announcement for users” or “I prefer concise replies” can teach Piteser directly. Related statements in one clarification stay together. An explicit correction such as “By launch I mean a preview” can update an earlier automatic definition. Piteser flags recognized conflicts with saved definitions or preferences for [owner review](docs/private-chats.md#review-a-memory-change). The existing note stays in use while you decide.
 
 - Automatic learning uses new text you send to Piteser from the paired app, your own Slack DMs or a private Telegram bot chat command such as `ask`. A successful ordinary reply and its learned note are saved together. The rules run locally without another model call or a scan of old chats.
 - Board posts, specialist conversations, other people’s messages, files, bot output and model proposals are excluded. The rules skip mixed requests, marked quotes, and common sensitive or temporary details. They can miss unfamiliar wording or mistake an unmarked paste for your own words. Model-proposed saves still require approval.
@@ -208,7 +207,7 @@ Piteser looks for relevant details across **all saved memories** when you chat. 
 
 ### Review past chats
 
-Open **Tools → Memory → Review past chats** to find facts in older private chats with Piteser in the paired app. The server checks your own completed text messages locally. It leaves Slack, Telegram, Board, specialist chats, files and assistant replies out of the suggestions. Nothing goes to a model during review. After you save a memory, it can be included in future replies just like other saved notes.
+Open **Tools → Memory → Review past chats** to find facts in older private chats with Piteser in the paired app. The server checks your own completed text messages locally. It leaves project chats, Slack, Telegram, Board, specialist chats, files and assistant replies out of the suggestions. Nothing goes to a model during review. After you save a memory, it can be included in future replies just like other saved notes.
 
 Suggestions start selected. Uncheck any you want to skip and save the rest together. **Cancel** leaves the batch unchanged. Saving dismisses unchecked items from that batch. For more than 100 suggestions, review another batch after saving, or clear the selection and use **Skip this batch**. A saved note appears under its original reply without changing the order of your chats.
 

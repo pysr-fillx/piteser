@@ -170,8 +170,8 @@ test('the owner can delegate a misclassified update from Handled without sending
   await expect(page.getByRole('textbox', { name: 'Brief', exact: true })).toHaveValue(text)
   expect(commands).toEqual([])
   await button(page, 'Start delegation').click()
-  await expect(button(page, 'View summary')).toBeVisible()
-  expect(commands).toEqual(['discussion.delegate'])
+  await button(page, 'View summary').click()
+  await expect.poll(() => commands).toEqual(['discussion.delegate', 'result.seen'])
   const current = await state(page, app)
   expect(current.discussions).toHaveLength(1)
   expect(current.slackRequests?.find((request) => request.observed === 'thread')).toMatchObject({

@@ -1,4 +1,4 @@
-import { lazy, Suspense, useState } from 'react'
+import { lazy, Suspense, useMemo, useState } from 'react'
 import {
   CheckCircle2,
   ChevronDown,
@@ -11,6 +11,10 @@ import {
 } from 'lucide-react'
 import {
   botLabel,
+  projectMembers,
+  projectNames,
+  taskGraph,
+  type TaskGraph,
   type Bot,
   type Command,
   type Task,
@@ -20,6 +24,7 @@ import {
 import { Button, cn } from '@piteser/ui'
 import { available, BotAvatar, coordinator, projectAccess, route } from './bots.tsx'
 import type { Dispatch } from './tools.tsx'
+import { DependencyPicker, TaskDependencies } from './task-dependencies.tsx'
 
 const Markdown = lazy(() => import('./markdown.tsx'))
 
@@ -122,12 +127,18 @@ export function TaskItem({
   dispatch,
   task,
   expandReport,
-}: Props & { task: Task; expandReport?: boolean }) {
+  graph = taskGraph(state.tasks),
+  open,
+}: Props & { task: Task; expandReport?: boolean; graph?: TaskGraph; open?: (id: string) => void }) {
   const [busy, setBusy] = useState(false)
   const [removing, remove] = useState(false)
   const { id, title, done, work } = task
   const ownerId = task.botId ?? coordinator
-  const owner = state.bots.find((b) => b.id === ownerId)
+  const bots = task.project ? projectMembers(task.project, state.bots, state.projects) : state.bots
+  const owner = bots.find((b) => b.id === ownerId)
+  const expectedDependencies = task.dependencyVersion ?? 'initial'
+  const blocked = graph.blocked(task)
+  const referenced = !!graph.dependents(task).length
   const locked = work?.status === 'running' || work?.status === 'stopping'
   const specialist = owner && !owner.coordinator
   const ready = owner && available(state, owner)
@@ -139,16 +150,21 @@ export function TaskItem({
   }
   return (
     <section aria-label={title} className="min-w-0 space-y-2 border-t pt-2 pb-4">
+      {task.project && (
+        <p className="pt-1 text-xs font-semibold text-[var(--brand)]">
+          {projectNames[task.project]}
+        </p>
+      )}
       <div className="-mx-2 flex items-center gap-1">
         <Button
           variant="ghost"
           size="icon"
-          disabled={busy || locked}
+          disabled={busy || locked || (done ? !graph.canReopen(task) : blocked)}
           aria-label={(done ? 'Reopen ' : 'Complete ') + title}
-          onClick={() => void act({ type: 'task.set', id, done: !done })}
+          onClick={() => void act({ type: 'task.set', id, done: !done, expectedDependencies })}
         >
           {done ? (
-            <CheckCircle2 className="size-5 text-emerald-600" />
+            <CheckCircle2 className="size-5 text-[var(--positive)]" />
           ) : (
             <Circle className="size-5 text-muted-foreground" />
           )}
@@ -164,7 +180,8 @@ export function TaskItem({
         <Button
           size="icon"
           variant="ghost"
-          disabled={busy || locked}
+          disabled={busy || locked || referenced}
+          title={referenced ? 'Remove this dependency from other tasks first.' : undefined}
           aria-label={'Remove ' + title}
           className="text-muted-foreground"
           onClick={() => remove(!removing)}
@@ -172,6 +189,14 @@ export function TaskItem({
           <Trash2 />
         </Button>
       </div>
+      <TaskDependencies
+        task={task}
+        tasks={state.tasks}
+        graph={graph}
+        disabled={busy}
+        dispatch={dispatch}
+        open={open}
+      />
       {removing && (
         <div className="flex flex-wrap items-center justify-end gap-2 rounded-xl border p-2">
           <p className="mr-auto text-sm">
@@ -182,8 +207,8 @@ export function TaskItem({
           </Button>
           <Button
             variant="destructive"
-            disabled={busy || locked}
-            onClick={() => void act({ type: 'task.delete', id })}
+            disabled={busy || locked || referenced}
+            onClick={() => void act({ type: 'task.delete', id, expectedDependencies })}
           >
             Delete
           </Button>
@@ -191,12 +216,12 @@ export function TaskItem({
       )}
       <div className="flex min-w-0 items-center gap-2">
         <Assignee
-          bots={state.bots}
+          bots={bots}
           id={ownerId}
           removed={task.botName}
           label={'Assign ' + title}
           disabled={done || locked || busy}
-          assign={(botId) => void act({ type: 'task.assign', id, botId })}
+          assign={(botId) => void act({ type: 'task.assign', id, botId, expectedDependencies })}
         />
         {locked ? (
           <Button
@@ -213,9 +238,11 @@ export function TaskItem({
           specialist && (
             <Button
               className="h-11"
-              disabled={busy || !ready}
+              disabled={busy || !ready || blocked}
               variant={work?.report ? 'outline' : 'default'}
-              onClick={() => void act({ type: 'task.run', id, expectedBot: owner })}
+              onClick={() =>
+                void act({ type: 'task.run', id, expectedBot: owner, expectedDependencies })
+              }
             >
               <Play className="size-3.5" />
               {work?.report ? 'Run again' : work?.status === 'failed' ? 'Retry' : 'Run'}
@@ -254,8 +281,8 @@ export function TaskItem({
         <Button
           variant="outline"
           className="h-11 w-full"
-          disabled={busy}
-          onClick={() => void act({ type: 'task.set', id, done: true })}
+          disabled={busy || blocked}
+          onClick={() => void act({ type: 'task.set', id, done: true, expectedDependencies })}
         >
           <CheckCircle2 />
           Mark done
@@ -265,25 +292,73 @@ export function TaskItem({
   )
 }
 
-export function Tasks({ state, dispatch }: Props) {
+export function Tasks({ state, dispatch, taskId }: Props & { taskId?: string | undefined }) {
   const [title, setTitle] = useState('')
+  const [focus, open] = useState(taskId)
+  const [filter, show] = useState<'all' | 'ready' | 'blocked'>('all')
+  const [dependsOn, choose] = useState<string[]>([])
+  const graph = useMemo(() => taskGraph(state.tasks), [state.tasks])
   const [botId, assign] = useState(coordinator)
   const [busy, setBusy] = useState(false)
   const owner = state.bots.find((b) => b.id === botId)
-  const canAdd = owner && title.trim() && !busy
+  const personal = state.tasks.filter((task) => !task.project)
+  const canAdd =
+    owner &&
+    title.trim() &&
+    !busy &&
+    dependsOn.every((id) => personal.some((item) => id === item.id))
   const items = state.tasks.toSorted((a, b) => Number(a.done) - Number(b.done))
+  const visible = items.filter((item) => filter === 'all' || graph.status(item) === filter)
   async function add(run: boolean) {
-    if (!canAdd || !owner) return
+    if (!canAdd || !owner || (run && dependsOn.length)) return
     setBusy(true)
     if (
       await dispatch(
         run
           ? { type: 'task.delegate', title: title.trim(), botId, expectedBot: owner }
-          : { type: 'task.create', title: title.trim(), botId },
+          : {
+              type: 'task.create',
+              title: title.trim(),
+              botId,
+              ...(dependsOn.length ? { dependsOn } : {}),
+            },
       )
-    )
+    ) {
       setTitle('')
+      choose([])
+      show('all')
+    }
     setBusy(false)
+  }
+  if (focus) {
+    const task = items.find((item) => item.id === focus)
+    return (
+      <>
+        <Button
+          className="mb-2 h-11"
+          variant="ghost"
+          onClick={() => {
+            show('all')
+            open(undefined)
+          }}
+        >
+          All tasks
+        </Button>
+        {task ? (
+          <TaskItem
+            key={task.id}
+            state={state}
+            dispatch={dispatch}
+            task={task}
+            graph={graph}
+            open={open}
+            expandReport
+          />
+        ) : (
+          <p role="status">This task is no longer available.</p>
+        )}
+      </>
+    )
   }
   return (
     <>
@@ -303,6 +378,14 @@ export function Tasks({ state, dispatch }: Props) {
           aria-label="Add a task"
           onChange={(event) => setTitle(event.target.value)}
         />
+        {(personal.length > 0 || dependsOn.length > 0) && (
+          <details className="space-y-1">
+            <summary className="cursor-pointer py-2 text-sm text-muted-foreground">
+              New task dependencies{dependsOn.length ? ' (' + dependsOn.length + ')' : ''}
+            </summary>
+            <DependencyPicker items={personal} disabled={busy} ids={dependsOn} choose={choose} />
+          </details>
+        )}
         <div className="flex gap-2">
           <Assignee
             bots={state.bots}
@@ -334,12 +417,17 @@ export function Tasks({ state, dispatch }: Props) {
             <Button
               type="button"
               className="h-11 w-full"
-              disabled={!canAdd || !available(state, owner)}
+              disabled={!canAdd || !available(state, owner) || dependsOn.length > 0}
               onPointerDown={(e) => e.preventDefault()}
               onClick={() => void add(true)}
             >
               <Play /> Add and run
             </Button>
+            {!!dependsOn.length && (
+              <p className="text-xs text-muted-foreground">
+                Add this task first. Run it when its dependencies are complete.
+              </p>
+            )}
           </>
         )}
       </form>
@@ -347,10 +435,37 @@ export function Tasks({ state, dispatch }: Props) {
         The selected model receives the title, role and any matching project evidence. Review the
         report before marking the task done.
       </p>
-      {items.length ? (
-        items.map((task) => (
-          <TaskItem key={task.id} state={state} dispatch={dispatch} task={task} />
+      {items.length > 0 && (
+        <div className="mb-3 flex flex-wrap gap-1" role="group" aria-label="Filter tasks">
+          {(['all', 'ready', 'blocked'] as const).map((key) => (
+            <button
+              type="button"
+              key={key}
+              className="min-h-11 rounded-full px-3 text-xs font-medium text-muted-foreground aria-pressed:bg-[var(--brand-surface)] aria-pressed:text-[var(--brand)]"
+              aria-pressed={filter === key}
+              onClick={() => show(key)}
+            >
+              {{ all: 'All', ready: 'Ready', blocked: 'Blocked' }[key]}{' '}
+              {key === 'all'
+                ? items.length
+                : items.filter((item) => graph.status(item) === key).length}
+            </button>
+          ))}
+        </div>
+      )}
+      {visible.length ? (
+        visible.map((task) => (
+          <TaskItem
+            key={task.id}
+            state={state}
+            dispatch={dispatch}
+            task={task}
+            graph={graph}
+            open={open}
+          />
         ))
+      ) : items.length ? (
+        <p className="py-5 text-center text-sm text-muted-foreground">No {filter} tasks.</p>
       ) : (
         <div className="flex flex-col items-center gap-2 py-9 text-sm text-muted-foreground">
           <ListChecks className="size-7 opacity-60" />

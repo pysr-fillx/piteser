@@ -4,12 +4,16 @@ import {
   boardTakeaway,
   botLabel,
   projectRecipients,
+  projectMembers,
+  runLimit,
+  latestAssignment,
   slackDisplayText,
   slackUserTag,
   suggestSpecialists,
   slackReportPeriod,
   slackVerification,
   specialistProject,
+  workflowDiscussionId,
   type BoardComment,
   type Bot,
   type ChatContext,
@@ -17,12 +21,16 @@ import {
   type DiscussionCommand,
   type DiscussionRun,
   type SlackVerification,
+  type SlackVerificationTarget,
+  type Workflow,
+  type WorkflowCommand,
   type SlackRequest,
 } from '@piteser/core'
 import type { Connectors } from './connectors.ts'
 import type { Models } from './index.ts'
 import type { SpecialistContext } from './specialist-context.ts'
 import { preparePatch, type Report } from './prepare-patch.ts'
+import { checkPatchFeedback, editPatchNote } from './patch-notes.ts'
 import { checkSupport } from './files.ts'
 import { asksForSilence, draftReview, readDraft, researchReply } from './slack-draft.ts'
 import { answerEvidence, publicAnswer, type AnswerEvidence } from './agent-answer.ts'
@@ -35,6 +43,7 @@ type Active = {
   automatic: boolean
   request: (SlackRequest & { ownerId: string }) | undefined
   evidence?: AnswerEvidence
+  workflow?: { questionId: string; target?: SlackVerificationTarget }
   verification?: SlackVerification | undefined
 }
 type Plan = Pick<DiscussionRun, 'participants' | 'rounds' | 'parentId' | 'delegation'>
@@ -42,7 +51,7 @@ type Start = Extract<DiscussionCommand, { type: 'discussion.delegate' | 'discuss
 
 function newPost(
   id: string,
-  { title, body }: Pick<Discussion, 'title' | 'body'>,
+  { title, body, project }: Pick<Discussion, 'title' | 'body' | 'project'>,
   now: number,
   attachments?: Discussion['attachments'],
 ): Discussion {
@@ -50,6 +59,7 @@ function newPost(
     id,
     title,
     body,
+    ...(project ? { project } : {}),
     ...(attachments ? { attachments } : {}),
     preview: (body || attachments?.[0]?.name || '')
       .replace(/\s+/g, ' ')
@@ -218,10 +228,12 @@ export class DiscussionBoard {
     return this.active.size
   }
 
-  private recipient(expected: Bot, coordinator: boolean) {
+  private recipient(expected: Bot, coordinator: boolean, project?: Discussion['project']) {
     const bot = this.store.read('bot', expected.id)
     if (!bot || bot.coordinator !== coordinator || !isDeepStrictEqual(bot, expected))
       throw new AgentError('The team changed. Review the delegation again.', 409)
+    if (project && !projectMembers(project, [bot], this.store.list('project')).length)
+      throw new AgentError('Review this project’s team before delegating.', 409)
     return bot
   }
 
@@ -232,7 +244,7 @@ export class DiscussionBoard {
       return { participants: cmd.participants, parentId: cmd.parentId, rounds: cmd.rounds ?? 1 }
     }
     if (!post.body) throw new AgentError('Add a written brief before delegating.', 422)
-    const specialists = cmd.specialists.map((bot) => this.recipient(bot, false))
+    const specialists = cmd.specialists.map((bot) => this.recipient(bot, false, post.project))
     const coordinator = this.recipient(cmd.coordinator, true)
     const { workspace, ownerCommentId } = cmd
     if (ownerCommentId) {
@@ -279,9 +291,11 @@ export class DiscussionBoard {
   dispatch(key: string, cmd: DiscussionCommand, runningChats: number, session?: string) {
     if (cmd.type === 'discussion.delegate' && !session)
       throw new AgentError('Use your paired app to delegate work.', 403)
+    if (cmd.type === 'discussion.delegate') checkPatchFeedback(this.store, cmd)
     const existing = this.store.read('discussion', cmd.id)
     const now = Date.now()
     if (cmd.type === 'discussion.create') {
+      if (cmd.project && !session) throw new AgentError('Open this project in the paired app.', 403)
       if (existing) throw new AgentError('That discussion already exists.', 409)
       const files = this.store.files.prepare(cmd.attachmentIds, session)
       this.store.commit(key, {
@@ -295,8 +309,13 @@ export class DiscussionBoard {
     if (create && existing) throw new AgentError('That discussion already exists.', 409)
     const post = create ? newPost(cmd.id, create, now) : existing
     if (!post) throw new AgentError('Discussion not found.', 404)
+    if (post.project && !session) throw new AgentError('Open this project in the paired app.', 403)
 
     switch (cmd.type) {
+      case 'discussion.patch_note':
+      case 'discussion.patch_note_remove':
+        if (!session) throw new AgentError('Review this patch in the paired app.', 403)
+        return editPatchNote(this.store, key, post, cmd)
       case 'discussion.comment': {
         checkBranch(post, cmd.parentId, 1)
         const files = this.store.files.prepare(cmd.attachmentIds, session)
@@ -349,6 +368,42 @@ export class DiscussionBoard {
         return 'Discussion stopping.'
       }
     }
+  }
+
+  // Only the workflow service can supply a resolved host target. Never
+  // interpret fields in a reusable brief as approval for a live lookup.
+  fromWorkflow(
+    key: string,
+    cmd: Extract<WorkflowCommand, { type: 'workflow.start' }>,
+    job: Workflow,
+    target: SlackVerificationTarget | undefined,
+    running: number,
+    session: string,
+  ) {
+    const id = workflowDiscussionId(cmd.id)
+    if (this.store.read('discussion', id))
+      throw new AgentError('This brief is already on the Board.', 409)
+    const create = { ...cmd.reviewedBrief, ...(job.project ? { project: job.project } : {}) }
+    const post = {
+      ...newPost(id, create, Date.now()),
+      workflowId: job.id,
+      workflowVersion: job.version,
+    }
+    return this.start(
+      key,
+      post,
+      {
+        type: 'discussion.delegate',
+        id,
+        create,
+        specialists: cmd.specialists,
+        coordinator: cmd.coordinator,
+      },
+      running,
+      session,
+      undefined,
+      { questionId: cmd.id, ...(target ? { target } : {}) },
+    )
   }
 
   // Only the inbox worker can present a durable queue entry. Derive the
@@ -421,13 +476,15 @@ export class DiscussionBoard {
     runningChats: number,
     session?: string,
     mentionId?: string,
+    workflow?: Active['workflow'],
   ) {
     if (post.running || this.active.has(post.id))
       throw new AgentError('This discussion is already running.', 409)
     const plan = this.plan(post, cmd)
     const total = Math.min(6, plan.rounds * plan.participants.length)
     checkBranch(post, plan.parentId, total)
-    if (this.running + runningChats >= 4) throw new AgentError('Too many simultaneous runs.', 429)
+    if (this.running + runningChats >= runLimit)
+      throw new AgentError('Too many simultaneous runs.', 429)
     const providers = this.models.providers()
     const files = selectedFiles(post, plan)
     if (files && !session) throw new AgentError('Use your paired app to share files.', 403)
@@ -446,12 +503,19 @@ export class DiscussionBoard {
       total,
     }
     const facts: DomainEvent[] = []
+    if (workflow) facts.push({ type: 'question.started', id: workflow.questionId })
     if (mentionId) facts.push({ type: 'slack.delegated', id: mentionId })
     if (cmd.type === 'discussion.delegate' && cmd.create)
       facts.push({ type: 'discussion.created', discussion: post })
     facts.push({
       type: 'discussion.started',
-      discussion: { ...post, run, running: true, updatedAt: Date.now() },
+      discussion: {
+        ...post,
+        assignment: latestAssignment(post),
+        run,
+        running: true,
+        updatedAt: Date.now(),
+      },
     })
     this.active.set(post.id, {
       id: run.id,
@@ -463,6 +527,7 @@ export class DiscussionBoard {
         post.fromSlack && plan.delegation && !plan.delegation.workspace
           ? this.store.read('slackRequest', post.id.slice('brief-'.length))
           : undefined,
+      ...(workflow ? { workflow } : {}),
     })
     try {
       this.store.commit(key, ...facts)
@@ -516,12 +581,19 @@ export class DiscussionBoard {
 
   // Only paired delegations can reach this point. Match the original brief
   // against the host policy before seeing a single word of model output.
-  private async verifySlack(post: Discussion, run: DiscussionRun, signal: AbortSignal) {
+  private async verifySlack(
+    post: Discussion,
+    run: DiscussionRun,
+    signal: AbortSignal,
+    workflow?: Active['workflow'],
+  ) {
     const specialists = run.delegation?.specialists
     if (!this.slack || !specialists?.length) return
     const project = specialistProject(specialists[0]!.id)
     if (!project || !specialists.every((bot) => specialistProject(bot.id) === project)) return
-    const target = this.slack.select(project, post.title + '\n' + post.body, post.createdAt)
+    const target = workflow
+      ? workflow.target
+      : this.slack.select(project, post.title + '\n' + post.body, post.createdAt)
     if (!target) return
     try {
       const result = slackVerification.safeParse(await this.slack.verify(target, signal))
@@ -572,7 +644,7 @@ export class DiscussionBoard {
       const { input, parentId, shared } = context(post, run, index, active.automatic)
       const { request } = active
       const gitOnly = request?.status === 'pending' && request.intent === 'investigate'
-      if (gitOnly) input.allowAws = false
+      if (gitOnly || (active.workflow && input.projectQuery)) input.allowAws = false
       const drafting =
         request?.status === 'pending' && researchReply(request) && !asksForSilence(request.text)
       if (drafting) {
@@ -608,7 +680,7 @@ export class DiscussionBoard {
         input.slackBrief = request.intent
       }
       // A bot may have been removed or changed while an earlier specialist worked.
-      if (input.bot) this.recipient(input.bot, input.boardRole === 'coordinator')
+      if (input.bot) this.recipient(input.bot, input.boardRole === 'coordinator', post.project)
       if (
         !active.automatic &&
         !gitOnly &&
@@ -617,9 +689,9 @@ export class DiscussionBoard {
         run.delegation &&
         this.slack
       ) {
-        active.verification = await this.verifySlack(post, run, signal)
+        active.verification = await this.verifySlack(post, run, signal, active.workflow)
         signal.throwIfAborted()
-        this.recipient(input.bot!, false)
+        this.recipient(input.bot!, false, post.project)
       }
       const verification = active.verification
       if (verification) {
@@ -639,6 +711,17 @@ export class DiscussionBoard {
       }
       const files = selectedFiles(post, run)
       if (files) input.attachments = this.store.files.forModel(files, 'discussion', id)
+      const projectChecks: NonNullable<BoardComment['projectChecks']> = []
+      const projectRead = !!(
+        input.projectQuery &&
+        this.projects &&
+        input.bot &&
+        specialistProject(input.bot.id)
+      )
+      if (projectRead)
+        input.recordProjectCheck = (receipt) => {
+          projectChecks.push(receipt)
+        }
       const output = workspace
         ? await preparePatch(workspace, input, this.models, this.projects!.patch!, signal)
         : await this.report(input, signal)
@@ -667,6 +750,16 @@ export class DiscussionBoard {
         id: randomUUID(),
         parentId,
         ...report,
+        ...(input.boardRole === 'specialist'
+          ? {
+              projectRead: projectChecks.length
+                ? ('checked' as const)
+                : projectRead && (!workspace || output.patchSource?.baseline)
+                  ? ('unreported' as const)
+                  : ('skipped' as const),
+              ...(projectChecks.length ? { projectChecks } : {}),
+            }
+          : {}),
         ...(verification && input.boardRole === 'coordinator'
           ? { slackVerification: verification }
           : {}),
@@ -677,8 +770,23 @@ export class DiscussionBoard {
         runId,
       })
       const done = index + 1 === run.total
+      // Only an actual host receipt on the saved coordinator report can
+      // advance this pointer. A subsequent inconclusive check leaves it alone.
+      const summary = updated.comments.at(-1)!
+      const delivery = summary.slackVerification
+      const verifiedProject = delivery?.status === 'verified' && latestAssignment(latest)?.project
       const discussion: Discussion = {
         ...updated,
+        ...(verifiedProject && delivery
+          ? {
+              lastDelivery: {
+                entryId: summary.id,
+                project: verifiedProject,
+                date: delivery.date,
+                checkedAt: summary.createdAt,
+              },
+            }
+          : {}),
         running: !done,
         run: { ...latest.run, completed: index + 1, status: done ? 'completed' : 'running' },
       }

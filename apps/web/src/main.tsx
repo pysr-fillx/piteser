@@ -1,5 +1,5 @@
 import './validation.ts'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { useQuery, QueryClientProvider } from '@tanstack/react-query'
 import {
@@ -17,6 +17,11 @@ import {
   botLabel,
   model,
   promptLimit,
+  projectKey,
+  projectMembers,
+  projectNames,
+  type ProjectKey,
+  type InboxFocus,
   type Command,
   type Model,
   type Workspace,
@@ -28,18 +33,40 @@ import { useMedia, useTheme, useViewport } from './device.ts'
 import { Pair, Loading, Notifications, type Appearance } from './welcome.tsx'
 import { BotAvatar, botDraft, coordinator, projectAccess } from './bots.tsx'
 import { ToolPanel, type Tool } from './tools.tsx'
-import { Sidebar, RoomMenu, EditRoom, type Edit, type Section } from './sidebar.tsx'
+import { Sidebar, RoomMenu, EditRoom, sections, type Edit, type Section } from './sidebar.tsx'
 import { Home } from './home.tsx'
 import { Inbox } from './activity.tsx'
-import { brief } from './brief.ts'
+import { useBrief } from './briefing.tsx'
+import {
+  SinceYouLeft,
+  unreadResults,
+  type BoardTarget,
+  type UnreadResult,
+  type TurnTarget,
+} from './continuity.tsx'
+import { Questions, Workflows } from './workflows.tsx'
+import { FollowUpCard } from './follow-up.tsx'
+import { discussionProject, projectWork } from './project-filter.tsx'
+import { MemoryConflicts } from './memory-conflicts.tsx'
 import { WorkspaceTools } from './workspace-tools.tsx'
-import { Board } from './board.tsx'
 import { OpenBoard } from './handoff.tsx'
 import { useFiles } from './attachments.tsx'
 import { discardUploads } from './file-transfer.ts'
 import { Composer, Conversation, Suggestions, type Streaming } from './chat.tsx'
 import { UpdateProvider, UpdateBanner, UpdateSettings, useDrafts } from './updates.tsx'
 import './styles.css'
+import './workspace.css'
+
+const Projects = lazy(() =>
+  import('./projects.tsx').then(({ Projects }) => ({ default: Projects })),
+)
+const Schedules = lazy(() =>
+  import('./schedules.tsx').then(({ Schedules }) => ({ default: Schedules })),
+)
+const Timeline = lazy(() =>
+  import('./timeline.tsx').then(({ Timeline }) => ({ default: Timeline })),
+)
+const Board = lazy(() => import('./board.tsx').then(({ Board }) => ({ default: Board })))
 
 function App() {
   const appearance = useTheme()
@@ -173,11 +200,12 @@ function useRoomModel(
   saved: Model | undefined,
   live: Model | undefined,
   empty: boolean,
+  project: ProjectKey | undefined,
 ) {
   const [preferred, prefer] = useState<Model | undefined>(loadModel)
   const [pending, update] = useState(pendingRoomModels)
   const bot = state.bots.find((b) => b.id === botId)
-  const key = empty ? botDraft(botId) : active
+  const key = empty ? botDraft(botId, project) : active
   const requested =
     pending.get(key) ?? (empty ? (bot?.coordinator ? (preferred ?? bot) : bot) : (live ?? saved))
   const provider = state.providers.find(
@@ -195,26 +223,29 @@ function useRoomModel(
 
   function choose(next: Model) {
     if (key) update((previous) => new Map(previous).set(key, next))
-    if (bot?.coordinator) {
+    if (bot?.coordinator && !project) {
       prefer(next)
       localStorage.setItem('model', JSON.stringify(next))
     }
   }
-  function clearChoice(id: string) {
-    if (id === coordinator) {
+  function clearChoice(id: string, scope?: ProjectKey) {
+    if (id === coordinator && !scope) {
       prefer(undefined)
       localStorage.removeItem('model')
     } else
       update((previous) => {
         const next = new Map(previous)
-        next.delete(botDraft(id))
+        next.delete(botDraft(id, scope))
         return next
       })
   }
   useEffect(() => {
     // Drop an override when a saved turn reflects it or its room is gone.
     const ids = new Set(state.threads.map((room) => room.id))
-    for (const b of state.bots) ids.add(botDraft(b.id))
+    for (const b of state.bots) {
+      ids.add(botDraft(b.id))
+      for (const scope of projectKey.options) ids.add(botDraft(b.id, scope))
+    }
     const keep = new Map(pending)
     for (const [id, choice] of pending) {
       if (
@@ -258,9 +289,7 @@ function restore(state: Workspace) {
   const view: View =
     saved === 'chat' && channel
       ? 'activity'
-      : saved === 'activity' || saved === 'board' || saved === 'tools'
-        ? saved
-        : privateView
+      : (sections.find((section) => section === saved) ?? privateView)
   return {
     view,
     privateView,
@@ -283,7 +312,6 @@ function Desk({
   paused: boolean
 }) {
   const compact = useMedia('(max-width: 759px)')
-  const inlineComposer = useMedia('(min-width: 550px)')
   const [collapsed, collapse] = useState(false)
   const [initial] = useState(() => restore(state))
   const [view, setView] = useState<View>(initial.view)
@@ -296,7 +324,27 @@ function Desk({
   const sidebar = compact ? drawer : !collapsed && !inbox
   const showMain = !compact || (!drawer && !inbox)
   const chat = showMain && (view === privateView || split)
-  const actionable = useMemo(() => brief(state).decisions.length, [state])
+  const { following, actionable } = useBrief(state)
+  const unread = unreadResults(state)
+  const [focus, setFocus] = useState<InboxFocus>()
+  const [inboxProject, filterInbox] = useState<ProjectKey>()
+  const inboxState = inbox && inboxProject ? projectWork(state, inboxProject) : state
+  const hasExtras = !!(
+    inboxState.questions?.length ||
+    inboxState.memoryConflicts?.length ||
+    unreadResults(inboxState).length
+  )
+  const [taskId, selectTask] = useState<string>()
+  const [jump, setJump] = useState<TurnTarget>()
+  const [boardResult, setBoardResult] = useState<BoardTarget>()
+  const [choosingResult, chooseResult] = useState<UnreadResult['kind']>()
+  const [workspaceProject, showProject] = useState(
+    () => projectKey.safeParse(sessionStorage.getItem('workspace-project')).data,
+  )
+  const [workflowId, showWorkflow] = useState<string>()
+  const [newProject, setNewProject] = useState(
+    () => projectKey.safeParse(sessionStorage.getItem('chat-project')).data,
+  )
   const [channelId, showChannel] = useState(initial.activity)
   const channel = state.threads.find((item) => item.id === channelId && item.source !== 'web')
   const [discussion, confirmDiscussion] = useState('')
@@ -318,10 +366,11 @@ function Desk({
   const [newBot, setNewBot] = useState(
     () => chatId.safeParse(sessionStorage.getItem('chat-bot')).data ?? coordinator,
   )
-  const [drafts, setDrafts] = useDrafts()
+  const [drafts, setDrafts, versions, setVersions] = useDrafts()
   // A late rejection must not replace a newer draft or follow the owner
   // into another room. Drop the ticket on the first edit to that draft.
   const recoverable = useRef(new Map<string, string>())
+  const earlyEdits = useRef(new Set<string>())
   const [runs, setRuns] = useState<Record<string, Streaming>>({})
   const connection = useRef(new AbortController())
   const pending = state.approvals.filter((item) => item.status === 'pending').length
@@ -340,27 +389,52 @@ function Desk({
     : empty
       ? newBot
       : (summary?.botId ?? live?.botId ?? coordinator)
-  const draft = summary ? active : botDraft(botId)
+  const project = briefing
+    ? undefined
+    : (summary?.project ?? live?.project ?? (empty ? newProject : undefined))
+  const profile = state.projects?.find((item) => item.id === project)
+  const projectVersion = profile?.version ?? 'initial'
+  const members = project ? projectMembers(project, state.bots, state.projects) : state.bots
+  const permitted = !project || (!!state.projects && members.some((member) => member.id === botId))
+  const draft = summary || live ? active : botDraft(botId, project)
   const { bot, provider, selection, unavailable, choose, clearChoice, restoreChoice } =
-    useRoomModel(state, active, botId, last, live, empty)
+    useRoomModel(state, active, botId, last, live, empty, project)
   const name = bot ? botLabel(bot) : (summary?.botName ?? live?.botName ?? 'Removed bot')
+  function touchDraft() {
+    recoverable.current.delete(draft)
+    if (project && (!versions[draft] || (!drafts[draft] && !files.files.length)))
+      setVersions((previous) => ({ ...previous, [draft]: projectVersion }))
+    // The first response may arrive after the owner has started another
+    // message, before this room appears in the server snapshot.
+    if (live && !summary) earlyEdits.current.add(active)
+  }
   const files = useFiles(
     draft,
     selection ? (provider?.attachmentTypes?.[selection.model] ?? []) : [],
     undefined,
     [chat, paused, botId, selection?.provider, selection?.model].join(':'),
-    () => recoverable.current.delete(draft),
+    touchDraft,
   )
   const previews = { ...drafts }
+  const contextChanged = !!(
+    project &&
+    (drafts[draft] || files.files.length) &&
+    versions[draft] &&
+    versions[draft] !== projectVersion
+  )
   const { retain } = files
   useEffect(() => {
     retain(
       new Set([
         ...state.threads.map((room) => room.id),
-        ...state.bots.map((item) => botDraft(item.id)),
+        ...Object.keys(runs),
+        ...state.bots.flatMap(({ id }) => [
+          botDraft(id),
+          ...projectKey.options.map((scope) => botDraft(id, scope)),
+        ]),
       ]),
     )
-  }, [state.bots, state.threads, retain])
+  }, [state.bots, state.threads, retain, runs])
   for (const [id, items] of Object.entries(files.drafts)) {
     if (items.length && !previews[id]?.trim())
       previews[id] = items.map((item) => item.name).join(', ')
@@ -371,21 +445,40 @@ function Desk({
       sessionStorage.setItem('private-view', next)
     }
     if (next !== 'activity') sessionStorage.removeItem('inbox-history')
+    setJump(undefined)
+    setBoardResult(undefined)
+    chooseResult(undefined)
     showDrawer(false)
     setView(next)
     sessionStorage.setItem('view', next)
     open(null)
   }, [])
+  const setWorkspaceProject = useCallback((scope?: ProjectKey) => {
+    showProject(scope)
+    if (scope) sessionStorage.setItem('workspace-project', scope)
+    else sessionStorage.removeItem('workspace-project')
+  }, [])
   const openBoard = useCallback(
-    (id: string) => {
+    (id: string, entryId?: string) => {
+      const post = queries
+        .getQueryData<Workspace>(['workspace'])
+        ?.discussions.find((item) => item.id === id)
+      setWorkspaceProject(post ? discussionProject(post) : undefined)
       sessionStorage.setItem('discussion', id)
       resetBoard((value) => value + 1)
       navigate('board')
+      if (entryId) setBoardResult({ id, entryId })
     },
-    [navigate],
+    [navigate, setWorkspaceProject],
   )
   const activity = useCallback(
-    (id: string) => {
+    (id: string, target?: InboxFocus, scope?: ProjectKey) => {
+      filterInbox(scope)
+      if (target || scope) {
+        sessionStorage.removeItem('inbox-history')
+        resetInbox((value) => value + 1)
+      }
+      setFocus(target)
       showChannel(id)
       if (id) sessionStorage.setItem('activity-thread', id)
       else sessionStorage.removeItem('activity-thread')
@@ -393,6 +486,11 @@ function Desk({
     },
     [navigate],
   )
+  const chatScope = useCallback((scope?: ProjectKey) => {
+    setNewProject(scope)
+    if (scope) sessionStorage.setItem('chat-project', scope)
+    else sessionStorage.removeItem('chat-project')
+  }, [])
   const select = useCallback(
     (id: string) => {
       const item = queries.getQueryData<Workspace>(['workspace'])?.threads.find((t) => t.id === id)
@@ -403,6 +501,7 @@ function Desk({
       // If another device removes this chat, keep its recipient instead
       // of opening an unrelated specialist's draft.
       if (item) {
+        chatScope(item.project)
         const recipient = item.botId ?? coordinator
         setNewBot(recipient)
         sessionStorage.setItem('chat-bot', recipient)
@@ -411,9 +510,37 @@ function Desk({
       sessionStorage.setItem('thread', id)
       navigate('chat')
     },
-    [navigate, activity],
+    [navigate, activity, chatScope],
   )
-  function begin(id: string) {
+  const openResult = useCallback(
+    (result: UnreadResult) => {
+      if (result.kind === 'discussion') {
+        openBoard(result.id, result.entryId)
+      } else {
+        select(result.id)
+        setJump({ threadId: result.id, turnId: result.entryId, side: 'reply' })
+      }
+    },
+    [openBoard, select],
+  )
+  function jumpToTurn(target: TurnTarget, quote?: string) {
+    const room = state.threads.find((item) => item.id === target.threadId && item.source === 'web')
+    if (!room) return notify('This chat is no longer available.')
+    select(target.threadId)
+    setJump({ ...target })
+    if (quote) {
+      const text = [drafts[target.threadId], quote].filter(Boolean).join('\n\n')
+      if (text.length > promptLimit) return notify('Shorten your draft before adding this quote.')
+      recoverable.current.delete(target.threadId)
+      if (room.project && !versions[room.id]) {
+        const version = state.projects?.find((p) => p.id === room.project)?.version ?? 'initial'
+        setVersions((previous) => ({ ...previous, [room.id]: version }))
+      }
+      setDrafts((previous) => ({ ...previous, [target.threadId]: text }))
+    }
+  }
+  function begin(id: string, scope?: ProjectKey) {
+    chatScope(scope)
     setNewBot(id)
     sessionStorage.setItem('chat-bot', id)
     select('')
@@ -436,8 +563,14 @@ function Desk({
     else startDiscussion(text)
   }
   const combined = [drafts[botDraft(coordinator)], discussion].filter(Boolean).join('\n\n')
-  function section(next: Section) {
-    if (next === 'activity') activity('')
+  function section(next: Section, scope?: ProjectKey, workflow?: string) {
+    setWorkspaceProject(scope)
+    showWorkflow(workflow)
+    if (next === 'board' && scope) {
+      sessionStorage.removeItem('discussion')
+      resetBoard((value) => value + 1)
+    }
+    if (next === 'activity') activity('', undefined, scope)
     else navigate(next)
   }
   function openSidebar() {
@@ -473,32 +606,38 @@ function Desk({
       }
       if (target === 'brief' || target === 'inbox') {
         await refresh()
-        if (document.querySelector('[role="dialog"]')) notify('A Slack request needs review.')
+        if (document.querySelector('[role="dialog"], [data-editing]'))
+          notify(target === 'brief' ? 'A Slack request needs review.' : 'Your Inbox has an update.')
         else {
           sessionStorage.removeItem('inbox-history')
           resetInbox((value) => value + 1)
           activity('')
         }
       }
-      if (target === 'board') {
-        // A notification must not unmount an editor with unsaved input.
-        if (document.querySelector('[role="dialog"]')) {
-          notify('A Board discussion is ready.')
-          return
-        }
-        sessionStorage.removeItem('discussion')
-        resetBoard((value) => value + 1)
-        navigate('board')
-      }
-      if (target === 'latest') {
+      if (target === 'board' || target === 'latest') {
         await refresh()
-        if (document.querySelector('[role="dialog"]')) {
-          notify('A new reply is ready.')
+        const latest = queries.getQueryData<Workspace>(['workspace'])
+        const status = queries.getQueryState(['workspace'])
+        // Match the notice to durable unread results on this paired host.
+        // Opening a push must never throw away an in-progress review or editor.
+        if (
+          !latest ||
+          status?.error ||
+          document.querySelector('[role="dialog"], [data-editing], [data-has-draft]:focus-within')
+        ) {
+          notify(target === 'board' ? 'A Board discussion is ready.' : 'A new reply is ready.')
           return
         }
-        const items = queries.getQueryData<Workspace>(['workspace'])?.threads ?? []
-        const latest = items.toSorted((a, b) => b.updatedAt - a.updatedAt)[0]
-        if (latest) select(latest.id)
+        const kind = target === 'board' ? 'discussion' : 'thread'
+        const matches = unreadResults(latest).filter((item) => item.kind === kind)
+        if (matches.length === 1) openResult(matches[0]!)
+        else if (matches.length || target === 'latest') chooseResult(kind)
+        else {
+          setWorkspaceProject()
+          sessionStorage.removeItem('discussion')
+          resetBoard((value) => value + 1)
+          navigate('board')
+        }
       }
     }
     if (location.hash) {
@@ -508,7 +647,7 @@ function Desk({
     const listener = (event: MessageEvent) => void activate(event.data?.open)
     navigator.serviceWorker?.addEventListener('message', listener)
     return () => navigator.serviceWorker?.removeEventListener('message', listener)
-  }, [navigate, select, activity])
+  }, [navigate, openResult, activity, setWorkspaceProject])
   async function dispatch(command: Command) {
     if (paused) return false
     try {
@@ -523,7 +662,17 @@ function Desk({
     }
   }
   async function send(prompt: string) {
-    if (!bot || !selection || runId || paused || files.busy || files.unsupported) return
+    if (
+      !bot ||
+      !selection ||
+      runId ||
+      paused ||
+      !permitted ||
+      contextChanged ||
+      files.busy ||
+      files.unsupported
+    )
+      return
     const attachments = files.files.length ? await files.upload() : []
     if (!attachments) return
     const threadId = empty ? crypto.randomUUID() : active
@@ -533,6 +682,7 @@ function Desk({
       prompt,
       botId,
       ...selection,
+      ...(project ? { project, projectVersion } : {}),
       ...(attachments.length ? { attachmentIds: attachments.map((item) => item.id) } : {}),
     }
     const current = {
@@ -544,12 +694,19 @@ function Desk({
     }
     recoverable.current.set(draft, request.runId)
     if (briefing) {
+      chatScope()
       setNewBot(coordinator)
       sessionStorage.setItem('chat-bot', coordinator)
     }
     files.forget()
+    if (project)
+      setVersions((previous) => {
+        const next = { ...previous }
+        delete next[draft]
+        return next
+      })
     setDrafts((previous) => ({ ...previous, [draft]: '' }))
-    if (empty && !bot.coordinator) clearChoice(bot.id)
+    if (empty && (!bot.coordinator || project)) clearChoice(bot.id, project)
     select(threadId)
     setRuns((values) => ({ ...values, [threadId]: current }))
     try {
@@ -570,17 +727,35 @@ function Desk({
         recoverable.current.get(draft) === request.runId
       ) {
         const latest = queries.getQueryData<Workspace>(['workspace'])
-        if (
+        if (earlyEdits.current.has(threadId)) {
+          // A rejected first message has no server room. Keep only the newer
+          // draft and its own files, in the original recipient's draft slot.
+          files.move(threadId, draft)
+          if (project)
+            setVersions((previous) => {
+              const next = { ...previous, [draft]: previous[threadId] ?? projectVersion }
+              delete next[threadId]
+              return next
+            })
+          setDrafts((previous) => {
+            const next = { ...previous, [draft]: previous[threadId] ?? '' }
+            delete next[threadId]
+            return next
+          })
+          restoreChoice(selection)
+        } else if (
           latest?.bots.some((item) => item.id === botId) &&
           (empty || latest.threads.some((item) => item.id === draft))
         ) {
           if (attachments.length) files.restore()
+          if (project) setVersions((previous) => ({ ...previous, [draft]: projectVersion }))
           setDrafts((previous) => ({ ...previous, [draft]: drafts[draft] ?? '' }))
           restoreChoice(selection)
         }
       }
       if (!connection.current.signal.aborted) notify((error as Error).message)
     } finally {
+      earlyEdits.current.delete(threadId)
       if (recoverable.current.get(draft) === request.runId) recoverable.current.delete(draft)
       if (!connection.current.signal.aborted) {
         await refresh()
@@ -595,6 +770,11 @@ function Desk({
   function removed(id: string) {
     recoverable.current.delete(id)
     files.forget(id)
+    setVersions((previous) => {
+      const next = { ...previous }
+      delete next[id]
+      return next
+    })
     setDrafts((previous) => {
       const next = { ...previous }
       delete next[id]
@@ -603,6 +783,7 @@ function Desk({
     if (id === channelId) activity('')
     if (selected === id) {
       setNewBot(coordinator)
+      chatScope()
       sessionStorage.removeItem('chat-bot')
       setActive('')
       sessionStorage.removeItem('thread')
@@ -622,18 +803,20 @@ function Desk({
   )
   const composer = bot ? (
     <Composer
+      blocked={contextChanged}
+      followUp={summary ? { threadId: active, runId, state, dispatch } : undefined}
       key={draft}
       files={files}
       brief={briefing}
       name={name}
       prompt={drafts[draft] ?? ''}
       setPrompt={(text) => {
-        recoverable.current.delete(draft)
+        touchDraft()
         setDrafts((previous) => ({ ...previous, [draft]: text }))
       }}
       provider={provider}
       unavailable={unavailable}
-      selection={paused ? undefined : selection}
+      selection={paused || !permitted ? undefined : selection}
       running={!!runId}
       compact={compact}
       open={open}
@@ -644,6 +827,7 @@ function Desk({
     />
   ) : (
     <div className="rounded-2xl bg-secondary p-4 text-sm">
+      <FollowUpCard threadId={active} state={state} dispatch={dispatch} />
       <p role="status">This bot was removed. You can still read this chat.</p>
       {drafts[draft] && <p className="mt-2 whitespace-pre-wrap">{drafts[draft]}</p>}
       {files.files.length > 0 && (
@@ -676,6 +860,7 @@ function Desk({
         <Sidebar
           state={state}
           active={chat ? active : ''}
+          jumpToTurn={jumpToTurn}
           select={select}
           begin={begin}
           edit={setEdit}
@@ -727,6 +912,11 @@ function Desk({
                   </span>
                 </h1>
               )}
+              {project && (
+                <button className="project-badge" onClick={() => section('projects', project)}>
+                  {projectNames[project]}
+                </button>
+              )}
               <Button
                 aria-label="Inbox"
                 aria-description={
@@ -753,14 +943,14 @@ function Desk({
                   size="icon"
                   variant="ghost"
                   aria-label={briefing ? 'New chat' : 'Start a new chat'}
-                  onClick={() => begin(bot?.id ?? coordinator)}
+                  onClick={() => begin(bot?.id ?? coordinator, project)}
                 >
                   <SquarePen className="size-[20px]" />
                 </Button>
               )}
             </header>
           ) : (
-            <header className="reading-column flex min-h-[54px] shrink-0 items-center gap-1">
+            <header className="workspace-bar flex min-h-[54px] shrink-0 items-center gap-1">
               {sidebarToggle}
               <Button
                 variant="ghost"
@@ -770,73 +960,217 @@ function Desk({
                 <ChevronLeft className="size-[18px]" />
                 Back to chat
               </Button>
+              {workspaceProject &&
+                ['workflows', 'schedules', 'projects', 'board'].includes(view) && (
+                  <Button
+                    variant="ghost"
+                    className="h-11 min-w-0 truncate text-[var(--brand)]"
+                    onClick={() =>
+                      view === 'projects'
+                        ? section('projects')
+                        : section('projects', workspaceProject)
+                    }
+                  >
+                    <ChevronLeft />
+                    {view === 'projects' ? 'All projects' : projectNames[workspaceProject]}
+                  </Button>
+                )}
+              <Button
+                aria-label="Inbox"
+                variant="ghost"
+                className="ml-auto h-11"
+                onClick={() => activity('')}
+              >
+                <InboxIcon />
+                {actionable > 0 && <span>{actionable}</span>}
+              </Button>
             </header>
           )}
           {notices}
-          {view === 'board' ? (
-            <Board key={boardKey} state={state} dispatch={dispatch} />
-          ) : view === 'tools' ? (
-            <WorkspaceTools
-              state={state}
-              pending={pending}
-              open={open}
-              settings={!sidebar}
-              openBoard={() => navigate('board')}
-              openInbox={() => activity('')}
-            />
-          ) : briefing ? (
-            <Home
-              state={state}
-              dispatch={dispatch}
-              select={select}
-              discuss={discuss}
-              composer={composer}
-              split={split}
-            />
-          ) : empty ? (
-            <div className="start-content flex min-h-0 flex-1 flex-col">
-              <div className="start-inner reading-column mx-auto flex flex-col items-center">
-                <BotAvatar id={botId} name={name} className="hero-orb size-[86px] text-3xl" />
-                <h2 className="mt-5 text-center font-semibold tracking-[-.04em]">
-                  How can I help?
-                </h2>
-                {bot && !bot.coordinator && (
-                  <p className="mt-2 line-clamp-3 max-w-sm text-center text-sm leading-relaxed text-muted-foreground">
-                    {bot.role}
-                  </p>
-                )}
-                {state.specialistScopes?.[botId] && (
-                  <p className="mt-1 text-xs text-muted-foreground">
-                    {projectAccess(state, botId)}
-                  </p>
-                )}
-                {bot && !selection && !unavailable && (
-                  <p role="status" className="mt-2 text-center text-sm text-muted-foreground">
-                    Connect a model on your server to start chatting. Tasks and memory are ready.
-                  </p>
-                )}
-                {inlineComposer && <div className="mt-7 w-full">{composer}</div>}
-                <Suggestions open={open} />
-              </div>
-              {!inlineComposer && (
-                <div className="composer-wrap reading-column mx-auto">{composer}</div>
-              )}
-            </div>
-          ) : (
-            <>
-              <Conversation
-                key={active}
-                threadId={active}
-                botId={botId}
-                state={state}
-                turns={thread.data?.turns}
-                live={live}
-                dispatch={dispatch}
-                retry={thread.isError ? () => void thread.refetch() : undefined}
-              />
-              <div className="composer-wrap reading-column mx-auto">{composer}</div>
-            </>
+          {chat && project && !permitted && (
+            <p role="alert" className="reading-column rounded-xl border p-3 text-sm">
+              This agent is no longer available for {projectNames[project]}. Choose another member
+              in the project.
+            </p>
           )}
+          {chat && project && permitted && contextChanged && (
+            <div
+              role="alert"
+              className="reading-column mx-auto max-h-[30dvh] shrink-0 overflow-y-auto rounded-xl border p-3 text-sm"
+            >
+              <p className="font-semibold">
+                {projectNames[project]} settings changed while you were writing.
+              </p>
+              <p className="my-2 whitespace-pre-wrap wrap-anywhere text-muted-foreground">
+                {profile?.brief || 'The current project brief is empty.'}
+              </p>
+              <Button
+                variant="outline"
+                className="min-h-11"
+                onClick={() =>
+                  setVersions((previous) => ({ ...previous, [draft]: projectVersion }))
+                }
+              >
+                Use current settings
+              </Button>
+            </div>
+          )}
+          <Suspense
+            fallback={
+              <p role="status" className="m-auto text-sm text-muted-foreground">
+                Opening workspace…
+              </p>
+            }
+          >
+            {view === 'projects' ? (
+              <Projects
+                key={workspaceProject}
+                state={state}
+                dispatch={dispatch}
+                project={workspaceProject}
+                navigate={section}
+                select={select}
+                openBoard={openBoard}
+                begin={begin}
+                review={(scope, target) => activity('', target, scope)}
+                openTask={(id) => {
+                  selectTask(id)
+                  open('tasks')
+                }}
+              />
+            ) : view === 'timeline' ? (
+              <Timeline
+                state={state}
+                dispatch={dispatch}
+                openBoard={openBoard}
+                openThread={(id, turnId) => {
+                  if (
+                    turnId &&
+                    state.threads.some((room) => room.source === 'web' && room.id === id)
+                  )
+                    jumpToTurn({ threadId: id, turnId })
+                  else select(id)
+                }}
+              />
+            ) : view === 'schedules' ? (
+              <Schedules
+                key={workspaceProject}
+                state={state}
+                dispatch={dispatch}
+                project={workspaceProject}
+                openWorkflows={() => section('workflows', workspaceProject)}
+              />
+            ) : view === 'workflows' ? (
+              <Workflows
+                key={(workspaceProject ?? '') + (workflowId ?? '')}
+                state={state}
+                dispatch={dispatch}
+                project={workspaceProject}
+                workflowId={workflowId}
+              />
+            ) : view === 'board' ? (
+              <Board
+                key={boardKey}
+                project={workspaceProject}
+                changeProject={setWorkspaceProject}
+                jump={boardResult}
+                state={state}
+                dispatch={dispatch}
+              />
+            ) : view === 'tools' ? (
+              <WorkspaceTools
+                state={state}
+                pending={pending}
+                open={open}
+                settings={!sidebar}
+                openBoard={() => section('board')}
+                openInbox={() => activity('')}
+              />
+            ) : briefing ? (
+              <Home
+                following={following.length}
+                pending={actionable}
+                unread={unread.length}
+                resume={openResult}
+                navigate={section}
+                open={open}
+                state={state}
+                dispatch={dispatch}
+                select={select}
+                discuss={discuss}
+                composer={composer}
+                split={split}
+              />
+            ) : empty ? (
+              <div className="start-content flex min-h-0 flex-1 flex-col">
+                <div className="start-inner reading-column mx-auto flex flex-col items-center">
+                  <BotAvatar id={botId} name={name} className="hero-orb size-[86px] text-3xl" />
+                  <h2 className="mt-5 text-center font-semibold tracking-[-.04em]">
+                    {project ? 'Ask about ' + projectNames[project] : 'How can I help?'}
+                  </h2>
+                  {project && (
+                    <button
+                      className="project-context"
+                      onClick={() => section('projects', project)}
+                    >
+                      {profile?.brief && <span className="line-clamp-2">{profile.brief}</span>}
+                      <span>
+                        {profile?.brief ? 'Project brief included' : 'No project brief yet'} ·
+                        Personal memory off
+                      </span>
+                    </button>
+                  )}
+                  {bot && !bot.coordinator && (
+                    <p className="mt-2 line-clamp-3 max-w-sm text-center text-sm leading-relaxed text-muted-foreground">
+                      {bot.role}
+                    </p>
+                  )}
+                  {state.specialistScopes?.[botId] && (
+                    <p className="mt-1 text-xs text-muted-foreground">
+                      {projectAccess(state, botId)}
+                    </p>
+                  )}
+                  {bot && !selection && !unavailable && (
+                    <p role="status" className="mt-2 text-center text-sm text-muted-foreground">
+                      Connect a model on your server to start chatting. Tasks and memory are ready.
+                    </p>
+                  )}
+                  {project ? (
+                    <div className="suggestions home-actions">
+                      <button type="button" onClick={() => section('projects', project)}>
+                        View project
+                      </button>
+                      <button type="button" onClick={() => section('board', project)}>
+                        Open Board
+                      </button>
+                      <button type="button" onClick={() => section('workflows', project)}>
+                        Project workflows
+                      </button>
+                    </div>
+                  ) : (
+                    <Suggestions open={open} />
+                  )}
+                </div>
+                {/* Keep the live textarea and selection intact across folding and rotation. */}
+                <div className="composer-wrap reading-column mx-auto">{composer}</div>
+              </div>
+            ) : (
+              <>
+                <Conversation
+                  key={active}
+                  jump={jump}
+                  threadId={active}
+                  botId={botId}
+                  state={state}
+                  turns={thread.data?.turns}
+                  live={live}
+                  dispatch={dispatch}
+                  retry={thread.isError ? () => void thread.refetch() : undefined}
+                />
+                <div className="composer-wrap reading-column mx-auto">{composer}</div>
+              </>
+            )}
+          </Suspense>
         </main>
       )}
       {inbox && (
@@ -847,6 +1181,22 @@ function Desk({
           {!split && notices}
           <Inbox
             key={inboxKey}
+            focus={focus}
+            project={inboxProject}
+            changeProject={(scope) => {
+              setFocus(undefined)
+              filterInbox(scope)
+            }}
+            visible={inboxState}
+            supplements={
+              hasExtras ? (
+                <>
+                  <Questions state={inboxState} dispatch={dispatch} />
+                  <MemoryConflicts state={inboxState} dispatch={dispatch} />
+                  <SinceYouLeft state={inboxState} open={openResult} />
+                </>
+              ) : null
+            }
             state={state}
             selected={channel}
             select={select}
@@ -860,16 +1210,32 @@ function Desk({
           />
         </div>
       )}
+      {choosingResult && (
+        <Panel title="Since you left" close={() => chooseResult(undefined)}>
+          <SinceYouLeft state={state} open={openResult} kind={choosingResult} showEmpty />
+          <Button
+            className="mt-3 min-h-11 w-full"
+            variant="outline"
+            onClick={() => section('timeline')}
+          >
+            View recent runs
+          </Button>
+        </Panel>
+      )}
       {tool && (
         <ToolPanel
           key={tool}
           conversationId={view === 'activity' ? channel?.id : undefined}
           tool={tool}
-          state={state}
+          taskId={taskId}
+          state={tool === 'recipients' && project ? { ...state, bots: members } : state}
           dispatch={dispatch}
-          open={open}
+          open={(next) => {
+            selectTask(undefined)
+            open(next)
+          }}
           appearance={appearance}
-          begin={begin}
+          begin={(id) => begin(id, tool === 'recipients' ? project : undefined)}
           botId={botId}
           selection={selection}
           choose={(value) => {

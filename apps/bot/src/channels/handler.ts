@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import { AgentError, taskReport, type Agent } from '@piteser/agent'
-import { describeAction, type Command, type Source } from '@piteser/core'
+import { describeAction, taskGraph, type Command, type Source } from '@piteser/core'
 import { ZodError } from 'zod'
 
 export type Channel = {
@@ -94,6 +94,10 @@ export function createChannelHandler(agent: Agent): ChannelHandler {
     const verb = match?.[1]?.toLowerCase()
     const arg = match?.[2]?.trim() ?? ''
     const dispatch = (command: Command) => agent.dispatch(requestId, command, source)
+    // Project work can only be opened from paired clients. Keep project
+    // names, task instructions and approval text out of channel replies.
+    const tasks = () => agent.store.list('task').filter((task) => !task.project)
+    const approvals = () => agent.store.list('approval').filter((item) => !item.project)
     const botId = (handle: string) => {
       const name = handle.replace(/^@/, '').normalize('NFKC').toLowerCase()
       const bot = agent.store
@@ -103,7 +107,7 @@ export function createChannelHandler(agent: Agent): ChannelHandler {
       return bot.id
     }
     const task = (prefix: string) => {
-      const taskId = resolveId(agent.store.list('task'), prefix)
+      const taskId = resolveId(tasks(), prefix)
       return agent.store.read('task', taskId)!
     }
     const chat = async (prompt: string, provider: 'cod' | 'codeo' | 'claude', model: string) => {
@@ -193,7 +197,9 @@ export function createChannelHandler(agent: Agent): ChannelHandler {
           return taskReport(task(arg))
         case 'tasks': {
           const names = new Map(agent.store.list('bot').map((b) => [b.id, b.name]))
-          return listing(agent.store.list('task'), 'No tasks.', (task, id) =>
+          const items = tasks()
+          const graph = taskGraph(items)
+          return listing(items, 'No tasks.', (task, id) =>
             [
               task.done ? '✓' : '○',
               id,
@@ -201,7 +207,7 @@ export function createChannelHandler(agent: Agent): ChannelHandler {
               '·',
               names.get(task.botId ?? 'piteser') ?? task.botName ?? 'Removed bot',
               '·',
-              task.done ? 'done' : (task.work?.status ?? 'open'),
+              task.done ? 'done' : graph.blocked(task) ? 'blocked' : (task.work?.status ?? 'open'),
             ].join(' '),
           )
         }
@@ -210,7 +216,7 @@ export function createChannelHandler(agent: Agent): ChannelHandler {
         case 'done':
           return await dispatch({
             type: 'task.set',
-            id: resolveId(agent.store.list('task'), arg),
+            id: resolveId(tasks(), arg),
             done: true,
           })
         case 'memories': {
@@ -234,14 +240,14 @@ export function createChannelHandler(agent: Agent): ChannelHandler {
         case 'gmail':
           return await dispatch({ type: 'lookup.request', service: verb, query: arg })
         case 'approvals':
-          return listing(agent.store.list('approval'), 'No pending approvals.', (request, id) =>
+          return listing(approvals(), 'No pending approvals.', (request, id) =>
             request.status === 'pending' ? id + ' ' + describeAction(request.action) : undefined,
           )
         case 'approve':
         case 'deny':
           return await dispatch({
             type: 'approval.decide',
-            id: resolveId(agent.store.list('approval'), arg),
+            id: resolveId(approvals(), arg),
             approve: verb === 'approve',
           })
         default: {

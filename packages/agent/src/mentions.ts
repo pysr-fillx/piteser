@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto'
 import {
   matchesRule,
+  needsSlackCheck,
   slackChecks,
   slackMention,
   stripSlackStatusMarkup,
@@ -502,13 +503,30 @@ export class SlackInbox {
     }
     if (request.version !== cmd.version)
       throw new AgentError('This mention has changed. Review it again.', 409)
+    if (cmd.type === 'slack.assess') {
+      if (
+        !needsSlackCheck(request) ||
+        cmd.text !== request.reply ||
+        cmd.replyVersion !== request.replyVersion
+      )
+        throw new AgentError('This delivery check changed. Review the current reply.', 409)
+      const at = Date.now()
+      // Keep the provider's unknown outcome, its reason and the exact claimed
+      // reply. Never reuse a send claim or resolve Board or repository work.
+      this.store.commit(key, {
+        type: 'slack.delivery_assessed',
+        slackRequest: {
+          ...request,
+          assessment: { observation: cmd.observation, at, version: request.version },
+          version: request.version + 1,
+          updatedAt: at,
+        },
+      })
+      return 'Your Slack check was recorded. Nothing was sent.'
+    }
     if (cmd.type === 'slack.research') return this.research.request(key, request)
     if (cmd.type === 'slack.resolve') return this.research.resolve(key, request, cmd.runId)
-    if (!(
-      request.status === 'pending' ||
-      request.status === 'failed' ||
-      (cmd.type === 'slack.dismiss' && request.status === 'unknown')
-    ))
+    if (request.status !== 'pending' && request.status !== 'failed')
       throw new AgentError('This mention has changed. Review it again.', 409)
     if (cmd.type === 'slack.dismiss') {
       this.store.commit(key, {
@@ -538,6 +556,7 @@ export class SlackInbox {
       status: 'sending',
       deciding: false,
       reply,
+      replyVersion: request.version,
       automatic,
       updatedAt: Date.now(),
       version: request.version + 1,

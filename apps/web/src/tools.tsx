@@ -18,6 +18,9 @@ import {
 } from 'lucide-react'
 import {
   describeAction,
+  inboxTarget,
+  projectMembers,
+  projectNames,
   type Approval,
   type Command,
   type Model,
@@ -66,6 +69,109 @@ export function Empty({ icon, children }: { icon: ReactNode; children: ReactNode
   )
 }
 
+function approveLabel({ action }: Approval) {
+  switch (action.kind) {
+    case 'search':
+      return 'Search ' + apps[action.service]
+    case 'delegate':
+      return 'Delegate once'
+    case 'task':
+      return 'Create task'
+    case 'memory':
+      return 'Save memory'
+  }
+}
+
+function outcome(item: Approval) {
+  if (item.status === 'denied') return 'Denied. No action taken.'
+  if (item.status === 'running') return 'Approved once. Waiting for the result.'
+  if (item.status === 'failed') return 'No successful result recorded.'
+  switch (item.action.kind) {
+    case 'search':
+      return (
+        apps[item.action.service] +
+        ' returned ' +
+        (item.results?.length === 1 ? '1 result.' : (item.results?.length ?? 0) + ' results.')
+      )
+    case 'delegate':
+      return 'One report received from ' + item.action.bot.name + '.'
+    case 'task':
+      return item.project
+        ? 'Task created in ' + projectNames[item.project] + '.'
+        : 'Task created in your private list.'
+    case 'memory':
+      return 'Saved to your personal memory.'
+  }
+}
+
+function Receipt({ item, state, dispatch }: Props & { item: Approval }) {
+  const [busy, setBusy] = useState(false)
+  const followup = state.inbox?.find((record) => record.id === 'approval:' + item.id)
+  const failedSearch = item.status === 'failed' && item.action.kind === 'search'
+  async function resolve(resolution: 'request' | 'close') {
+    const { id, expected } = inboxTarget({ kind: 'approval', value: item }, followup)
+    setBusy(true)
+    await dispatch({ type: 'inbox.search', kind: 'approval', id, expected, resolution })
+    setBusy(false)
+  }
+  return (
+    <div className="rounded-xl bg-secondary p-3 text-xs leading-relaxed">
+      <p className="flex items-center justify-between gap-2 text-muted-foreground">
+        <strong className="text-foreground">Receipt</strong> <code>{item.id.slice(0, 8)}</code>
+      </p>
+      <p className="mt-1 text-sm font-medium">{outcome(item)}</p>
+      {item.decidedAt && item.decidedVia && (
+        <p className="mt-1 text-muted-foreground">
+          {item.status === 'denied' ? 'Denied' : 'Approved'} via{' '}
+          {item.decidedVia === 'web' ? 'paired app' : sourceLabel[item.decidedVia]} ·{' '}
+          {new Date(item.decidedAt).toLocaleString()}
+        </p>
+      )}
+      {item.finishedAt && item.status !== 'denied' && (
+        <p className="text-muted-foreground">
+          {item.status === 'failed' ? 'Failed' : 'Finished'} ·{' '}
+          {new Date(item.finishedAt).toLocaleString()}
+        </p>
+      )}
+      {item.taskId && (
+        <p className="text-muted-foreground">
+          Task <code>{item.taskId.slice(0, 8)}</code>
+        </p>
+      )}
+      {failedSearch &&
+        state.inbox &&
+        (followup?.closedAt ? (
+          <p className="mt-2">
+            {followup.replacementId
+              ? 'New request ' +
+                followup.replacementId.slice(0, 8) +
+                ' created. Check Approvals for its status.'
+              : 'Follow-up closed.'}
+          </p>
+        ) : (
+          <div className="mt-2 space-y-2">
+            <p>
+              Start a new request to review this query again. The search waits for a new approval.
+            </p>
+            <div className="flex flex-wrap gap-2">
+              <Button disabled={busy} className="min-h-11" onClick={() => void resolve('request')}>
+                Prepare new request
+              </Button>
+              <Button
+                disabled={busy}
+                className="min-h-11"
+                variant="outline"
+                onClick={() => void resolve('close')}
+              >
+                Close follow-up
+              </Button>
+            </div>
+          </div>
+        ))}
+    </div>
+  )
+}
+
 export function ApprovalCard({ item, state, dispatch }: Props & { item: Approval }) {
   const delegate = item.action.kind === 'delegate' ? item.action.bot : undefined
   const task = item.taskId && state.tasks.find((task) => task.id === item.taskId)
@@ -80,9 +186,11 @@ export function ApprovalCard({ item, state, dispatch }: Props & { item: Approval
       current.model !== delegate.model)
   const warning = changed
     ? 'This bot changed or was removed. Deny the request and ask Piteser again.'
-    : delegate && !available(state, delegate)
-      ? 'This bot’s model is unavailable.'
-      : undefined
+    : delegate && item.project && !projectMembers(item.project, [delegate], state.projects).length
+      ? 'This bot is no longer on the project team. Review the team before delegating.'
+      : delegate && !available(state, delegate)
+        ? 'This bot’s model is unavailable.'
+        : undefined
   const [busy, setBusy] = useState(false)
   const decide = async (approve: boolean) => {
     setBusy(true)
@@ -98,6 +206,7 @@ export function ApprovalCard({ item, state, dispatch }: Props & { item: Approval
     <article className="space-y-3 rounded-2xl border bg-background p-4 text-sm shadow-xs">
       <div className="flex items-center justify-between gap-3 text-xs text-muted-foreground">
         <span>
+          {item.project && projectNames[item.project] + ' · '}
           {sourceLabel[item.source]} ·{' '}
           {new Date(item.createdAt).toLocaleDateString(undefined, {
             month: 'short',
@@ -107,7 +216,7 @@ export function ApprovalCard({ item, state, dispatch }: Props & { item: Approval
         <span
           className={cn(
             'inline-flex items-center gap-1 capitalize',
-            item.status === 'pending' && 'text-amber-700 dark:text-amber-300',
+            item.status === 'pending' && 'text-[var(--warning)]',
             item.status === 'failed' && 'text-destructive',
           )}
         >
@@ -143,13 +252,15 @@ export function ApprovalCard({ item, state, dispatch }: Props & { item: Approval
                 ? 'Sends this query to ' + apps[item.action.service] + '. Results are saved here.'
                 : delegate
                   ? 'Allow once to create the task and send its title and the role above to this model. You review the report and mark the task done.'
-                  : 'This change will be visible to your personal agent.'}
+                  : item.action.kind === 'memory'
+                    ? 'Save this note for future Piteser chats. Specialists won’t see it.'
+                    : 'Add one private task. You decide whether to assign it or start work.'}
             </p>
           )}
-          <div className="flex gap-2">
+          <div className="flex flex-wrap gap-2">
             <Button
               disabled={busy}
-              className="flex-1"
+              className="min-h-11 flex-1"
               variant="outline"
               onClick={() => void decide(false)}
             >
@@ -158,16 +269,18 @@ export function ApprovalCard({ item, state, dispatch }: Props & { item: Approval
             </Button>
             <Button
               disabled={busy || Boolean(warning)}
-              className="flex-1"
+              className="min-h-11 flex-1"
               onClick={() => void decide(true)}
             >
               <Check />
-              Allow once
+              {approveLabel(item)}
             </Button>
           </div>
         </>
       )}
-      {task &&
+      {item.status !== 'pending' && <Receipt item={item} state={state} dispatch={dispatch} />}
+      {delegate &&
+        task &&
         (task.work?.approvalId === item.id ? (
           <TaskItem key={task.id} state={state} dispatch={dispatch} task={task} />
         ) : archived ? (
@@ -377,6 +490,7 @@ function Settings({ state, appearance }: { state: Workspace; appearance: Appeara
 
 export function ToolPanel({
   tool,
+  taskId,
   conversationId,
   botId,
   begin,
@@ -388,6 +502,7 @@ export function ToolPanel({
   choose,
 }: Props & {
   tool: Tool
+  taskId?: string | undefined
   conversationId: string | undefined
   botId: string
   begin: (id: string) => void
@@ -424,7 +539,7 @@ export function ToolPanel({
       ) : tool === 'search' ? (
         <AppSearch state={state} dispatch={dispatch} review={() => open('approvals')} />
       ) : tool === 'tasks' ? (
-        <Tasks state={state} dispatch={dispatch} />
+        <Tasks key={taskId} taskId={taskId} state={state} dispatch={dispatch} />
       ) : (
         <Memories state={state} dispatch={dispatch} />
       )}

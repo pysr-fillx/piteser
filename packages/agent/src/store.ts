@@ -3,12 +3,21 @@ import { mkdirSync, chmodSync } from 'node:fs'
 import { join } from 'node:path'
 import { z } from 'zod'
 import { Files, type FileClaim } from './files.ts'
+import { projectResult } from './continuity.ts'
+import { prepareTimeline, projectExecution } from './timeline.ts'
 import {
   approval,
   bot,
   EventBus,
+  projectProfile,
+  teamProject,
+  latestAssignment,
   discussion,
   discussionSummary,
+  inboxRecord,
+  workflow,
+  schedule,
+  question,
   memory,
   slackResearch,
   slackRequest,
@@ -17,6 +26,8 @@ import {
   task,
   thread,
   threadSummary,
+  resultMark,
+  followUp,
   type Approval,
   type Bot,
   type Discussion,
@@ -32,7 +43,23 @@ export function preview(text: string) {
 
 const memorySettings = z.object({ id: z.literal('automatic'), enabled: z.boolean() })
 const memoryReview = z.object({ id: z.literal('history'), through: z.int().positive() })
+// Link the saved note and the owner's newer turn without keeping another copy.
+const memoryConflict = z.strictObject({
+  id,
+  revision: z.int().positive(),
+  threadId: id,
+  turnId: id,
+  source: z.enum(['web', 'slack', 'telegram']),
+})
 const schemas = {
+  followUp,
+  schedule,
+  memoryConflict,
+  project: projectProfile,
+  inbox: inboxRecord,
+  unread: resultMark,
+  workflow,
+  question,
   approval,
   bot,
   task,
@@ -74,6 +101,14 @@ const schemas = {
 }
 export type SlackMonitorState = z.infer<typeof schemas.slackMonitor>
 type Records = {
+  followUp: z.infer<typeof followUp>
+  schedule: z.infer<typeof schedule>
+  memoryConflict: z.infer<typeof memoryConflict>
+  project: z.infer<typeof projectProfile>
+  inbox: z.infer<typeof inboxRecord>
+  unread: z.infer<typeof resultMark>
+  workflow: z.infer<typeof workflow>
+  question: z.infer<typeof question>
   slackMonitor: SlackMonitorState
   slackResearch: z.infer<typeof schemas.slackResearch>
   slackRequest: z.infer<typeof schemas.slackRequest>
@@ -95,6 +130,22 @@ type Collection = keyof Records
 // Each fact carries the next projection. The journal keeps only metadata so
 // deleting a chat or forgetting a memory also removes its contents.
 export type DomainEvent =
+  | { type: 'followUp.queued' | 'followUp.edited' | 'followUp.held'; followUp: Records['followUp'] }
+  | { type: 'followUp.cancelled' | 'followUp.started'; id: string }
+  | { type: 'schedule.saved' | 'schedule.checked'; schedule: Records['schedule'] }
+  | { type: 'schedule.deleted'; id: string }
+  | { type: 'project.updated'; project: Records['project'] }
+  | {
+      type: 'inbox.snoozed' | 'inbox.restored' | 'inbox.reviewed' | 'inbox.search_closed'
+      inbox: Records['inbox']
+    }
+  | { type: 'result.seen'; id: string }
+  | { type: 'workflow.saved'; workflow: Records['workflow'] }
+  | { type: 'question.requested' | 'question.answered'; question: Records['question'] }
+  | {
+      type: 'workflow.deleted' | 'question.withdrawn' | 'question.started' | 'question.expired'
+      id: string
+    }
   | {
       type:
         | 'slack.research_requested'
@@ -113,6 +164,7 @@ export type DomainEvent =
         | 'slack.reply_sent'
         | 'slack.reply_failed'
         | 'slack.delivery_unknown'
+        | 'slack.delivery_assessed'
         | 'slack.dismissed'
       slackRequest: Records['slackRequest']
     }
@@ -132,6 +184,7 @@ export type DomainEvent =
       type:
         | 'task.created'
         | 'task.updated'
+        | 'task.dependencies_changed'
         | 'task.assigned'
         | 'task.work_requested'
         | 'task.work_started'
@@ -145,6 +198,8 @@ export type DomainEvent =
   | { type: 'memory.automatic_changed'; settings: Records['memorySettings'] }
   | { type: 'memory.history_reviewed'; review: Records['memoryReview'] }
   | { type: 'memory.forgotten'; id: string }
+  | { type: 'memory.conflict_detected'; conflict: Records['memoryConflict'] }
+  | { type: 'memory.conflict_resolved'; id: string }
   | {
       type:
         | 'approval.requested'
@@ -169,6 +224,8 @@ export type DomainEvent =
       type:
         | 'discussion.created'
         | 'discussion.commented'
+        | 'discussion.patch_noted'
+        | 'discussion.patch_note_removed'
         | 'discussion.voted'
         | 'discussion.started'
         | 'discussion.turn_claimed'
@@ -222,6 +279,7 @@ export class Store {
         command TEXT UNIQUE, created INTEGER NOT NULL
       ) STRICT;
     `)
+    prepareTimeline(this.db)
     this.files = new Files(this.db)
   }
 
@@ -303,10 +361,33 @@ export class Store {
   discussions() {
     return this.db
       .prepare(
-        "SELECT json_remove(data, '$.body', '$.comments', '$.attachments', '$.run') AS summary FROM entities WHERE kind='discussion' ORDER BY version DESC",
+        `SELECT json_remove(data, '$.body', '$.comments', '$.attachments', '$.run') AS summary,
+          data ->> '$.run.delegation.specialists[0].id' AS firstAgent,
+          data ->> '$.run.delegation.specialists[1].id' AS secondAgent,
+          data ->> '$.run.delegation.specialists[2].id' AS thirdAgent,
+          CASE WHEN data ->> '$.assignment' IS NULL AND data ->> '$.run.delegation' IS NOT NULL THEN data ->> '$.run.id' END AS runId,
+          data ->> '$.run.status' AS status, data ->> '$.updatedAt' AS updatedAt
+         FROM entities WHERE kind='discussion' ORDER BY version DESC`,
       )
       .all()
-      .map((row) => discussionSummary.parse(JSON.parse(String(row.summary))))
+      .map((row) =>
+        discussionSummary.parse({
+          ...JSON.parse(String(row.summary)),
+          ...(row.runId
+            ? {
+                assignment: {
+                  id: row.runId,
+                  status: row.status,
+                  ...(row.status === 'completed' ? { historical: true } : {}),
+                  updatedAt: row.updatedAt,
+                  project: teamProject(
+                    [row.firstAgent, row.secondAgent, row.thirdAgent].map(String),
+                  ),
+                },
+              }
+            : {}),
+        }),
+      )
   }
 
   private decode<K extends Collection>(kind: K, data: unknown): Records[K] {
@@ -332,10 +413,23 @@ export class Store {
           if (typeof entity === 'string') this.files.deleteEntity(kind, id)
           else if (fact.files) this.files.claim(fact.files, kind, id)
         }
+        const at = Date.now()
         const result = this.db
           .prepare('INSERT INTO events(type,entity,command,created) VALUES(?,?,?,?)')
-          .run(fact.type, id, notices.length === 0 ? requestId : null, Date.now())
+          .run(fact.type, id, notices.length === 0 ? requestId : null, at)
         const revision = Number(result.lastInsertRowid)
+        projectResult(this.db, fact, revision)
+        projectExecution(this.db, fact, revision, at)
+        if (fact.type === 'approval.deleted' || fact.type === 'task.deleted')
+          this.db.prepare("DELETE FROM entities WHERE kind='inbox' AND id=?").run(kind + ':' + id)
+        if (fact.type === 'thread.deleted') {
+          this.db.prepare("DELETE FROM entities WHERE kind='followUp' AND id=?").run(id)
+          this.db
+            .prepare("DELETE FROM entities WHERE kind='memoryConflict' AND data ->> 'threadId' = ?")
+            .run(id)
+        }
+        if (fact.type === 'memory.forgotten' || fact.type === 'memory.updated')
+          this.db.prepare("DELETE FROM entities WHERE kind='memoryConflict' AND id=?").run(id)
         if (typeof entity === 'string') {
           this.db.prepare('DELETE FROM entities WHERE kind=? AND id=?').run(kind, id)
         } else {
@@ -370,6 +464,23 @@ export class Store {
 }
 
 function projection(event: DomainEvent): [Collection, Records[Collection] | string] {
+  if ('followUp' in event) return ['followUp', event.followUp]
+  if (event.type === 'followUp.cancelled' || event.type === 'followUp.started')
+    return ['followUp', event.id]
+  if ('schedule' in event) return ['schedule', event.schedule]
+  if (event.type === 'schedule.deleted') return ['schedule', event.id]
+  if ('project' in event) return ['project', event.project]
+  if ('inbox' in event) return ['inbox', event.inbox]
+  if (event.type === 'result.seen') return ['unread', event.id]
+  if ('workflow' in event) return ['workflow', event.workflow]
+  if ('question' in event) return ['question', event.question]
+  if (event.type === 'workflow.deleted') return ['workflow', event.id]
+  if (
+    event.type === 'question.withdrawn' ||
+    event.type === 'question.started' ||
+    event.type === 'question.expired'
+  )
+    return ['question', event.id]
   if ('slackMonitor' in event) return ['slackMonitor', event.slackMonitor]
   if ('slackWorkspace' in event) return ['slackWorkspace', event.slackWorkspace]
   if ('slackResearch' in event) return ['slackResearch', event.slackResearch]
@@ -380,7 +491,11 @@ function projection(event: DomainEvent): [Collection, Records[Collection] | stri
     return ['slackWork', event.id]
   if ('slackRule' in event) return ['slackRule', event.slackRule]
   if (event.type === 'slack.rule_revoked') return ['slackRule', event.id]
-  if ('discussion' in event) return ['discussion', event.discussion]
+  if ('discussion' in event) {
+    const post = event.discussion
+    const assignment = latestAssignment(post)
+    return ['discussion', assignment ? { ...post, assignment } : post]
+  }
   if ('task' in event) return ['task', event.task]
   if ('bot' in event) return ['bot', event.bot]
   switch (event.type) {
@@ -400,6 +515,10 @@ function projection(event: DomainEvent): [Collection, Records[Collection] | stri
       return ['memoryReview', event.review]
     case 'memory.forgotten':
       return ['memory', event.id]
+    case 'memory.conflict_detected':
+      return ['memoryConflict', event.conflict]
+    case 'memory.conflict_resolved':
+      return ['memoryConflict', event.id]
     case 'approval.requested':
     case 'approval.accepted':
     case 'approval.denied':

@@ -593,3 +593,18 @@ test('project evidence reaches only the intended specialist, while Piteser summa
     }
   }
 })
+
+test('Codeo reports actual provider counts and leaves absent usage unspecified', async () => {
+  const seen: unknown[] = []
+  for (const usage of [undefined, { input_tokens: 17, output_tokens: 3, total_tokens: 20 }]) {
+    const done = completed('hi')
+    const models = createModels(config, async () =>
+      sse(delta('hi'), { ...done, response: { ...done.response, usage } }),
+    )
+    assert.deepEqual(
+      await collect(models.generate(context('codeo'), signal, (item) => seen.push(item))),
+      ['hi'],
+    )
+  }
+  assert.deepEqual(seen, [{ input: 17, output: 3, total: 20 }])
+})

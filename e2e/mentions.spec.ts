@@ -1,5 +1,5 @@
 import { expect, test as base, type Page } from '@playwright/test'
-import { slackChecks, slackReplyLimit, type SlackCommand, type Workspace } from '@piteser/core'
+import { slackChecks, slackReplyLimit, type Command, type Workspace } from '@piteser/core'
 import { serve, type Fixture } from './fixture.ts'
 import { channels } from './navigation.ts'
 import { emitMention } from './mention-fixture.ts'
@@ -17,7 +17,7 @@ async function state(page: Page, app: Fixture): Promise<Workspace> {
 }
 
 function commands(page: Page, app: Fixture) {
-  const sent: SlackCommand[] = []
+  const sent: Command[] = []
   page.on('request', (request) => {
     if (request.url() === app.origin + '/api/commands') sent.push(request.postDataJSON().command)
   })
@@ -313,7 +313,7 @@ test('a decision on another device invalidates an open reply preview', async ({ 
   expect(sent).toEqual([])
 })
 
-test('uncertain delivery offers no retry after reconnecting or reopening the PWA', async ({
+test('a paired owner checks the original reply after reconnecting without a resend or provider receipt', async ({
   page,
   app,
 }) => {
@@ -323,6 +323,7 @@ test('uncertain delivery offers no retry after reconnecting or reopening the PWA
   await button(page, 'Review reply').click()
   await button(page, 'Send to Slack').click()
   await expect(dialog(page).getByRole('status')).toContainText('Check Slack')
+  const pending = (await state(page, app)).slackRequests![0]!
   await app.restart({ mentions: true })
   await page.reload()
   await expect(page.getByRole('article', { name: /Maya/ })).toContainText('Check Slack')
@@ -330,11 +331,128 @@ test('uncertain delivery offers no retry after reconnecting or reopening the PWA
   await expect(dialog(page)).toContainText('Uncertain delivery')
   await expect(reply(page)).toHaveCount(0)
   await expect(
-    dialog(page).getByRole('button', { name: /Retry|Send to Slack|Review reply/ }),
+    dialog(page).getByRole('button', { name: /Retry|Send to Slack|Review reply|Dismiss/ }),
   ).toHaveCount(0)
-  await button(page, 'Dismiss').click()
-  await expect(dialog(page).getByRole('status')).toContainText('Dismissed')
-  expect(sent.map((command) => command.type)).toEqual(['slack.reply', 'slack.dismiss'])
+  const check = dialog(page).getByRole('region', { name: 'Slack delivery check' })
+  await expect(check).toContainText('Approved reply · Version 1')
+  await expect(check).toContainText(pending.threadTs)
+  await button(page, 'I checked Slack').click()
+  await expect(button(page, 'Save check')).toBeDisabled()
+  await check.getByRole('radio', { name: 'I couldn’t find it' }).check()
+  await button(page, 'Leave open').click()
+  expect(sent.map((c) => c.type)).toEqual(['slack.reply'])
+  await button(page, 'I checked Slack').click()
+  await expect(button(page, 'Save check')).toBeDisabled()
+  await check.getByRole('radio', { name: 'I found the reply' }).check()
+  await button(page, 'Save check').click()
+  await expect(dialog(page).getByRole('status')).toContainText('You found the reply')
+  await expect(check).toContainText('Slack did not confirm delivery.')
+  await expect(button(page, 'I checked Slack')).toHaveCount(0)
+  await button(page, 'Close').click()
+  await expect(page.getByRole('article', { name: /Maya/ })).toHaveCount(0)
+  await app.restart({ mentions: true })
+  await page.reload()
+  await button(page, 'Inbox').click()
+  await button(page, 'Handled').click()
+  await page.getByRole('button', { name: /You found the reply/ }).click()
+  await expect(check).toContainText('Uncertain delivery')
+  await expect(check).toContainText('You found this reply in Slack.')
+  await expect(reply(page)).toHaveCount(0)
+  const current = (await state(page, app)).slackRequests![0]!
+  expect(current.status).toBe('unknown')
+  expect(current.assessment).toMatchObject({ observation: 'found', version: pending.version })
+  expect(sent.map((command) => command.type)).toEqual(['slack.reply', 'slack.assess'])
+  expect(sent[1]).toEqual({
+    type: 'slack.assess',
+    id: pending.id,
+    version: pending.version,
+    replyVersion: pending.replyVersion,
+    text: 'Uncertain delivery',
+    observation: 'found',
+  })
+})
+
+test('recording that a reply was not found leaves private research open until reviewed', async ({
+  page,
+  app,
+}) => {
+  const sent = commands(page, app)
+  await button(page, 'Review mention').click()
+  await button(page, 'Research projects').click()
+  await expect(
+    dialog(page).getByRole('region', { name: 'Private project research' }),
+  ).toContainText('Review first')
+  await reply(page).fill('Uncertain delivery')
+  await button(page, 'Review reply').click()
+  await button(page, 'Send to Slack').click()
+  await button(page, 'I checked Slack').click()
+  await dialog(page).getByRole('radio', { name: 'I couldn’t find it' }).check()
+  await button(page, 'Save check').click()
+  await expect(dialog(page).getByRole('status')).toContainText('You couldn’t find the reply')
+  await button(page, 'Close').click()
+  const card = page.getByRole('article', { name: /Maya/ })
+  await expect(card).toContainText('Review first')
+  await expect(card).not.toContainText('Check Slack')
+  await button(page, 'Review mention').click()
+  await expect(reply(page)).toHaveCount(0)
+  await button(page, 'Mark research done').click()
+  await expect(button(page, 'Mark research done')).toHaveCount(0)
+  await button(page, 'Close').click()
+  await expect(card).toHaveCount(0)
+  expect((await state(page, app)).slackRequests![0]).toMatchObject({
+    status: 'unknown',
+    assessment: { observation: 'not_found' },
+    resolved: true,
+  })
+  expect(sent.map((c) => c.type)).toEqual([
+    'slack.research',
+    'slack.reply',
+    'slack.assess',
+    'slack.resolve',
+  ])
+})
+
+test('another paired device completing a Slack check invalidates an open choice', async ({
+  page,
+  app,
+  request: other,
+}) => {
+  const headers = { Origin: app.origin }
+  const paired = await other.post(app.origin + '/api/session', {
+    headers,
+    data: { code: app.code() },
+  })
+  expect(paired.ok()).toBe(true)
+  const sent = commands(page, app)
+  await button(page, 'Review mention').click()
+  await reply(page).fill('Uncertain delivery')
+  await button(page, 'Review reply').click()
+  await button(page, 'Send to Slack').click()
+  await button(page, 'I checked Slack').click()
+  await dialog(page).getByRole('radio', { name: 'I found the reply' }).check()
+  await expect(button(page, 'Save check')).toBeEnabled()
+  const { id, version, replyVersion, reply: text } = (await state(page, app)).slackRequests![0]!
+  const command = {
+    type: 'slack.assess',
+    id,
+    version,
+    replyVersion,
+    text,
+    observation: 'not_found',
+  }
+  const response = await other.post(app.origin + '/api/commands', {
+    headers,
+    data: { requestId: crypto.randomUUID(), command },
+  })
+  expect(response.ok()).toBe(true)
+  await expect(dialog(page).getByRole('status')).toContainText('You couldn’t find the reply')
+  await expect(button(page, 'Save check')).toHaveCount(0)
+  const stale = await page.request.post(app.origin + '/api/commands', {
+    headers,
+    data: { requestId: crypto.randomUUID(), command: { ...command, observation: 'found' } },
+  })
+  expect(stale.status()).toBe(409)
+  expect(sent.map((c) => c.type)).toEqual(['slack.reply'])
 })
 
 test('Slack alert taps open the Inbox and leave an open review draft intact', async ({
@@ -513,8 +631,12 @@ test('workspace replies acknowledge Board investigations and leave implementatio
   )
   await investigation.click()
   await expect(dialog(page).getByRole('status')).toContainText('Investigation')
+  const before = await state(page, app)
+  const id = 'brief-' + before.slackRequests!.find((item) => item.intent === 'investigate')!.id
+  const mark = before.unread?.find((item) => item.kind === 'discussion' && item.id === id)
+  expect(mark).toBeDefined()
   await button(page, 'Open on Board').click()
-  await expect(button(page, 'View summary')).toBeVisible()
+  await button(page, 'View summary').click()
   const after = await state(page, app)
   expect(after.slackWorkspaceReplies).toBe(false)
   const delivered = after.slackRequests!.filter((item) => item.status === 'sent')
@@ -524,12 +646,15 @@ test('workspace replies acknowledge Board investigations and leave implementatio
     delegated: true,
   })
   expect(delivered.find((item) => item.check === 'ping')?.reply).toBe(slackChecks.ping)
-  expect(sent).toEqual([
-    { type: 'slack.workspace', enabled: true, expected: expect.any(String) },
-    {
-      type: 'slack.allow',
-      id: after.slackRequests?.find((item) => item.intent === 'implement')?.id,
-    },
-    { type: 'slack.workspace', enabled: false, expected: expect.any(String) },
-  ])
+  await expect
+    .poll(() => sent)
+    .toEqual([
+      { type: 'slack.workspace', enabled: true, expected: expect.any(String) },
+      {
+        type: 'slack.allow',
+        id: after.slackRequests?.find((item) => item.intent === 'implement')?.id,
+      },
+      { type: 'slack.workspace', enabled: false, expected: expect.any(String) },
+      { type: 'result.seen', kind: 'discussion', id, revision: mark!.revision },
+    ])
 })

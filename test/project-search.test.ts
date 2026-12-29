@@ -17,7 +17,15 @@ function checkout(t: TestContext, files: Record<string, string>, name = 'app') {
     execFileSync('/usr/bin/git', ['-c', 'core.hooksPath=/dev/null', ...args], {
       cwd: path,
       encoding: 'utf8',
-      env: { PATH: '/usr/bin:/bin', GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' },
+      // Keep the short revision in the fixture stable. A timestamp-dependent
+      // commit can have an all-numeric prefix, which is treated as a date.
+      env: {
+        PATH: '/usr/bin:/bin',
+        GIT_CONFIG_GLOBAL: '/dev/null',
+        GIT_CONFIG_NOSYSTEM: '1',
+        GIT_AUTHOR_DATE: '2025-01-01T00:00:00Z',
+        GIT_COMMITTER_DATE: '2025-01-01T00:00:00Z',
+      },
     }).trim()
   git('init', '-q')
   for (const [file, body] of Object.entries(files)) {

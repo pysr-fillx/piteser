@@ -4,8 +4,13 @@ import type {
   Ask,
   Command,
   Discussion,
+  HistoryPage,
+  HistoryQuery,
   MemoryHistoryPreview,
+  NotificationPreferences,
+  NotificationTiming,
   Thread,
+  TimelinePage,
   Workspace,
 } from '@piteser/core'
 
@@ -43,6 +48,10 @@ export const api = {
   pair: (code: string) => json('session', 'POST', { code }),
   logout: () => json('session', 'DELETE'),
   workspace: () => json<Workspace>('state'),
+  timeline: async (before: number | undefined, signal: AbortSignal): Promise<TimelinePage> =>
+    (await request('timeline', 'POST', { before }, signal)).json(),
+  searchHistory: async (input: HistoryQuery, signal: AbortSignal): Promise<HistoryPage> =>
+    (await request('history/search', 'POST', input, signal)).json(),
   memoryHistory: async (signal: AbortSignal): Promise<MemoryHistoryPreview> =>
     (await request('memory/history', 'GET', undefined, signal)).json(),
   discussion: (id: string) => json<Discussion>('discussions/' + id),
@@ -54,6 +63,9 @@ export const api = {
   dispatch: (command: Command) =>
     json<{ message: string }>('commands', 'POST', { requestId: crypto.randomUUID(), command }),
   push: () => json<PushSettings>('notifications'),
+  notificationPreferences: () => json<NotificationPreferences>('notifications/preferences'),
+  saveNotificationPreferences: (settings: NotificationTiming) =>
+    json<NotificationPreferences>('notifications/preferences', 'POST', settings),
   subscribe: (sub: PushSubscription) => json('notifications', 'POST', sub),
   unsubscribe: () => json('notifications', 'DELETE'),
   test: () => json<{ accepted: boolean }>('notifications/test', 'POST'),
@@ -73,6 +85,8 @@ export function clearWorkspace() {
   sessionStorage.removeItem('thread')
   sessionStorage.removeItem('activity-thread')
   sessionStorage.removeItem('chat-bot')
+  sessionStorage.removeItem('chat-project')
+  sessionStorage.removeItem('workspace-project')
   sessionStorage.removeItem('room-models')
   sessionStorage.removeItem('view')
   sessionStorage.removeItem('private-view')
@@ -84,6 +98,7 @@ export function clearWorkspace() {
 
 export function refresh() {
   return queries.invalidateQueries({
-    predicate: (q) => ['thread', 'discussion', 'workspace'].includes(String(q.queryKey[0])),
+    predicate: (q) =>
+      ['thread', 'discussion', 'workspace', 'timeline'].includes(String(q.queryKey[0])),
   })
 }
