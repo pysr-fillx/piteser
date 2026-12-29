@@ -72,6 +72,13 @@ test('Board replies lead with a takeaway and keep the full report available on d
     await hide.scrollIntoViewIfNeeded()
     await expect(hide).toBeInViewport({ ratio: 1 })
     expect(await engineer.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true)
+    if (width < 760) {
+      // The portrait foldable should only have the Board gutter, even above 620px.
+      const comment = (await engineer.boundingBox())!
+      expect(comment.x).toBeGreaterThanOrEqual(0)
+      expect(comment.x + comment.width).toBeLessThanOrEqual(width - right)
+      expect(comment.width).toBeGreaterThanOrEqual(width - right - 32)
+    }
   }
   await hide.click()
   await expect(heading).toBeHidden()

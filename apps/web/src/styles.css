@@ -398,7 +398,7 @@
   }
   /* Center a single pane on portrait foldables. */
   @media (min-width: 550px) and (max-width: 759px) {
-    #root > main:not(.home) {
+    #root > main:not(.home, .board-page) {
       margin-inline: auto;
       max-width: 620px;
     }

@@ -409,7 +409,7 @@ function Comments({
             <article
               id={comment.boardRole === 'coordinator' ? 'summary-' + comment.runId : undefined}
               tabIndex={comment.boardRole === 'coordinator' ? -1 : undefined}
-              className="space-y-1.5 py-2.5"
+              className="space-y-1 py-1.5"
               aria-label={'Comment by ' + (comment.author?.name ?? 'you')}
             >
               <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
@@ -534,8 +534,13 @@ function Detail({
   }
   return (
     <>
-      <header className="board-column flex shrink-0 items-center justify-between py-1">
-        <Button variant="ghost" className="rounded-lg" aria-label="Back to Board" onClick={back}>
+      <header className="board-column flex shrink-0 items-center justify-between">
+        <Button
+          variant="ghost"
+          className="-ml-2 h-11 rounded-lg"
+          aria-label="Back to Board"
+          onClick={back}
+        >
           <ArrowLeft />
           Board
         </Button>
@@ -553,7 +558,7 @@ function Detail({
           size="icon"
           variant="ghost"
           aria-label="Delete post"
-          className="text-muted-foreground"
+          className="-mr-2 text-muted-foreground"
           disabled={!post || post.running}
           onClick={() => act({ kind: 'delete' })}
         >
@@ -562,8 +567,8 @@ function Detail({
       </header>
       {post && display ? (
         <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain" ref={pane}>
-          <div className="board-column board-discussion pb-6">
-            <article className="space-y-1.5 pt-2 pb-2">
+          <div className="board-column board-discussion pb-3">
+            <article className="space-y-1.5 py-1.5">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <Byline at={post.createdAt} fromSlack={post.fromSlack} />
                 {post.project && (
@@ -616,7 +621,7 @@ function Detail({
                 <SaveWorkflow state={state} dispatch={dispatch} post={post} />
               </div>
             )}
-            <h2 className="mt-3 border-t pt-3 text-base font-semibold">
+            <h2 className="mt-2 border-t pt-1.5 text-base font-semibold">
               Comments{' '}
               <span className="ml-1 text-sm font-medium text-muted-foreground">
                 {post.commentCount}
