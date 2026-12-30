@@ -7,7 +7,10 @@
     ".": "./src/index.ts",
     "./tools": "./src/tools.ts",
     "./errors": "./src/errors.ts",
-    "./deadlines": "./server/deadlines.ts"
+    "./deadlines": "./server/deadlines.ts",
+    "./authorization": "./src/authorization.ts",
+    "./executor": "./server/executor.ts",
+    "./audit": "./server/audit.ts"
   },
   "scripts": {
     "typecheck": "tsrs --noEmit"
