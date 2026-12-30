@@ -28,6 +28,7 @@ export const workLabels = {
   discussion: 'Discussion',
   question: 'Brief',
   task: 'Task',
+  announcement: 'X announcement',
 }
 
 export function intakeLink({ kind, id, entry }: NonNullable<ActivityEntry['intake']>) {

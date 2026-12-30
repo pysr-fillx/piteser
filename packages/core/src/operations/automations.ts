@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import { id } from '../contracts.ts'
-import { workRef } from './work.ts'
+import { releaseProject } from '../releases.ts'
+import { workItem, workRef } from './work.ts'
 import { discussionRun } from '../board.ts'
 import { slackRequest, slackResearch, slackRule } from '../mentions.ts'
 import { schedule } from '../schedules.ts'
@@ -11,6 +12,7 @@ export const automationFocus = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('workflow'), id }),
   z.strictObject({ kind: z.literal('schedule'), id }),
   z.strictObject({ kind: z.literal('slack') }),
+  z.strictObject({ kind: z.literal('release'), id: releaseProject }),
 ])
 const count = z.int().nonnegative()
 export const automationPageSize = 12
@@ -123,6 +125,18 @@ const mention = slackRequest
 
 const detail = z.discriminatedUnion('kind', [
   z.strictObject({
+    kind: z.literal('release'),
+    id: releaseProject,
+    total: count,
+    work: z
+      .array(
+        workItem
+          .pick({ id: true, title: true, updatedAt: true, detail: true, status: true })
+          .strict(),
+      )
+      .max(automationPageSize),
+  }),
+  z.strictObject({
     kind: z.literal('workflow'),
     id,
     goal,
@@ -153,6 +167,7 @@ const detail = z.discriminatedUnion('kind', [
 ])
 export const automationsResult = z.strictObject({
   revision: count,
+  releases: z.array(releaseProject),
   schedules: z.array(rule),
   workflows: z.array(definition),
   slack,

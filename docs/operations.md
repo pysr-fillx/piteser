@@ -68,7 +68,7 @@ Commands remain in the owning domain. The dashboards read the existing SQLite jo
 | Area        | URL                     | What to inspect                                                                                                                                                                                           |
 | ----------- | ----------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Work        | `/console`              | Kanban lanes, chronological updates, workload, prerequisites, outgoing replies and destinations. Charts describe up to 60 visible items. Outgoing replies cover all filtered work and page independently. |
-| Automations | `/console/automations/` | Rules, pinned workflows, upcoming checks, recent results, pending drafts and Slack monitoring. Calendar columns use the viewer’s timezone. Rule details show the trigger’s timezone.                      |
+| Automations | `/console/automations/` | Rules, pinned workflows, upcoming checks, recent results, pending drafts, X release history and Slack monitoring. Calendar columns use the viewer’s timezone. Rule details show the trigger’s timezone.   |
 | Intake      | `/console/intake/`      | Authorized arrivals, the selected original fields and a window of adjacent messages. Earlier, Later and Thread starter move through retained context.                                                     |
 | Agents      | `/console/agents/`      | Assignments, coordinator and specialist roles, available capabilities, model calls, duration and reported token usage.                                                                                    |
 | Tools       | `/console/tools/`       | Configured access, agents, provider checks and past executions. A configured client can still have expired authorization.                                                                                 |
@@ -86,6 +86,12 @@ The service keeps the decision that produced each assignment. Opening a dashboar
 | Time or journal event   | [Scheduler](../packages/agent/src/schedules.ts)                                                          | The approved plan, occurrence, event revision when applicable, and independent retry state                        |
 | Reply                   | [Direct delivery](../packages/agent/src/delivery.ts) or [Slack inbox](../packages/agent/src/mentions.ts) | An attempt for the original destination, its provider result and any separate owner observation                   |
 | Review                  | [Paired host](../apps/web/src/work-review.tsx)                                                           | A checked reference to an existing panel. The owning command revalidates the requested action.                    |
+
+### Production releases
+
+With [X announcements](x-announcements.md) enabled, the [GitHub reader](../packages/agent/src/releases/github.ts) verifies the latest production deployment. The [announcement worker](../packages/agent/src/announcements.ts) screens release notes, requests a draft and a separate review, then rechecks the release. The [X adapter](../packages/x/src/index.ts) owns the authorized account, the claim and the provider response. A paired dashboard cannot publish a post.
+
+**Automations** lists each product with recorded outcomes. Open **Work** or **Activity** from a row to follow that release. The product and native release ID identify the same outcome across views and restarts. An unconfirmed attempt remains blocked, outside the chat reply queue.
 
 ### Slack routing
 

@@ -32,6 +32,7 @@ import { approvalTrail, turnIntake, type TurnReference } from './turn.ts'
 import { groupSlack, type SlackReceipt } from './work/slack.ts'
 import { currentRuns, taskUpdates, turnReferences } from './work/records.ts'
 import { chatState, discussionState, slackState, taskState } from './work/status.ts'
+import { projectAnnouncements } from './work/announcements.ts'
 import { describeDeliveries, replyPage } from './work/delivery.ts'
 
 function team(run: DiscussionRun | undefined): WorkAgent[] {
@@ -403,7 +404,14 @@ const workSnapshot = atRevision((agent) => {
   const tasks = projectTasks(agent, context)
   const { mentions, discussions, drafts } = projectBoards(agent, context)
   const chats = projectChats(context, tasks, discussions)
-  const items = [...tasks.values(), ...discussions.values(), ...mentions, ...chats, ...drafts]
+  const items = [
+    ...tasks.values(),
+    ...discussions.values(),
+    ...mentions,
+    ...chats,
+    ...drafts,
+    ...projectAnnouncements(store),
+  ]
   const deliveries = describeDeliveries(store, items)
   items.sort(
     (a, b) => b.updatedAt - a.updatedAt || a.kind.localeCompare(b.kind) || a.id.localeCompare(b.id),

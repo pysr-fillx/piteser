@@ -103,7 +103,7 @@ export function Receipt({
 }: {
   marker: ReactNode
   children: ReactNode
-  work?: { kind: 'discussion' | 'slack'; id: string } | undefined
+  work?: { kind: 'discussion' | 'slack' | 'announcement'; id: string } | undefined
   intake?: { kind: 'schedule' | 'slack'; id: string; entry?: string } | undefined
 }) {
   return (

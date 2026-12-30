@@ -1,5 +1,6 @@
 import { setTimeout as waitForReport } from 'node:timers/promises'
 import { Agent, Store } from '@piteser/agent'
+import { recordAnnouncement } from '@piteser/agent/announcements'
 import { brief, inboxKey, inboxTarget, type Command } from '@piteser/core'
 import { readTools, type ToolProbes } from '@piteser/agent/operations/tools'
 import { factory } from './factory.ts'
@@ -53,6 +54,21 @@ export async function syntheticOperations(directory: string) {
           dependsOn: [task.id],
         })
     }
+    // Synthetic, completed checks. The demo never opens an X account.
+    recordAnnouncement(agent.store, {
+      project: 'cashmine',
+      releaseId: 7,
+      tag: 'v2026.12.20.1',
+      attemptedAt: Date.now() - 120000,
+      status: 'posted',
+    })
+    recordAnnouncement(agent.store, {
+      project: 'fillx',
+      releaseId: 7,
+      tag: 'v0.4.70',
+      attemptedAt: Date.now() - 60000,
+      status: 'unknown',
+    })
     await seedDeliveryReviews(agent, command)
     await seedDirectMessages(agent)
 

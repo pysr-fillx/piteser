@@ -24,6 +24,7 @@ import { listen, webOptions } from './http/web.ts'
 import { Sessions } from './http/sessions.ts'
 import { ChannelFiles } from './channels/files.ts'
 import { createToolProbes } from './operations/tools.ts'
+import { monitorReleases } from './announcements/host.ts'
 
 const env = process.env
 const directory = env.PITESER_DATA_DIR?.trim() || join(homedir(), '.local/share/piteser/agent')
@@ -72,6 +73,7 @@ async function start(webOnly: boolean) {
   let server: Awaited<ReturnType<typeof listen>> | undefined
   let scribe: ScribeService | undefined
   let files: ChannelFiles | undefined
+  let announcements: Promise<void> | undefined
   let stopping = false
   const stop = async () => {
     if (stopping) return
@@ -82,6 +84,7 @@ async function start(webOnly: boolean) {
       server?.stop(),
       !server ? files?.close() : undefined,
       !server && typeof scribe === 'object' ? scribe.close() : undefined,
+      announcements,
     ])
     if (results.some((r) => r.status === 'rejected')) {
       console.error('A channel did not disconnect cleanly.')
@@ -137,6 +140,15 @@ async function start(webOnly: boolean) {
     if (process.send) {
       process.once('disconnect', stop)
       process.send({ type: 'ready' })
+    }
+    if (!webOnly) {
+      announcements = monitorReleases(
+        directory,
+        models,
+        env,
+        agent.shutdown.signal,
+        agent.store,
+      ).catch(() => console.warn('X announcements stopped. Check the local configuration.'))
     }
   } catch (error) {
     await stop()

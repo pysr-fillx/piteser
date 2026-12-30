@@ -289,6 +289,7 @@ flowchart TD
 | [packages/models](packages/models/src/index.ts) | TanStack AI, Codex and Claude transports, Eopay model discovery                     |
 | [packages/ag-ui](packages/ag-ui/src/index.ts)   | [AG-UI](https://docs.ag-ui.com/concepts/events) run input and streamed reply events |
 | [packages/slack](packages/slack/src/router.ts)  | Validate Slack identity and maintain threaded delivery                              |
+| [packages/x](packages/x/src/index.ts)           | Authorize product accounts and maintain private X delivery receipts                 |
 | [packages/ui](packages/ui/src/index.tsx)        | Shared shadcn/ui and Radix components styled with Tailwind theme tokens             |
 
 [The store](packages/agent/src/store.ts) commits a command receipt, event metadata and updated records in one transaction. Subscribers receive a revision after commit. Duplicate deliveries cannot repeat committed task changes or model calls. A plain reply such as a list can be redelivered after an interrupted transport acknowledgement. The journal omits message bodies and cannot reconstruct deleted content. Interrupted runs and claimed external lookups are recorded as failures on restart. Phones can disconnect during a run and reopen its result.
@@ -304,6 +305,12 @@ The [discussion coordinator](packages/agent/src/board.ts) subscribes to committe
 To add a messaging platform, implement [the channel interface](apps/bot/src/channels/handler.ts), authenticate the owner and translate a private message into stable account, conversation and delivery IDs. Register its source in the shared schema and start the adapter in the host. No changes to model selection, approval handling or storage are needed.
 
 A paired custom client can `POST /api/agent` using `runInput` and consume `readReply` from `@piteser/ag-ui`. Submit typed mutations, including [board commands](packages/core/src/board.ts), to `POST /api/commands`. Read summaries from `GET /api/state`, open individual records with `GET /api/threads/<id>` or `GET /api/discussions/<id>`, and subscribe to `GET /api/events` for revision changes. The server reconstructs context from its own state. Mutations require the matching Origin and a paired cookie.
+
+## Automatic X announcements
+
+Piteser can write and publish one English post about a new customer-facing feature or fix after CashMine or FillX reaches production. It checks the GitHub Release against the production jobs, writes from screened release notes and checks the draft against those notes before publishing. CashMine posts only from [@CashMineio](https://x.com/CashMineio) and FillX only from [@Fillx_Official](https://x.com/Fillx_Official). The automation starts off.
+
+Follow release outcomes in **Automations**, **Work** and **Activity**. See [X announcements](docs/x-announcements.md) to preview the latest verified release without posting, connect the accounts, enable the monitor or check delivery receipts.
 
 ## Development and release
 

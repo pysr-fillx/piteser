@@ -8,7 +8,7 @@ import { projectKey } from '../projects.ts'
 // Kinds share an ID namespace only within their own domain. Keep this pair
 // intact in URLs, filters and links to a source or execution trace.
 export const workRef = z.strictObject({
-  kind: z.enum(['task', 'discussion', 'thread', 'slack', 'question']),
+  kind: z.enum(['task', 'discussion', 'thread', 'slack', 'question', 'announcement']),
   id,
 })
 export const workStatus = z.enum([
@@ -28,6 +28,7 @@ export const workSource = z.enum([
   'task',
   'schedule',
   'workflow',
+  'release',
 ])
 const person = z.strictObject({ id, name: z.string().min(1).max(32) })
 const workAgent = person.extend({
@@ -65,7 +66,7 @@ export const workItem = workRef.extend({
     )
     .optional(),
   intake: intakeRef.optional(),
-  automation: z.strictObject({ kind: z.enum(['workflow', 'schedule']), id }).optional(),
+  automation: z.strictObject({ kind: z.enum(['workflow', 'schedule', 'release']), id }).optional(),
   prerequisites: z
     .array(
       z.strictObject({

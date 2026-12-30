@@ -2,6 +2,7 @@ import type { WorkStatus, WorkSource } from '@piteser/core/operations/work'
 import { Button, cn } from '@piteser/ui'
 import {
   CalendarClock,
+  Tag,
   Hash,
   Inbox,
   ListChecks,
@@ -146,6 +147,7 @@ export const sourceLabels = {
   task: 'Tasks',
   schedule: 'Schedule',
   workflow: 'Workflow',
+  release: 'Production release',
 } satisfies Record<WorkSource, string>
 
 const sources: Record<WorkSource, [LucideIcon, string]> = {
@@ -155,6 +157,7 @@ const sources: Record<WorkSource, [LucideIcon, string]> = {
   board: [MessagesSquare, 'text-indigo-600 dark:text-indigo-300'],
   task: [ListChecks, 'text-primary'],
   schedule: [CalendarClock, 'text-amber-700 dark:text-amber-300'],
+  release: [Tag, 'text-emerald-700 dark:text-emerald-300'],
   workflow: [Workflow, 'text-fuchsia-700 dark:text-fuchsia-300'],
 }
 

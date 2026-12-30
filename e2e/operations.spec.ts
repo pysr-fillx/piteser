@@ -63,7 +63,7 @@ test('a paired device can trace two Slack requests as one item in both work view
   await page.getByLabel('Status', { exact: true }).selectOption('review')
   await page.getByRole('searchbox', { name: 'Search work' }).fill('A4')
   await expect(page.getByRole('status')).toContainText('1 of')
-  await page.getByRole('button', { name: 'Timeline' }).click()
+  await page.getByRole('button', { name: 'Timeline', exact: true }).click()
   await expect(page).toHaveURL(/view=timeline/)
   expect(page.url()).not.toContain('A4')
   const trace = page.getByRole('link', {
@@ -243,7 +243,7 @@ test('dashboard navigation, thread source and detail panels fit narrow screens',
         await fit(page)
       }
       if (key === 'work') {
-        await page.getByRole('button', { name: 'Timeline' }).click()
+        await page.getByRole('button', { name: 'Timeline', exact: true }).click()
         await expect(
           page.getByRole('link', { name: /Open trace for The FillX 5xx/ }),
         ).toContainText('Slack delivery unconfirmed')
@@ -289,6 +289,31 @@ test('outgoing replies open the correct destination and expose request health', 
   await fit(page)
   await service.getByRole('link', { name: 'Check access in Tools' }).click()
   await expect(page.getByRole('region', { name: 'Tool inventory' })).toBeVisible()
+})
+
+test('each release links its own X outcome across Automations, Work and Activity', async ({
+  page,
+  app,
+}) => {
+  await paired(page, app)
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.goto(app.origin + '/console/automations/')
+  await page.getByRole('searchbox', { name: 'Search automations' }).fill('releases')
+  await page.getByRole('button', { name: 'Inspect CashMine releases on X' }).click()
+  await expect(page.getByText('X confirmed publication.')).toBeVisible()
+  await page.getByRole('button', { name: 'Inspect FillX releases on X' }).click()
+  const row = page.getByRole('listitem').filter({ hasText: 'FillX v0.4.70 on X' })
+  await expect(row).toContainText('Delivery unconfirmed')
+  await fit(page)
+  await row.getByRole('link', { name: 'Work', exact: true }).click()
+  const details = page.getByRole('dialog', { name: 'Work details' })
+  await expect(details).toContainText('FillX v0.4.70 on X')
+  await expect(details).toContainText('Blocked')
+  await expect(details.getByRole('link', { name: 'Intake', exact: true })).toHaveCount(0)
+  await details.getByRole('link', { name: 'Trace', exact: true }).click()
+  await expect(page.getByText('X delivery unconfirmed', { exact: true })).toBeVisible()
+  await expect(page.getByText('X post confirmed', { exact: true })).toHaveCount(0)
+  await fit(page)
 })
 
 test('a scheduled check opens its pending brief and event triggers stay off the calendar', async ({

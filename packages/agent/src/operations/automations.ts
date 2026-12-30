@@ -16,7 +16,7 @@ import {
   type WorkflowOutcome,
 } from '@piteser/core/operations/automations'
 import { scheduleEntry } from '@piteser/core/operations/intake'
-import { workReferences } from './work.ts'
+import { projectWork, workReferences } from './work.ts'
 import { triggeringWork } from './triggers.ts'
 import type { Agent } from '../index.ts'
 
@@ -71,6 +71,25 @@ function details(
   { focus, offset = 0 }: AutomationsQuery,
 ): AutomationDetail | null {
   if (!focus) return null
+  if (focus.kind === 'release') {
+    const announcements = projectWork(agent).filter(
+      (item) => item.kind === 'announcement' && item.project === focus.id,
+    )
+    if (!announcements.length) return null
+    return {
+      ...focus,
+      total: announcements.length,
+      work: announcements
+        .slice(offset, offset + automationPageSize)
+        .map(({ id, title, updatedAt, detail, status }) => ({
+          id,
+          title,
+          updatedAt,
+          detail,
+          status,
+        })),
+    }
+  }
   if (focus.kind === 'slack') {
     // The workspace projection has already applied installation and owner
     // checks. No unscoped Slack records, message bodies or grants cross here.
@@ -212,6 +231,9 @@ export function readAutomations(agent: Agent, query: AutomationsQuery): Automati
         : { kind: 'slack' })
   return {
     revision: state.revision,
+    releases: [
+      ...new Set(agent.store.list('announcement').map((receipt) => receipt.project)),
+    ].sort(),
     schedules,
     workflows,
     slack,
