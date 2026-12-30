@@ -1,9 +1,11 @@
-import { execFileSync, spawn } from 'node:child_process'
+import { spawn } from 'node:child_process'
 import { once } from 'node:events'
 import { cp, mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline'
+import { Store } from '@piteser/agent'
+import { Sessions } from '../apps/bot/src/http/sessions.ts'
 
 type ServerOptions = {
   operations?: boolean | 'replies'
@@ -146,14 +148,16 @@ async function runFixture(
         child = start(new URL(origin).port, options)
         await ready()
       }
-      const code = () =>
-        execFileSync(process.execPath, ['src/main.js', '--pair'], {
-          env: { PITESER_DATA_DIR: dir },
-          encoding: 'utf8',
-        })
-          .trim()
-          .split('\n')
-          .at(-1)!
+      // Use the CLI's real pairing path without booting another Node process
+      // for every device. The production-only combined test exercises the CLI.
+      const code = () => {
+        const store = new Store(dir)
+        try {
+          return new Sessions(store).issue()
+        } finally {
+          store.close()
+        }
+      }
       await use({ origin, build, code, restart })
     } finally {
       await stop()
