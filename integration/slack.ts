@@ -15,7 +15,7 @@ test('the installation needs only inbound Slack scopes and must match the config
   await assert.rejects(check({ ...auth, user_id: 'UOWNER' }), /human ID/)
 })
 
-test('owner DMs retain text, timestamps and file metadata without private URLs or envelope fields', () => {
+test('owner DMs retain the original callback without private file URLs or tokens', () => {
   const file = {
     id: 'FFILE',
     mode: 'hosted',
@@ -24,18 +24,27 @@ test('owner DMs retain text, timestamps and file metadata without private URLs o
     size: 3,
     mimetype: 'text/plain',
     url_private: 'https://example.invalid/private',
+    url_private_download: 'https://example.invalid/private/download',
   }
   const body = message(
     {
       subtype: 'file_share',
       files: [file, { ...file, user: 'UOTHER' }, { ...file, is_external: true }],
       text: '  approve this\n',
+      blocks: [{ type: 'rich_text', elements: [] }],
       ts: '1731000000.009999',
     },
     { token: 'private-token' },
   )
+  const raw = JSON.parse(JSON.stringify(body))
+  delete raw.token
+  for (const entry of raw.event.files) {
+    delete entry.url_private
+    delete entry.url_private_download
+  }
   assert.deepEqual(normalize(body, identity), {
     source: 'slack',
+    raw,
     accountId: 'TTEST:ATEST',
     eventId: 'Ev1',
     kind: 'dm',
@@ -48,6 +57,7 @@ test('owner DMs retain text, timestamps and file metadata without private URLs o
     text: body.event.text,
     attachments: [{ ref: 'FFILE', name: 'note.txt', size: 3, type: 'text/plain' }],
   })
+  assert.equal(file.url_private, 'https://example.invalid/private')
   const only = normalize(message({ text: '', files: [file] }), identity)
   assert.ok(typeof only === 'object')
   assert.equal(only.attachments.length, 1)

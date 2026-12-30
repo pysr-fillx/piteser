@@ -24,7 +24,11 @@ export function telegramApi(poll: (offset: number, attempt: number) => Response 
     const method = url.pathname.split('/').at(-1)!
     calls.push(method)
     assert.equal(url.origin, 'https://api.telegram.org')
-    if (method === 'getMe') return Response.json({ ok: true, result: { id: 8, is_bot: true } })
+    if (method === 'getMe')
+      return Response.json({
+        ok: true,
+        result: { id: 8, is_bot: true, first_name: 'Piteser', username: 'piteser_bot' },
+      })
     assert.equal(method, 'getUpdates')
     if (typeof init?.body !== 'string') throw new Error('Expected a JSON body')
     const { offset, allowed_updates } = JSON.parse(init.body)

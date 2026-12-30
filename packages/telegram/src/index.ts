@@ -1,9 +1,9 @@
 import timers from 'node:timers/promises'
 import { z } from 'zod'
 import type { Opts } from '@grammyjs/types'
-import { SetupError, type Connector, type Ingest } from '@piteser/core'
+import { displayProfile, SetupError, type Connector, type Ingest } from '@piteser/core'
 import { deadlineSignal } from '@piteser/core/deadlines'
-import { normalize, telegramId, updates } from './router.ts'
+import { names, normalize, telegramId, updates } from './router.ts'
 
 export { normalize } from './router.ts'
 
@@ -28,7 +28,7 @@ export function readTelegramSettings(env: NodeJS.ProcessEnv): TelegramSettings |
   return Object.freeze({ botToken: token.data, ownerId: owner.data })
 }
 
-const identity = z.object({ id: telegramId, is_bot: z.literal(true) })
+const identity = z.object({ id: telegramId, is_bot: z.literal(true), ...names })
 const result = z.object({ ok: z.literal(true), result: z.unknown() })
 const rateLimit = z.object({ parameters: z.object({ retry_after: z.int().positive() }) })
 type Options = { fetchImpl?: typeof fetch; report?: (message: string) => void }
@@ -62,7 +62,7 @@ function client(settings: TelegramSettings, fetchImpl: typeof fetch, signal: Abo
       try {
         const bot = identity.parse(await call('getMe', {}))
         if (bot.id === settings.ownerId) throw new Error('Expected a human owner.')
-        return bot.id
+        return bot
       } catch {
         // Fetch errors may contain the token-bearing URL.
         throw new SetupError('Telegram getMe failed. Check the bot, owner and connection.')
@@ -74,8 +74,8 @@ function client(settings: TelegramSettings, fetchImpl: typeof fetch, signal: Abo
   }
 }
 
-export function checkTelegram(settings: TelegramSettings) {
-  return client(settings, globalThis.fetch, new AbortController().signal).verify()
+export async function checkTelegram(settings: TelegramSettings) {
+  return (await client(settings, globalThis.fetch, new AbortController().signal).verify()).id
 }
 
 export function createTelegramConnector(
@@ -88,7 +88,8 @@ export function createTelegramConnector(
   let startup: Promise<void> | undefined
   let polling: Promise<void> | undefined
 
-  async function poll(botId: number, ingest: Ingest) {
+  async function poll(bot: z.output<typeof identity>, ingest: Ingest) {
+    const botProfiles = displayProfile(String(bot.id), bot.first_name, bot.username)
     // Telegram retains unconfirmed updates. On restart read its pending queue
     // from the beginning and let SQLite deduplicate a replay after a crash.
     let offset = 0
@@ -104,7 +105,7 @@ export function createTelegramConnector(
         }
         for (const update of batch.data.sort((a, b) => a.update_id - b.update_id)) {
           if (signal.aborted) return
-          ingest(normalize(botId, settings.ownerId, update))
+          ingest(normalize(bot.id, settings.ownerId, update, botProfiles))
           // The next getUpdates confirms earlier deliveries. Never advance
           // beyond a failed write, even when a later message is in this batch.
           offset = Math.max(offset, update.update_id + 1)
@@ -120,8 +121,8 @@ export function createTelegramConnector(
   }
 
   async function start(ingest: Ingest) {
-    const id = await api.verify()
-    if (!signal.aborted) polling = poll(id, ingest)
+    const bot = await api.verify()
+    if (!signal.aborted) polling = poll(bot, ingest)
   }
   return {
     source: 'telegram',

@@ -16,7 +16,13 @@ const photo = {
 
 test('Telegram retains owner messages even when the Bot API omits file metadata', async () => {
   const batch = [
-    update(101, { text: 'before' }),
+    {
+      future_update_field: true,
+      ...update(101, {
+        text: 'before',
+        from: { id: 7, is_bot: false, first_name: 'Alex', last_name: 'Morgan', username: 'alex' },
+      }),
+    },
     update(102, {
       document: { ...document, file_name: 'note', file_size: 0 },
       caption: 'empty file',
@@ -51,6 +57,14 @@ test('Telegram retains owner messages even when the Bot API omits file metadata'
     assert.deepEqual(offsets, [0, 108])
     assert.deepEqual(sink.counts, { stored: 7, duplicate: 0, ignored: 0, invalid: 0 })
     assert.deepEqual(
+      events.map((event) => event.raw),
+      batch,
+    )
+    assert.deepEqual(events[0]?.profiles, [
+      { id: '8', name: 'Piteser', username: 'piteser_bot' },
+      { id: '7', name: 'Alex Morgan', username: 'alex' },
+    ])
+    assert.deepEqual(
       events.map(({ eventId, text, attachments }) => [eventId, text, attachments]),
       [
         ['101', 'before', []],
@@ -66,6 +80,33 @@ test('Telegram retains owner messages even when the Bot API omits file metadata'
     await channel.stop()
     store.close()
   }
+})
+
+test('Telegram keeps only supported ranges and link targets from the matching message field', () => {
+  const text = '🚀 *raw* Alex &amp;'
+  const event = normalize(
+    8,
+    7,
+    update(11, {
+      text,
+      entities: [
+        { type: 'bold', offset: 3, length: 5 },
+        { type: 'text_mention', offset: 9, length: 4, user: { id: 9, first_name: 'Private' } },
+        { type: 'code', offset: 1, length: 1 },
+        { type: 'unknown', offset: 0, length: 2 },
+        { type: 'italic', offset: -1, length: 3 },
+        { type: 'underline', offset: 0, length: 99 },
+        { type: 'text_link', offset: 3, length: 5, url: 'custom://example' },
+      ],
+      caption_entities: [{ type: 'spoiler', offset: 0, length: 2 }],
+    }),
+  )
+  assert.ok(typeof event === 'object')
+  assert.equal(event.text, text)
+  assert.deepEqual(event.entities, [
+    { type: 'bold', offset: 3, length: 5 },
+    { type: 'tag', offset: 9, length: 4 },
+  ])
 })
 
 test('Telegram filters unrelated deliveries and identifies malformed owner messages', () => {

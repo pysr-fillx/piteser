@@ -1,11 +1,12 @@
 import { closeSync, constants, fchmodSync, mkdirSync, openSync } from 'node:fs'
 import { join } from 'node:path'
 import { DatabaseSync, type StatementSync } from 'node:sqlite'
-import type { Append } from '@piteser/core'
+import type { Append, InboundEvent } from '@piteser/core'
 
 export class EventStore {
   private readonly db: DatabaseSync
   private readonly insert: StatementSync
+  private readonly profile: StatementSync
   private readonly now: () => number
 
   constructor(directory: string, now: () => number = () => Date.now()) {
@@ -27,6 +28,7 @@ export class EventStore {
         PRAGMA busy_timeout = 1000;
         PRAGMA journal_mode = WAL;
         PRAGMA synchronous = FULL;
+        BEGIN IMMEDIATE;
         CREATE TABLE IF NOT EXISTS events (
           seq INTEGER PRIMARY KEY,
           source TEXT NOT NULL,
@@ -38,28 +40,56 @@ export class EventStore {
           message_id TEXT NOT NULL,
           sender_id TEXT NOT NULL,
           sender_kind TEXT NOT NULL,
+          sender_label TEXT,
           occurred_at INTEGER,
           received_at INTEGER NOT NULL,
           text TEXT NOT NULL,
           attachments TEXT NOT NULL CHECK (json_valid(attachments)),
+          entities TEXT CHECK (entities IS NULL OR json_valid(entities)),
+          raw TEXT CHECK (raw IS NULL OR json_valid(raw)),
           UNIQUE(source, account_id, event_id)
         ) STRICT;
         CREATE INDEX IF NOT EXISTS source_receipts ON events(source, received_at);
         CREATE INDEX IF NOT EXISTS all_receipts ON events(received_at);
         CREATE INDEX IF NOT EXISTS conversation_receipts
           ON events(source, account_id, channel_id, thread_id, received_at);
+        CREATE TABLE IF NOT EXISTS profiles (
+          source TEXT NOT NULL,
+          account_id TEXT NOT NULL,
+          user_id TEXT NOT NULL,
+          name TEXT,
+          username TEXT,
+          PRIMARY KEY (source, account_id, user_id)
+        ) STRICT;
         CREATE TABLE IF NOT EXISTS timers (
           id TEXT PRIMARY KEY,
           text TEXT NOT NULL,
           due_at INTEGER NOT NULL
         ) STRICT;
       `)
+      // The listener and local timer writer may open an older journal together.
+      const columns = this.db.prepare('PRAGMA table_info(events)').all()
+      if (!columns.some((column) => column.name === 'sender_label'))
+        this.db.exec('ALTER TABLE events ADD COLUMN sender_label TEXT')
+      for (const name of ['entities', 'raw']) {
+        if (!columns.some((column) => column.name === name))
+          this.db.exec(
+            `ALTER TABLE events ADD COLUMN ${name} TEXT CHECK (${name} IS NULL OR json_valid(${name}))`,
+          )
+      }
+      this.db.exec('COMMIT')
       this.insert = this.db.prepare(`
         INSERT INTO events (
           source, account_id, event_id, kind, channel_id, thread_id, message_id,
-          sender_id, sender_kind, occurred_at, received_at, text, attachments
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          sender_id, sender_kind, sender_label, occurred_at, received_at, text, attachments, entities, raw
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(source, account_id, event_id) DO NOTHING
+      `)
+      this.profile = this.db.prepare(`
+        INSERT INTO profiles (source, account_id, user_id, name, username) VALUES (?, ?, ?, ?, ?)
+        ON CONFLICT(source, account_id, user_id) DO UPDATE SET
+          name = excluded.name, username = excluded.username
+        WHERE name IS NOT excluded.name OR username IS NOT excluded.username
       `)
     } catch (error) {
       this.db.close()
@@ -68,7 +98,33 @@ export class EventStore {
   }
 
   readonly append: Append = (event) => {
-    const result = this.insert.run(
+    if (!event.profiles?.length)
+      return this.insertEvent(event).changes === 1 ? 'stored' : 'duplicate'
+
+    // Update names in the same commit. A replay cannot roll a username back.
+    this.db.exec('BEGIN IMMEDIATE')
+    try {
+      const result = this.insertEvent(event)
+      if (result.changes === 1) {
+        for (const user of event.profiles)
+          this.profile.run(
+            event.source,
+            event.accountId,
+            user.id,
+            user.name ?? null,
+            user.username ?? null,
+          )
+      }
+      this.db.exec('COMMIT')
+      return result.changes === 1 ? 'stored' : 'duplicate'
+    } catch (error) {
+      this.db.exec('ROLLBACK')
+      throw error
+    }
+  }
+
+  private insertEvent(event: InboundEvent) {
+    return this.insert.run(
       event.source,
       event.accountId,
       event.eventId,
@@ -78,12 +134,14 @@ export class EventStore {
       event.messageId,
       event.senderId,
       event.senderKind,
+      event.senderLabel ?? null,
       event.occurredAt,
       this.now(),
       event.text,
       JSON.stringify(event.attachments),
+      event.entities?.length ? JSON.stringify(event.entities) : null,
+      event.raw ? JSON.stringify(event.raw) : null,
     )
-    return result.changes === 1 ? 'stored' : 'duplicate'
   }
 
   appendLocal(source: 'manual' | 'timer', id: string, text: string, occurredAt = this.now()) {
