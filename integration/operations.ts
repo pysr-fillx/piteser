@@ -68,6 +68,30 @@ test('the demo exercises real IAM, storage, approvals and investigation with loc
   assert.equal((await snapshot()).approvals.length, 1)
 })
 
+test('sample agents run with distinct read grants and record their own tool calls', async (t) => {
+  const directory = await folder(t)
+  await seedJournal(directory, Date.now())
+  const app = messagesApi(directory, labels)
+  const post = (body: unknown) =>
+    app.request(origin + path, { method: 'POST', headers, body: JSON.stringify(body) })
+  for (const profile of ['investigator', 'monitor', 'owner', 'unknown'])
+    assert.equal((await post({ action: 'example', profile })).status, 400)
+  assert.equal((await post({ action: 'ask', agentId: 'thread', prompt: 'Why?' })).status, 400)
+  assert.equal((await post({ action: 'example', profile: 'thread', prompt: 'Other' })).status, 400)
+  for (const profile of ['workflow', 'thread'])
+    assert.equal((await post({ action: 'example', profile })).status, 200)
+  const { calls } = z
+    .object({
+      calls: z.array(z.object({ agentId: z.string(), tool: z.string(), outcome: z.string() })),
+    })
+    .parse(await (await app.request(origin + path, { headers })).json())
+  assert.deepEqual(calls, [
+    { agentId: 'thread', tool: 'slack_read_thread', outcome: 'allowed' },
+    { agentId: 'workflow', tool: 'github_failed_jobs', outcome: 'allowed' },
+    { agentId: 'workflow', tool: 'github_runs', outcome: 'allowed' },
+  ])
+})
+
 test('only a paired owner can use configured operations and every approval reloads the grants', async (t) => {
   const directory = await folder(t)
   const original = process.env
@@ -103,6 +127,17 @@ test('only a paired owner can use configured operations and every approval reloa
       headers: { ...base, cookie, origin: from },
       body: JSON.stringify(body),
     })
+  assert.equal((await post({ action: 'example', profile: 'thread' })).status, 400)
+  const configState = await app.request(site + path, { headers: { ...base, cookie } })
+  const { policy } = z
+    .object({
+      policy: z.object({ principals: z.array(z.object({ id: z.string(), kind: z.string() })) }),
+    })
+    .parse(await configState.json())
+  assert.deepEqual(
+    policy.principals.filter((p) => p.kind === 'agent'),
+    [{ id: 'investigator', kind: 'agent' }],
+  )
   assert.equal((await post(propose, 'https://other.test')).status, 403)
   const { id, status } = approval.parse(await (await post(propose)).json())
   assert.equal(status, 'pending')

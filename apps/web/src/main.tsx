@@ -48,6 +48,7 @@ import { ContentPicker, GroupPicker } from './components/grouping.tsx'
 import { Conversations } from './components/conversations.tsx'
 import { roomKey, ConversationSidebar } from './components/chat-list.tsx'
 import { isSection, section, type Section } from './sections.ts'
+import { agent } from '../agents.ts'
 import { Operations } from './components/operations.tsx'
 import './styles.css'
 import './messages.css'
@@ -75,7 +76,10 @@ const providers = createRoute({
 const operations = createRoute({
   getParentRoute: () => rootRoute,
   path: '/operations',
-  validateSearch: z.object({ tab: section.catch('agents') }),
+  validateSearch: z.object({
+    tab: section.catch('agents'),
+    agent: agent.optional().catch(undefined),
+  }),
   component: OperationsRoute,
 })
 function OperationsRoute() {

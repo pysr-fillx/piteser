@@ -65,7 +65,8 @@ A proposal pins the repository, workflow run ID and attempt for ten minutes. App
 
 Run `npm run demo:web` and open [the sample investigator](http://127.0.0.1:4174/operations?tab=agents). The demo uses fixed sample responses for the model and both CLIs. It sends no requests to a provider or chat. Its SQLite files are removed when you stop the demo.
 
-- **Agents** runs a private investigation. The example traces a deployment failure through GitHub Actions, ECS events and a log excerpt.
+- **Agents** lists the available agents in a secondary sidebar. On narrow screens the list sits above the workspace. Select an agent or move between agents with the up and down arrows. The URL keeps the selection on reload. Each agent has its own question, result and set of permitted reads. Expand a tool under its integration to see its name, description and resource. **Inspect access** opens that agent’s permission simulator.
+  The paired workspace offers the Deployment investigator. The demo also includes a GitHub-only Workflow reviewer and a Slack-only Thread summarizer. These two sample agents cannot run on the paired host.
 - **Integrations** lists configured accounts and resources. **Tools** lets the operator inspect an individual read and test its arguments. A successful configuration check does not establish live access.
 - **Access** lists role bindings and simulates tool decisions by caller and audience. The simulator never executes a tool. Change grants in the host’s private configuration file. Open the page again or select Refresh to reload it.
 - **Activity** keeps the latest 50 tool receipts visible. Filter by run ID, caller, resource or operation. Expand a row for the precise time and permission.

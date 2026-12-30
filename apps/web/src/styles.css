@@ -626,13 +626,13 @@ dd {
   text-align: right;
 }
 
-.providers {
+.directory {
   --provider-line: color-mix(in srgb, var(--line) 80%, var(--panel));
   display: grid;
   grid-template-columns: 16rem minmax(0, 1fr);
   align-items: start;
 }
-.provider-sidebar {
+.directory-sidebar {
   position: sticky;
   top: 0;
   display: flex;
@@ -643,19 +643,19 @@ dd {
   border-right: 1px solid var(--line);
   background: var(--paper);
 }
-.providers .page-head {
+.directory .page-head {
   min-height: 56px;
   padding-inline: 8px;
   margin-bottom: 5px;
 }
-.providers h1,
+.directory h1,
 .provider-detail h2 {
   font-size: 16px;
   font-weight: 600;
   line-height: 28px;
   letter-spacing: -0.3px;
 }
-.provider-refresh {
+.directory-refresh {
   justify-content: start;
   margin-top: auto;
   border-radius: 6px;
@@ -663,12 +663,12 @@ dd {
   font-size: 12px;
   font-variant-numeric: tabular-nums;
 }
-.provider-list {
+.directory-list {
   display: grid;
   gap: 3px;
   margin-bottom: 8px;
 }
-.provider-option {
+.directory-option {
   display: flex;
   align-items: center;
   gap: 11px;
@@ -682,13 +682,13 @@ dd {
 .provider-step + .provider-step {
   border-top: 1px solid var(--provider-line);
 }
-.provider-option:hover {
+.directory-option:hover {
   background: color-mix(in srgb, var(--muted) 5%, transparent);
 }
-.provider-option[aria-selected='true'] {
+.directory-option[aria-selected='true'] {
   background: color-mix(in srgb, var(--ink) 6%, transparent);
 }
-.provider-option:focus-visible,
+.directory-option:focus-visible,
 .provider-detail:focus-visible {
   outline-offset: -3px;
 }
@@ -785,10 +785,10 @@ dd {
   flex-basis: 100%;
 }
 @container (max-width: 43rem) {
-  .providers {
+  .directory {
     display: block;
   }
-  .provider-sidebar {
+  .directory-sidebar {
     position: static;
     height: auto;
     display: grid;
@@ -798,20 +798,20 @@ dd {
     border-bottom: 1px solid var(--line);
     padding-inline: 12px;
   }
-  .providers .page-head {
+  .directory .page-head {
     margin: 0;
     padding-inline: 0;
   }
-  .provider-list {
+  .directory-list {
     grid-column: 1 / -1;
     margin-bottom: 0;
   }
-  .provider-refresh {
+  .directory-refresh {
     grid-column: 2;
     grid-row: 1;
     margin-top: 0;
   }
-  .provider-refresh span {
+  .directory-refresh span {
     display: none;
   }
   .provider-body {

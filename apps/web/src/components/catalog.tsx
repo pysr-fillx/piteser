@@ -7,16 +7,13 @@ import {
   LockKeyhole,
   Play,
   Search,
-  Send,
   X,
 } from 'lucide-react'
 import { z } from 'zod'
 import { createAuthorizer } from '@piteser/core/authorization'
-import type { Decision, Integration, ToolDefinition, ToolResult } from '@piteser/core/tools'
-import github from '@lobehub/icons-static-svg/icons/github.svg'
-import aws from '@lobehub/icons-static-svg/icons/aws-color.svg'
+import type { Decision, ToolDefinition, ToolResult } from '@piteser/core/tools'
 import type { Operation, OperationResult, Overview } from '../../server/operations.ts'
-import slack from '../slack.png'
+import { Mark, platforms, titles } from './tool-labels.tsx'
 import { Button } from './ui/button.tsx'
 import { Choice, Panel } from './ui/controls.tsx'
 import './catalog.css'
@@ -27,39 +24,12 @@ type Props = {
   pending: boolean
 }
 
-const marks = { slack, github, aws }
-const platforms = { slack: 'Slack', telegram: 'Telegram', github: 'GitHub', aws: 'AWS' }
-const titles = new Map([
-  ['slack_read_thread', 'Read thread'],
-  ['slack_search', 'Search messages'],
-  ['telegram_read_thread', 'Read thread'],
-  ['telegram_search', 'Search messages'],
-  ['github_runs', 'Workflow runs'],
-  ['github_failed_jobs', 'Failed jobs'],
-  ['github_checks', 'Commit checks'],
-  ['github_retry_failed', 'Retry failed jobs'],
-  ['aws_service_events', 'Service events'],
-  ['aws_logs', 'CloudWatch logs'],
-])
 const context = {
   actorId: 'owner',
   agentId: 'investigator',
   audience: 'private',
   runId: 'preview',
 } as const
-
-function Mark({ source }: { source: Integration }) {
-  return source === 'telegram' ? (
-    <Send size={17} className="text-sky-500" />
-  ) : (
-    <img
-      className="size-[18px] shrink-0 object-contain"
-      data-mark={source}
-      src={marks[source]}
-      alt=""
-    />
-  )
-}
 
 function Access({ allowed }: { allowed: boolean }) {
   return (

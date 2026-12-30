@@ -1,4 +1,5 @@
 import { readJournal } from './read.ts'
+import { sampleAgent } from '../agents.ts'
 import type { AgentModel } from '@piteser/core/runner'
 import { createPlatform } from '../../bot/src/platform.ts'
 import { automate } from '../../bot/src/automation/cli.ts'
@@ -79,6 +80,14 @@ export const exampleCommand: Command = async (program, args) => {
 }
 
 const model: AgentModel = async ({ steps, tools }) => {
+  if (tools.every((tool) => tool.name.startsWith('slack_'))) {
+    if (!steps.length) return { id: 'thread', call: { name: 'slack_read_thread', input: {} } }
+    return {
+      answer: steps[0]!.result.ok
+        ? 'The team wants feedback on the updated onboarding mockups, especially the new navigation.'
+        : 'The sample thread could not be read.',
+    }
+  }
   const calls = [
     { name: 'github_runs', input: {} },
     { name: 'github_failed_jobs', input: { runId: 1842 } },
@@ -89,6 +98,10 @@ const model: AgentModel = async ({ steps, tools }) => {
   if (call) return { id: 'sample-' + steps.length, call }
   if (steps.some((step) => !step.result.ok))
     return { answer: 'A sample read failed. Check the activity log.' }
+  if (tools.every((tool) => tool.name.startsWith('github_')))
+    return {
+      answer: 'Run #1842 failed in the Deploy job at the “Wait for service stability” step.',
+    }
   if (steps.length < 4)
     return {
       answer:
@@ -110,7 +123,7 @@ export function examplePlatform(directory: string) {
         .prepare("SELECT thread_id FROM events WHERE source='slack' AND event_id='EvSample342'")
         .get()?.thread_id,
   )
-  return createPlatform(
+  const platform = createPlatform(
     directory,
     {
       github: { repository, read: readers, automate: true, retry: true },
@@ -138,6 +151,31 @@ export function examplePlatform(directory: string) {
     model,
     exampleCommand,
   )
+  // The two extra profiles exist only on the synthetic platform. Copy one
+  // private read role each, leaving all channel and approval grants unchanged.
+  const { policy } = platform
+  const roles = { workflow: 'CI reader', thread: 'Slack reader' } as const
+  const bindings = sampleAgent.options.flatMap((principalId) =>
+    policy.bindings
+      .filter(
+        (binding) =>
+          binding.principalId === 'investigator' &&
+          binding.roleId === roles[principalId] &&
+          binding.audiences.includes('private'),
+      )
+      .map((binding) => ({ ...binding, principalId, audiences: ['private'] as const })),
+  )
+  return {
+    ...platform,
+    policy: {
+      ...policy,
+      principals: [
+        ...policy.principals,
+        ...sampleAgent.options.map((id) => ({ id, kind: 'agent' as const })),
+      ],
+      bindings: [...policy.bindings, ...bindings],
+    },
+  }
 }
 
 export async function seedOperations(directory: string) {

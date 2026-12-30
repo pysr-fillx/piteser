@@ -10,6 +10,7 @@ import { AutomationQueue } from '../../bot/src/automation/queue.ts'
 import { RetryApprovalError, RetryApprovals } from '../../bot/src/approvals.ts'
 import { retryFailed } from '../../bot/src/tools/retry.ts'
 import { exampleCommand, examplePlatform } from './example.ts'
+import { agents, sampleAgent } from '../agents.ts'
 
 function approvals(platform: Platform, sample: boolean) {
   if (!platform.retry) return
@@ -58,6 +59,7 @@ export type Overview = ReturnType<typeof snapshot>
 
 const input = z.discriminatedUnion('action', [
   z.strictObject({ action: z.literal('ask'), prompt: z.string().trim().min(1).max(4000) }),
+  z.strictObject({ action: z.literal('example'), profile: sampleAgent }),
   z.strictObject({
     action: z.literal('read'),
     name: z.string().regex(/^[a-z_]{1,64}$/),
@@ -84,12 +86,13 @@ async function perform(
   signal: AbortSignal,
 ) {
   const context = ownerRun()
-  if (request.action === 'ask') {
+  if (request.action === 'ask' || request.action === 'example') {
     if (!platform.model) throw new Error('No model available')
+    const example = request.action === 'example' ? request.profile : undefined
     const result = await investigate(
       { ...platform, model: platform.model },
-      context,
-      request.prompt,
+      example ? { ...context, agentId: example } : context,
+      request.action === 'example' ? agents[request.profile].question : request.prompt,
       signal,
     )
     return { ...result, runId: context.runId }
@@ -137,7 +140,7 @@ export function addOperations(app: Hono, directory: string, sample: boolean, pai
     if (!enabled()) return c.body(null, 403)
     if (c.req.header('content-type') !== 'application/json') return c.body(null, 415)
     const body = input.safeParse(await c.req.json().catch(() => null))
-    if (!body.success) return c.body(null, 400)
+    if (!body.success || (!sample && body.data.action === 'example')) return c.body(null, 400)
     if (busy) return c.body(null, 409)
     busy = true
     try {
