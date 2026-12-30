@@ -5,10 +5,20 @@ import {
   type AutomationFocus,
   type AutomationsQuery,
 } from '@piteser/core/operations/automations'
-import { Badge, Card, EmptyState, Input, QueryState, ToolIcon, useDomain } from '@piteser/dashboard'
+import {
+  Badge,
+  Card,
+  EmptyState,
+  Input,
+  QueryState,
+  SourceIcon,
+  ToolIcon,
+  useDomain,
+} from '@piteser/dashboard'
 import { Button, cn } from '@piteser/ui'
 import { CalendarDays, ChevronRight, MessagesSquare, Search, Workflow } from 'lucide-react'
 import { useId, useState, type ReactNode } from 'react'
+import { Releases } from './Releases.tsx'
 import { Forecast } from './Forecast.tsx'
 import { monitorLabel, Slack } from './Slack.tsx'
 import { RuleStatus, Schedule, TriggerIcon, triggerLabel, WorkflowDetail } from './Workflow.tsx'
@@ -83,6 +93,9 @@ export default function Automations() {
   const jobs = workflows.filter((job) =>
     [job.title, job.id, job.project ?? ''].some((value) => value.toLowerCase().includes(term)),
   )
+  const releases = data.releases.filter((key) =>
+    (projectNames[key] + ' production releases on X').toLowerCase().includes(term),
+  )
   const showSlack = 'slack monitoring'.includes(term)
   const rule = selected?.kind === 'schedule' && schedules.find((item) => item.id === selected.id)
   const job = selected?.kind === 'workflow' && workflows.find((item) => item.id === selected.id)
@@ -99,11 +112,10 @@ export default function Automations() {
     offset: input?.offset ?? 0,
     move: (offset: number) => {
       if (!selected || selected.kind === 'schedule') return
-      const focus =
-        selected.kind === 'slack'
-          ? { kind: selected.kind }
-          : { kind: selected.kind, id: selected.id }
-      setInput({ focus, offset })
+      if (input?.focus) setInput({ focus: input.focus, offset })
+      else if (selected.kind === 'slack') setInput({ focus: { kind: 'slack' }, offset })
+      else if (selected.kind === 'workflow')
+        setInput({ focus: { kind: selected.kind, id: selected.id }, offset })
     },
   }
   return (
@@ -194,7 +206,18 @@ export default function Automations() {
               />
             </>
           )}
-          {!showSlack && !rules.length && !jobs.length && (
+          {releases.map((project) => (
+            <Entry
+              key={'release-' + project}
+              label={projectNames[project] + ' releases on X'}
+              title={projectNames[project] + ' releases on X'}
+              caption="Production release history"
+              icon={<SourceIcon source="release" className="mx-1.5 size-4" />}
+              active={selected?.kind === 'release' && selected.id === project}
+              open={() => inspect({ kind: 'release', id: project })}
+            />
+          ))}
+          {!showSlack && !rules.length && !jobs.length && !releases.length && (
             <div className="grid justify-items-start gap-2 p-3">
               <p>No matching automations</p>
               <Button size="sm" variant="outline" onClick={() => setSearch('')}>
@@ -230,7 +253,8 @@ export default function Automations() {
           />
         )}
         {selected?.kind === 'slack' && <Slack settings={slack} detail={selected} page={page} />}
-        {selected && selected.kind !== 'slack' && (
+        {selected?.kind === 'release' && <Releases detail={selected} page={page} />}
+        {(selected?.kind === 'workflow' || selected?.kind === 'schedule') && (
           <Forecast
             rules={rules}
             at={query.dataUpdatedAt}

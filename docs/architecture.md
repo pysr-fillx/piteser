@@ -10,6 +10,8 @@ A Slack thread can produce several work items. The [coordinator](../packages/age
 
 The [scheduler](../packages/agent/src/schedules.ts) owns the clock, event cursor and retries. It asks the [workspace scope](../packages/agent/src/workspace-scope.ts) which sources are eligible. The same scope applies to the paired workspace, task commands and operations views. The [Work projection](../packages/agent/src/operations/work.ts) gives the six apps a shared identity for the result. Each app reads its own detail and links back to the domain that owns a decision.
 
+For [production announcements](x-announcements.md), the [host](../apps/bot/src/announcements/host.ts) binds a read-only [release verifier](../packages/agent/src/releases/github.ts), isolated [writing and review](../packages/agent/src/announcements/writing.ts) and an [X adapter](../packages/x/src/index.ts). The [worker](../packages/agent/src/announcements.ts) coordinates checks and retries. Only the adapter handles credentials and claims a send. Work, Automations and Activity read a shared, limited receipt from the journal.
+
 The [running system diagram](operations.md#how-the-running-service-fits-together) covers the implemented sources. GitHub issues and Telegram groups below describe extension points. The current bot receives private Telegram messages.
 
 ## Start with what the owner expects

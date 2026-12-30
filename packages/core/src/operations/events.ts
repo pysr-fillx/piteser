@@ -6,6 +6,11 @@ export type ActivityStage = z.infer<typeof activityStage>
 // An allowlist of observable facts. Labels describe what the event itself proves.
 // In particular, a report, model response or owner assessment is not a delivery receipt.
 export const activityEvents = {
+  'announcement.posted': ['delivery', 'X post confirmed'],
+  'announcement.rejected': ['delivery', 'X post rejected'],
+  'announcement.unknown': ['delivery', 'X delivery unconfirmed'],
+  'announcement.skipped': ['routing', 'No suitable public announcement'],
+  'announcement.duplicate': ['routing', 'Duplicate announcement skipped'],
   'slack.mention_received': ['intake', 'Slack request received'],
   'slack.review_requested': ['routing', 'Review requested'],
   'slack.decision_requested': ['routing', 'Classification requested'],
