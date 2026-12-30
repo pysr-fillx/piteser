@@ -5,6 +5,7 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
+    "./releases": "./src/releases/github.ts",
     "./operations/*": "./src/operations/*.ts"
   },
   "dependencies": {
