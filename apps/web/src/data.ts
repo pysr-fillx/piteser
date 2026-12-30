@@ -35,6 +35,8 @@ export function useEvents(params: RequestParams, seconds: number, enabled = true
       const search = new URLSearchParams({ kind: params.kind })
       if (params.range) search.set('range', params.range)
       if (params.q) search.set('q', params.q)
+      if (params.target) search.set('target', params.target)
+      if (params.repo) search.set('repo', params.repo)
       if (params.group) search.set('group', params.group)
       if (params.content) search.set('content', params.content)
       if (params.room) search.set('room', String(params.room))

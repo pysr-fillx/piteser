@@ -16,6 +16,8 @@ import { section, sections, isSection, type Section } from '../sections.ts'
 import { view, viewNames, type View } from '../../contract.ts'
 import brand from '../mark.svg'
 import slack from '../slack.png'
+import aws from '@lobehub/icons-static-svg/icons/aws-color.svg'
+import github from '@lobehub/icons-static-svg/icons/github.svg'
 import { DisconnectDevice } from './device-pairing.tsx'
 import {
   Sidebar,
@@ -40,6 +42,10 @@ export function SourceIcon({ value }: { value: View }) {
       return <img src={slack} width="15" height="15" alt="" />
     case 'telegram':
       return <Send size={15} className="text-sky-500" />
+    case 'aws':
+      return <img src={aws} width="15" height="15" alt="" />
+    case 'github':
+      return <img className="github-mark" src={github} width="15" height="15" alt="" />
     case 'timer':
       return <Timer size={15} />
     case 'manual':

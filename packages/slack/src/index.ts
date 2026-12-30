@@ -49,7 +49,7 @@ export function createSlackConnector(
     report?: (message: string) => void
     investigateOwner?: OwnerInvestigation | undefined
   } = {},
-): Connector {
+) {
   let startup: Promise<void> | undefined
   let socket: SocketModeClient | undefined
   let receive: ReturnType<typeof receiver> | undefined
@@ -88,5 +88,5 @@ export function createSlackConnector(
       if (receive) socket?.off('slack_event', receive)
       await Promise.all([replies?.stop(), socket?.disconnect()])
     },
-  }
+  } satisfies Connector
 }

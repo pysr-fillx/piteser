@@ -1,14 +1,16 @@
 # Piteser
 
-Piteser records Slack, Telegram Bot, Timer and Manual events in a private SQLite journal. Both bot connectors receive messages by default. You can [enable timed agent replies in Slack](#enable-timed-agent-replies-in-slack) separately.
+Piteser records Slack, Telegram Bot, GitHub, AWS, Timer and Manual events in a private SQLite journal. Both bot connectors receive messages by default. You can [enable timed agent replies in Slack](#enable-timed-agent-replies-in-slack) separately.
 
 ## Ingestion
 
 With Node.js 24 or newer, run `npm ci` and `npm run web`, then open [Piteser](http://127.0.0.1:4173). Expand **Ingestion** in the [shadcn Base UI sidebar](https://ui.shadcn.com/docs/components/base/sidebar) to choose a source. Toggle the sidebar with ⌘B or Ctrl+B. On a phone, use the button beside the title.
 
-- [**All**](http://127.0.0.1:4173/?source=all) combines Slack, Telegram, completed timers and manual entries, newest receipt first. Search or filter by event type and time range. Pending timers stay in **Timer**.
+- [**All**](http://127.0.0.1:4173/?source=all) combines Slack, Telegram, GitHub and AWS activity, completed timers and manual entries, newest receipt first. Search or filter by event type and time range. Pending timers stay in **Timer**.
 - **Slack** shows owner direct messages and app mentions. Use the message-type menu to filter these or find messages with files.
 - **Telegram Bot** shows private messages, documents and photos sent to the bot by its owner.
+- [**GitHub**](http://127.0.0.1:4173/?source=github) shows activity across selected repositories. Choose a repository in the sidebar or phone picker. The **Timeline** menu filters pull requests, issues, reviews, comments, commits, CI/CD runs, deployments, releases, branches and tags. Select a row for details and a link to GitHub when available.
+- [**AWS**](http://127.0.0.1:4173/?source=aws) shows account and region timelines. Filter by API activity, Insights, sessions, alarms or ECS services. Expand **Last reported checks** to see the most recent result and time for each profile and stream.
 - **Timer** schedules local events. In **All timers** or **Scheduled**, enter text, choose a delay in seconds, minutes or hours, then select **Start timer**. Select a reminder under **Up next** to see its full text and deadline or cancel it. **Completed** shows the searchable history. The web server handles deadlines while the tab is closed. On restart, it records any overdue events with their original scheduled time.
 - **Manual** records typed text immediately. Press Enter or select **Submit event**. Use Shift+Enter for a new line.
 
@@ -34,13 +36,13 @@ Sender names and @usernames come from accepted deliveries and the existing bot i
 
 ### Local events and demo
 
-Manual and Timer work without Slack or Telegram credentials. They write local events only and cannot start an agent or send messages. To receive messages, [start the listener](#start-the-listener) separately. Both processes must see the same `PITESER_DATA_DIR`. The web app reads that setting from the environment or the root `.env`. Set `PITESER_WEB_PORT` in the shell for a different port.
+Manual and Timer work without external credentials. They write local events only and cannot start an agent or send messages. To receive external events, [start the listener](#start-the-listener) separately. Both processes must see the same `PITESER_DATA_DIR`. The web app reads that setting from the environment or the root `.env`. Set `PITESER_WEB_PORT` in the shell for a different port.
 
-Search each source by text, sender name, @username, sender ID, channel ID or filename. The time range uses receipt time. Open a row for details. Auto-refresh reads the journal every five seconds by default and cannot check the external connection.
+Search each source by text, sender name, @username, sender ID, channel ID or filename. GitHub also searches numbers such as `#42`, branches, commit SHAs, labels and environments. AWS also searches account, region, service, operation, error and resource names. Both activity timelines and their time filters use provider timestamps when available. Other feeds use receipt time for the range filter. Open a row for details. Auto-refresh reads the journal every five seconds by default and cannot check the external connection.
 
-For a disposable journal, run `npm run demo:web` and open [the sample inbox](http://127.0.0.1:4174). It opens on **All** with synthetic Slack conversations, Telegram messages and file metadata, manual entries and completed timers. **Timer** also has a pending reminder you can cancel. Ctrl+C stops the demo and removes its data, including any entries you added.
+For a disposable journal, run `npm run demo:web` and open [the sample inbox](http://127.0.0.1:4174). It opens on **All** with synthetic Slack conversations, Telegram messages and file metadata, activity from two GitHub repositories, AWS activity, manual entries and completed timers. **Timer** also has a pending reminder you can cancel. Ctrl+C stops the demo and removes its data, including any entries you added.
 
-The web app reads Slack and Telegram history without modifying it. It never downloads files or sends messages. The [Slack mark](https://slack.com/media-kit) and fonts are served locally. Both `npm run web` and `npm run demo:web` listen on IPv4 loopback without sign-in. Keep these commands private to a trusted machine.
+The web app reads Slack, Telegram, GitHub and AWS history without modifying it. It never downloads files or sends messages. The [Slack mark](https://slack.com/media-kit) and fonts are served locally. Both `npm run web` and `npm run demo:web` listen on IPv4 loopback without sign-in. Keep these commands private to a trusted machine.
 
 ### Paired HTTPS deployment
 
@@ -68,21 +70,63 @@ npm ci
 npm run init
 ```
 
-Choose the bot connectors in the private `.env` file, or set up [Telegram Personal](docs/telegram-personal.md) on its own. [The template](.env.example) lists the settings. Keep unused groups blank. A partially configured source fails startup.
+Choose the ingestion sources in the private `.env` file, or set up [Telegram Personal](docs/telegram-personal.md) on its own. [The template](.env.example) lists the settings. Keep unused groups blank. A partially configured source fails startup.
 
 - **Slack** uses Socket Mode. Install the app with [the manifest](manifest.json) and create an app-level token with `connections:write`. Set the workspace, app and human owner IDs, bot token and app token. Ingestion needs only `im:history` and `app_mentions:read`. Invite it to channels where it should receive mentions.
 - **Telegram Bot** uses the Bot API. Set `TELEGRAM_BOT_TOKEN` and the numeric `TELEGRAM_OWNER_ID`. Use a single long poller per token with no active webhook.
+- **GitHub** uses the [signed-in GitHub CLI](#connect-github) to read selected organizations and repositories.
+- **AWS** uses the [AWS CLI](#connect-aws) to read activity for selected profiles and regions.
 
 ```sh
 npm run doctor
 npm start
 ```
 
-The diagnostic command verifies the configured bot identities with Slack `auth.test` and Telegram `getMe`. It does not start receiving events or test delivery. The bot connectors open Socket Mode or poll `getUpdates` when configured. Stop it with Ctrl+C or SIGTERM.
+For configured sources, the diagnostic checks Slack `auth.test`, Telegram `getMe`, GitHub repository discovery, AWS caller identity and wildcard region discovery. Per-stream permissions are checked during polling. It does not start receiving events or test delivery. The bot connectors open Socket Mode or poll `getUpdates` when configured. Stop the running listener with Ctrl+C or SIGTERM.
+
+The two CLI connectors run under the listener’s OS account. They launch installed commands without a shell and disable interactive prompts. If needed, set `PITESER_CLI_PATH` to a list of trusted absolute directories, such as `/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin`. They use the CLI’s existing sign-in and configuration files. Environment token overrides, access keys and Slack credentials are excluded from child processes. Only enable sources whose private activity may be read by everyone with access to this journal and its paired devices.
+
+## Connect GitHub
+
+Sign in with `gh auth login --hostname github.com` as the listener user and check `gh auth status`. Set either or both lists in the private `.env` file. For example, the following setting follows two organizations.
+
+```sh
+PITESER_GITHUB_ORGANIZATIONS=Studio-Labs,Example-io
+```
+
+Use `PITESER_GITHUB_REPOSITORIES=studio/web,studio/services` for individual repositories. Every cycle Piteser lists all pages of each organization, including private and archived repositories visible to the signed-in account. It combines the results with individual entries and removes duplicates. New repositories join automatically. If an organization listing fails, that list is skipped until the next successful discovery. Removing an organization leaves explicitly named repositories and existing history intact.
+
+The connector uses [gh api](https://cli.github.com/manual/gh_api) with GET requests to GitHub.com. It never creates a token or requests write access. The current CLI account may have wider privileges. Run `npm run doctor` to check the visible repository count, restart the listener and open **Ingestion → GitHub**. Clear both settings and restart to stop GitHub polling.
+
+The first poll looks back 24 hours for recent activity and default-branch commits. Existing branches and tags form a baseline. Subsequent polls start 90 seconds after the previous cycle finishes and follow changed branch heads, including new branches. A commit can appear once per branch. Branch and tag changes use the observation time. GitHub activity never starts an agent or posts a reply. The journal includes plain text (up to 65,536 characters per event) and selected metadata. It excludes API envelopes, file patches, workflow logs, release assets and deployment payloads.
+
+The listener reads paginated resource APIs, overlaps time windows by two minutes and tracks unfinished workflow runs and deployments by ID. Each repository and stream has a separate SQLite checkpoint. It advances only after all pages and writes succeed. Failed streams retry with backoff. Provider rate limits pause the connector. Refreshing the web app only rereads SQLite.
+
+Polling records observed states. Intermediate changes between polls and short-lived branches or tags can be missed. To avoid importing old history after a force push, the listener stops after 100 backdated commits without finding the previous tip. For workflows, deployments and releases it scans at least the newest 100 entries when available and continues into older pages while the entries are recent. Later changes outside this window can be missed. A merge, a successful workflow and a successful production deployment are separate records.
+
+## Connect AWS
+
+Use AWS CLI v2 with an existing named profile. For SSO, sign in separately with `aws sso login --profile team`. Keep `PITESER_AWS_TARGETS` blank to leave AWS polling off. To enable it, list one or more profile and region pairs in your private `.env` file.
+
+```sh
+PITESER_AWS_TARGETS=team@us-east-1,team@eu-west-1
+```
+
+Set `PITESER_AWS_TARGETS=*@*` to follow every local AWS CLI profile, including `default`, in all its enabled regions. This explicitly includes profiles added later. Each cycle reads `aws configure list-profiles`, skips profiles that cannot authenticate or discover regions and retries them on the next pass. Removed profiles stop polling. Another option is `*@us-east-1` for all profiles in one region. Wildcard discovery reports partial availability when some profiles work.
+
+Use `team@*` to discover all enabled regions with [DescribeRegions](https://docs.aws.amazon.com/cli/latest/reference/ec2/describe-regions.html). The profile needs a default region and `ec2:DescribeRegions` for discovery. Explicit regions work without that permission. Run `npm run doctor` and restart the listener. It resolves account IDs through STS and reads these activity sources independently.
+
+- [CloudTrail LookupEvents](https://docs.aws.amazon.com/cli/latest/reference/cloudtrail/lookup-events.html) reads all visible management events across services and checks Insights separately. This includes read and write operations and failed calls. Event history has a 90-day regional window and excludes data events such as individual S3 object reads.
+- **Sessions** includes CloudTrail `StartSession`, `ResumeSession` and `TerminateSession` calls, including denied attempts. [Session Manager](https://docs.aws.amazon.com/cli/latest/reference/ssm/describe-sessions.html) also supplies active and historical session states when `ssm:DescribeSessions` is allowed. API calls and status observations are separate records. The listener never opens a session or reads its transcript.
+- [CloudWatch](https://docs.aws.amazon.com/cli/latest/reference/cloudwatch/describe-alarm-history.html) supplies alarm history. [ECS](https://docs.aws.amazon.com/cli/latest/reference/ecs/describe-services.html) supplies recent service events using `ListClusters`, `ListServices` and `DescribeServices`.
+
+The first cycle looks back one hour and includes active sessions. Polls start 90 seconds after the previous cycle finishes and overlap by 15 minutes. Each profile, account, region and stream has a separate checkpoint. A failed read or write keeps the previous cursor. A denied stream retries after 15 minutes while the others continue. Long delays or short service histories can leave gaps. The scope is activity available through these read APIs. Piteser limits CLI calls to the listed operations and does not download logs.
+
+The journal retains selected event metadata, including actor, service, resource names, errors and ECS event messages. It excludes raw CloudTrail payloads, request bodies, credentials and session output. The AWS view shows the last recorded checks, including historical targets. Clear the setting and restart to stop collection. Local history is retained.
 
 ## Enable timed agent replies in Slack
 
-Only enable replies if the chosen agent may receive the text of owner DMs and human app mentions. By default, the listener sends the current message text without the leading bot tag and excludes files, journal history and Slack credentials. [Private owner investigations](docs/slack-tools.md) can separately grant scoped tools in owner DMs. Channel mentions stay text-only. Telegram and local events never trigger Slack replies.
+Only enable replies if the chosen agent may receive the text of owner DMs and human app mentions. By default, the listener sends the current message text without the leading bot tag and excludes files, journal history and Slack credentials. [Private owner investigations](docs/slack-tools.md) can separately grant scoped tools in owner DMs. Channel mentions stay text-only. Telegram, GitHub, AWS and local events never trigger Slack replies.
 
 1. Add the [`chat:write` bot scope](https://docs.slack.dev/reference/scopes/chat.write/) to the existing installation alongside the two read scopes and reinstall the Slack app. The repository manifest keeps its read-only defaults.
 2. In the listener's private `.env`, set `PITESER_SLACK_REPLIES=on`, set `PITESER_SLACK_AGENT_URL` to the complete Chat Completions endpoint, and set `PITESER_SLACK_AGENT_MODEL` to a model it serves. Set `PITESER_SLACK_AGENT_API_KEY` if the endpoint needs a bearer token. Use HTTPS or an HTTP loopback URL such as `http://127.0.0.1:8080/v1/chat/completions`.
@@ -94,14 +138,16 @@ An agent error or a five-minute timeout replaces the placeholder with a short fa
 
 ## What is recorded
 
-| Source   | Accepted events                                                                                                    | Delivery key                |
-| -------- | ------------------------------------------------------------------------------------------------------------------ | --------------------------- |
-| Slack    | Human owner's direct messages and explicit app mentions from the configured workspace, including threaded mentions | Workspace, app and event ID |
-| Telegram | Owner's private bot messages including text, supported documents and photos                                        | Bot ID and update ID        |
-| Timer    | Local text when the delay expires                                                                                  | Local timer ID              |
-| Manual   | Text submitted in the web app                                                                                      | Local submission ID         |
+| Source   | Accepted events                                                                                                    | Delivery key                                             |
+| -------- | ------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------- |
+| Slack    | Human owner's direct messages and explicit app mentions from the configured workspace, including threaded mentions | Workspace, app and event ID                              |
+| Telegram | Owner's private bot messages including text, supported documents and photos                                        | Bot ID and update ID                                     |
+| GitHub   | Repository activity from configured organizations and repositories                                                 | Host, repository ID, kind and normalized event version   |
+| AWS      | CloudTrail management and Insights events, session status, alarm history and ECS service events                    | Account, region, kind and event ID or status fingerprint |
+| Timer    | Local text when the delay expires                                                                                  | Local timer ID                                           |
+| Manual   | Text submitted in the web app                                                                                      | Local submission ID                                      |
 
-The adapters check the installation, sender and channel before writing. Slack rejects self-events, wrong workspaces, unrelated channel messages and edits. Telegram rejects groups, forwards, protected messages, bot senders and messages from other users. There is no history scan or backfill.
+The adapters check the installation, sender and channel before writing. Slack rejects self-events, wrong workspaces, unrelated channel messages and edits. Telegram rejects groups, forwards, protected messages, bot senders and messages from other users. Neither messaging connector backfills history.
 
 The listener saves references to Slack files hosted for the sender and to Telegram documents and photos. It never downloads files. The attachment JSON always has `ref`. Missing `name`, `type` and `size` fields are omitted. A reported zero-byte size stays zero. Telegram photos use the highest available resolution, with byte size as a fallback. The listener labels that variant `photo.jpg` and `image/jpeg`.
 
@@ -128,7 +174,7 @@ Implement the [connector interface](packages/core/src/index.ts) and register the
 
 The default file is `~/.local/share/piteser/ingest/events.sqlite`. Set `PITESER_DATA_DIR` to choose a private directory. The journal is separate from any legacy `piteser.sqlite`. Device pairing defaults to `pairing.sqlite` in the same directory. To retain paired devices during an upgrade, set `PITESER_PAIRING_DB` to the absolute path of the previous database. Only the pairing and sessions tables are used. Old tasks and messages stay in the old database.
 
-The [events table](apps/bot/src/store.ts) records source, account, provider event ID, message and thread IDs, sender, original text, attachment metadata and timestamps in Unix milliseconds. `seq` is local insertion order. Pending timers live in the same database. Recording a timer event and removing it from the queue share one transaction. Treat the database and its journals as private message data. Rows are retained until you remove them. Use SQLite-aware backups.
+The listener adds a nullable activity metadata column and a separate checkpoints table to existing journals on startup. The [events table](apps/bot/src/store.ts) records source, account, provider event ID, message and thread IDs, sender, original text, attachment metadata and timestamps in Unix milliseconds. `seq` is local insertion order. Pending timers live in the same database. Recording a timer event and removing it from the queue share one transaction. Treat the database and its journals as private message data. Rows are retained until you remove them. Use SQLite-aware backups.
 
 For each accepted Slack or Telegram delivery, `events.raw` stores the Slack event callback or individual Telegram update as JSON. Slack token fields, response URLs and private file URLs are omitted. This JSON can include profiles, blocks, attachment details and other fields beyond those shown in the app. The web API, logs and reply prompts exclude `raw`. Retries preserve the first stored payload.
 
@@ -150,11 +196,11 @@ Stop the old listener before switching. Remove unused credentials and retire any
 The web app uses deterministic simulation testing. Install Chromium once with `npx playwright install --only-shell chromium`. After installation, the following replays run offline.
 
 ```sh
-npm test -- messages grouping ingestion local-ingestion providers slack-replies pairing
+npm test -- messages grouping ingestion github github-organizations aws aws-profiles local-ingestion providers slack-replies pairing
 npm run simulate:web
 ```
 
-The first command replays deliveries through SQLite and the local API. It checks duplicate submissions, timer cancellation, deadlines and restart recovery. Scripted launcher results cover setup, sign-in, timeouts and concurrent refreshes. Simulated Slack and agent responses exercise in-place replies, timing, rate limits, redelivery and cancellation. The second builds the web app and runs Chromium with a virtual page clock. Browser requests go directly to the local Hono application inside the simulation. The runner compares observations from at least two replays of each seed. Set `PITESER_SIM_CAPTURE` to a directory to save screenshots from the synthetic browser run.
+The first command replays deliveries through SQLite and the local API. It checks duplicate submissions, timer cancellation, deadlines and restart recovery. The GitHub and AWS scenarios exercise organization and region discovery, pagination, conditional requests, rate limiting, access denial, write failures and recovery using scripted CLI responses. Scripted launcher results cover setup, sign-in, timeouts and concurrent refreshes. Simulated Slack and agent responses exercise in-place replies, timing, rate limits, redelivery and cancellation. The second builds the web app and runs Chromium with a virtual page clock. Browser requests go directly to the local Hono application inside the simulation. The runner compares observations from at least two replays of each seed. Set `PITESER_SIM_CAPTURE` to a directory to save screenshots from the synthetic browser run.
 
 ### Other repository checks
 

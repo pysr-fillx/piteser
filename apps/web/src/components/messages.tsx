@@ -21,6 +21,9 @@ import { SourceIcon } from './workspace-sidebar.tsx'
 import { Content } from './message-text.tsx'
 import { Button, cn } from './ui/button.tsx'
 import { Panel } from './ui/controls.tsx'
+import { ActivityTimeline } from './activity.tsx'
+import { awsFields, awsSummary, describeAws } from './aws.tsx'
+import { GitHubDetails, githubSummary, describeGitHub } from './github.tsx'
 
 import {
   Avatar,
@@ -37,6 +40,8 @@ import {
 } from './message-parts.tsx'
 
 function channel(message: Receipt, sample: Names) {
+  if (message.source === 'aws') return message.accountId + ' · ' + message.channelId
+  if (message.source === 'github') return message.channelId
   if (message.source === 'manual' || message.source === 'timer') return 'Local event'
   if (message.source === 'telegram') return roomName(message, sample)
   if (message.kind === 'dm') return 'Direct message'
@@ -84,11 +89,13 @@ export function MessageList({
 }) {
   const local = source === 'manual' || source === 'timer'
   const combined = source === 'all'
-  const noun = local || combined ? 'events' : 'messages'
+  const noun = local || combined || source === 'github' || source === 'aws' ? 'events' : 'messages'
   const empty = {
     all: 'No events yet',
     slack: 'No Slack messages yet',
     telegram: 'No Telegram messages yet',
+    aws: 'No AWS activity yet',
+    github: 'No GitHub activity yet',
     timer: 'No completed timers',
     manual: 'No manual events yet',
   }
@@ -100,7 +107,7 @@ export function MessageList({
           {loading
             ? 'Loading ' + noun + '…'
             : error
-              ? local || combined
+              ? noun === 'events'
                 ? 'Events unavailable'
                 : 'Messages unavailable'
               : filtered
@@ -117,14 +124,27 @@ export function MessageList({
           !local && (
             <p>
               {combined
-                ? 'Slack and Telegram messages, completed timers and manual events will appear here.'
-                : source === 'slack'
-                  ? 'Direct messages and app mentions will appear here when they arrive.'
-                  : 'Private messages to your Telegram bot will appear here when they arrive.'}
+                ? 'Slack, Telegram, GitHub, AWS, completed timers and manual events will appear here.'
+                : source === 'aws'
+                  ? 'Activity from configured AWS profiles and regions will appear here.'
+                  : source === 'github'
+                    ? 'Activity from repositories configured for the GitHub CLI will appear here.'
+                    : source === 'slack'
+                      ? 'Direct messages and app mentions will appear here when they arrive.'
+                      : 'Private messages to your Telegram bot will appear here when they arrive.'}
             </p>
           )
         )}
       </div>
+    )
+  if (source === 'github' || source === 'aws')
+    return (
+      <ActivityTimeline
+        describe={source === 'aws' ? describeAws : describeGitHub}
+        rows={rows}
+        now={now ?? rows[0]!.receivedAt}
+        onSelect={onSelect}
+      />
     )
   if (source === 'slack' || source === 'telegram') {
     return (
@@ -216,7 +236,11 @@ export function MessageList({
                 <span className="preview">
                   {local && <SourceIcon value={source} />}
                   <span className="snippet">
-                    {message.text.trim() ? (
+                    {message.source === 'aws' ? (
+                      awsSummary(message)
+                    ) : message.source === 'github' ? (
+                      githubSummary(message)
+                    ) : message.text.trim() ? (
                       <Content message={message} sample={sample} />
                     ) : (
                       (files[0]?.name ?? 'Attached file')
@@ -264,6 +288,8 @@ export function Detail({
   const name = sender(message, sample)
   const handle = senderHandle(message)
   const local = message.source === 'manual' || message.source === 'timer'
+  const aws = message.source === 'aws'
+  const github = message.source === 'github'
   const fields = [
     ['Source', viewNames[message.source]],
     ['Received', new Date(message.receivedAt).toLocaleString()],
@@ -272,18 +298,28 @@ export function Detail({
         ? 'Scheduled for'
         : message.source === 'manual'
           ? 'Submitted'
-          : 'Sent',
+          : github || aws
+            ? 'Occurred'
+            : 'Sent',
       message.occurredAt === null ? 'Unknown' : new Date(message.occurredAt).toLocaleString(),
     ],
-    ...(!local
-      ? [
-          ['Sender', message.senderId],
-          [message.source === 'telegram' ? 'Chat' : 'Channel', message.channelId],
-          [message.source === 'telegram' ? 'Topic' : 'Thread', message.threadId],
-          ['Message ID', message.messageId],
-          [message.source === 'slack' ? 'Workspace / app' : 'Bot ID', message.accountId],
-        ]
-      : []),
+    ...(aws
+      ? awsFields(message)
+      : github
+        ? [
+            ['Author', message.senderId],
+            ['Object ID', message.messageId],
+            ['GitHub host', message.accountId],
+          ]
+        : !local
+          ? [
+              ['Sender', message.senderId],
+              [message.source === 'telegram' ? 'Chat' : 'Channel', message.channelId],
+              [message.source === 'telegram' ? 'Topic' : 'Thread', message.threadId],
+              ['Message ID', message.messageId],
+              [message.source === 'slack' ? 'Workspace / app' : 'Bot ID', message.accountId],
+            ]
+          : []),
     ['Event ID', message.eventId],
   ]
   async function copyText() {
@@ -295,7 +331,13 @@ export function Detail({
     }
   }
   return (
-    <Panel title={local ? 'Event details' : 'Message details'} drawer onClose={onClose}>
+    <Panel
+      title={
+        aws ? 'AWS event' : github ? 'GitHub event' : local ? 'Event details' : 'Message details'
+      }
+      drawer
+      onClose={onClose}
+    >
       <div className="sender-line">
         {local ? <SourceIcon value={message.source} /> : <Avatar name={name} />}
         <div>
@@ -340,6 +382,7 @@ export function Detail({
           ))}
         </>
       )}
+      {github && <GitHubDetails row={message} sample={!!sample} />}
       <h3>Ingestion details</h3>
       <dl>
         {fields.map(([label, value]) => (

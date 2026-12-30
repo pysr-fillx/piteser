@@ -795,3 +795,127 @@ ol.message-list {
     min-height: 36px;
   }
 }
+
+.activity-timeline .date-divider {
+  margin-block: 8px;
+}
+.activity-row {
+  width: 100%;
+  display: grid;
+  grid-template-columns: 18px minmax(0, 1fr) auto;
+  align-items: center;
+  text-align: left;
+  gap: 12px;
+  padding: 11px 16px;
+  --activity: var(--quiet);
+}
+.activity-row:is(
+  [data-action='opened'],
+  [data-action='success'],
+  [data-action='approved'],
+  [data-action='published']
+) {
+  --activity: color-mix(in srgb, var(--teal) 75%, var(--ink));
+}
+.activity-row:is([data-action='merged'], [data-action='in_progress']) {
+  --activity: var(--accent);
+}
+.activity-row:is(
+  [data-action='failure'],
+  [data-action='error'],
+  [data-action='changes_requested']
+) {
+  --activity: color-mix(in srgb, var(--orange) 72%, var(--ink));
+}
+.activity-row > svg {
+  color: var(--activity);
+}
+.activity-heading {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.activity-heading strong {
+  font-weight: 570;
+}
+.activity-action {
+  max-width: 100%;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  flex: none;
+  border-radius: 5px;
+  font-size: 11px;
+  font-weight: 550;
+  padding: 1px 6px;
+  color: var(--activity);
+  background: color-mix(in srgb, var(--activity) 9%, var(--panel));
+}
+.activity-context,
+.activity-row time {
+  color: var(--muted);
+  font-size: 12px;
+}
+.activity-context {
+  display: block;
+  margin-top: 3px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.dark .github-mark {
+  filter: invert(1);
+}
+@container (max-width: 525px) {
+  .activity-row {
+    gap: 8px;
+    padding: 10px;
+    grid-template-columns: 16px minmax(0, 1fr);
+    align-items: start;
+    position: relative;
+  }
+  .activity-row > svg {
+    margin-top: 2px;
+  }
+  .activity-heading {
+    flex-wrap: wrap;
+    gap: 4px;
+  }
+  .activity-heading strong {
+    width: 100%;
+  }
+  .activity-context {
+    font-size: 11px;
+  }
+  .activity-row time {
+    position: absolute;
+    right: 10px;
+    top: 34px;
+    font-size: 11px;
+  }
+}
+
+.aws-coverage {
+  margin-bottom: 12px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.aws-coverage summary {
+  cursor: pointer;
+}
+.aws-coverage strong {
+  color: color-mix(in srgb, var(--orange) 72%, var(--ink));
+}
+.aws-coverage ul {
+  max-height: 30vh;
+  overflow: auto;
+  margin-top: 8px;
+}
+.aws-coverage li {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 4px 12px;
+  padding-block: 4px;
+  overflow-wrap: anywhere;
+}

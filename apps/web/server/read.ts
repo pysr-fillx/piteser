@@ -2,6 +2,7 @@ import { statSync } from 'node:fs'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import {
+  awsFeed,
   isPhoto,
   periods,
   receipt,
@@ -28,11 +29,23 @@ function messages(db: DatabaseSync, query: RequestParams, start: number, end: nu
       .all()
       .map((column) => column.name),
   )
-  const where = ['received_at BETWEEN ? AND ?']
+  const details = columns.has('details')
+  const activity = query.source === 'github' || query.source === 'aws'
+  const where = [
+    activity ? 'coalesce(occurred_at, received_at) BETWEEN ? AND ?' : 'received_at BETWEEN ? AND ?',
+  ]
   const params: (string | number)[] = [start, end]
   if (query.source !== 'all') {
     where.push('source = ?')
     params.push(query.source)
+  }
+  if (query.target) {
+    where.push('account_id = ? AND channel_id = ?')
+    params.push(...query.target.split('@'))
+  }
+  if (query.repo) {
+    where.push('channel_id = ? COLLATE NOCASE')
+    params.push(query.repo)
   }
   if (query.kind === 'files') where.push('json_array_length(attachments) > 0')
   else if (query.kind !== 'all') {
@@ -46,6 +59,10 @@ function messages(db: DatabaseSync, query: RequestParams, start: number, end: nu
       return `instr(lower(${column}), lower(?))`
     }
     const fields = [matches('text'), matches('sender_id'), matches('channel_id')]
+    if (details && (activity || query.source === 'all'))
+      fields.push(
+        `(source IN ('github','aws') AND (${matches('details')} OR ${matches('thread_id')} OR ${matches('account_id')}))`,
+      )
     if (columns.has('sender_label')) fields.push(matches('sender_label'))
     if (profiles)
       fields.push(`EXISTS (
@@ -112,7 +129,7 @@ function messages(db: DatabaseSync, query: RequestParams, start: number, end: nu
   }
   // Chat history follows the platform timestamp, even for delayed deliveries.
   const time =
-    query.room && query.group === 'conversation'
+    activity || (query.room && query.group === 'conversation')
       ? 'coalesce(occurred_at, received_at)'
       : 'received_at'
   if (query.before !== undefined) {
@@ -125,7 +142,7 @@ function messages(db: DatabaseSync, query: RequestParams, start: number, end: nu
     SELECT seq, source, kind, account_id AS accountId, event_id AS eventId, channel_id AS channelId,
            thread_id AS threadId, message_id AS messageId, sender_id AS senderId,
            sender_kind AS senderKind, occurred_at AS occurredAt, received_at AS receivedAt,
-           text, attachments ${extra}
+           text, attachments ${details ? ', details' : ''} ${extra}
     FROM ${from} WHERE ${where.join(' AND ')} ORDER BY ${time} DESC, seq DESC LIMIT ?
   `)
     .all(...params, limit + 1)
@@ -143,9 +160,13 @@ function messages(db: DatabaseSync, query: RequestParams, start: number, end: nu
       for (const tag of String(row.text).matchAll(/<@([UW][A-Z0-9]+)(?:\|[^<>]*)?>/g))
         ids.push(tag[1])
     const people =
-      lookup && lookup.all(String(row.source), String(row.accountId), JSON.stringify(ids))
+      (row.source === 'slack' || row.source === 'telegram') &&
+      lookup &&
+      lookup.all(String(row.source), String(row.accountId), JSON.stringify(ids))
     return receipt.parse({
       ...row,
+      github: row.source === 'github' && row.details ? JSON.parse(String(row.details)) : undefined,
+      aws: row.source === 'aws' && row.details ? JSON.parse(String(row.details)) : undefined,
       senderLabel: row.senderLabel ?? undefined,
       entities: row.entities ? JSON.parse(String(row.entities)) : undefined,
       ...(people &&
@@ -159,7 +180,42 @@ function messages(db: DatabaseSync, query: RequestParams, start: number, end: nu
       attachments: JSON.parse(String(row.attachments)),
     })
   })
-  return { messages, totals, next: rows.length > limit ? messages.at(-1)!.seq : null }
+  const repositories =
+    query.source === 'github' && !query.before && details
+      ? db
+          .prepare(`
+        SELECT channel_id FROM checkpoints WHERE source='github'
+        UNION SELECT channel_id FROM events WHERE source='github'
+        ORDER BY channel_id COLLATE NOCASE
+      `)
+          .all()
+          .map((row) => String(row.channel_id))
+      : undefined
+  const awsFeeds =
+    query.source === 'aws' && !query.before && details
+      ? db
+          .prepare(`
+        SELECT account_id, channel_id, stream, value FROM checkpoints
+        WHERE source = 'aws' ORDER BY account_id, channel_id, stream
+      `)
+          .all()
+          .map((row) => {
+            const [profile, stream] = String(row.stream).split('/')
+            return awsFeed.parse({
+              ...JSON.parse(String(row.value)),
+              target: row.account_id + '@' + row.channel_id,
+              profile,
+              stream,
+            })
+          })
+      : undefined
+  return {
+    messages,
+    totals,
+    repositories,
+    awsFeeds,
+    next: rows.length > limit ? messages.at(-1)!.seq : null,
+  }
 }
 
 // Reopen on refresh to handle the listener creating its first database.

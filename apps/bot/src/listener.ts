@@ -27,7 +27,8 @@ export async function startListener(
   }
   try {
     stopWeb = await startWeb?.()
-    for (const { connector, sink } of sources) await connector.start(sink.ingest)
+    for (const { connector, sink } of sources)
+      await connector.start(sink.ingest, store.checkpoints(connector.source))
     for (const { source } of connectors) console.log('Receiving ' + source + ' events.')
     process.once('SIGINT', stop)
     process.once('SIGTERM', stop)

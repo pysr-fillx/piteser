@@ -1,7 +1,9 @@
 import { closeSync, constants, fchmodSync, mkdirSync, openSync } from 'node:fs'
 import { join } from 'node:path'
 import { DatabaseSync, type StatementSync } from 'node:sqlite'
-import type { Append, InboundEvent } from '@piteser/core'
+import type { Append, Checkpoints, InboundEvent, Source } from '@piteser/core'
+import { awsDetails } from '@piteser/core/aws'
+import { githubDetails } from '@piteser/core/github'
 
 export class EventStore {
   private readonly db: DatabaseSync
@@ -47,6 +49,7 @@ export class EventStore {
           attachments TEXT NOT NULL CHECK (json_valid(attachments)),
           entities TEXT CHECK (entities IS NULL OR json_valid(entities)),
           raw TEXT CHECK (raw IS NULL OR json_valid(raw)),
+          details TEXT CHECK (details IS NULL OR json_valid(details)),
           UNIQUE(source, account_id, event_id)
         ) STRICT;
         CREATE INDEX IF NOT EXISTS source_receipts ON events(source, received_at);
@@ -61,6 +64,20 @@ export class EventStore {
           username TEXT,
           PRIMARY KEY (source, account_id, user_id)
         ) STRICT;
+        CREATE INDEX IF NOT EXISTS github_activity
+          ON events(coalesce(occurred_at, received_at), seq) WHERE source = 'github';
+        CREATE INDEX IF NOT EXISTS github_repositories
+          ON events(channel_id) WHERE source = 'github';
+        CREATE INDEX IF NOT EXISTS aws_activity
+          ON events(coalesce(occurred_at, received_at), seq) WHERE source = 'aws';
+        CREATE TABLE IF NOT EXISTS checkpoints (
+          source TEXT NOT NULL,
+          account_id TEXT NOT NULL,
+          channel_id TEXT NOT NULL,
+          stream TEXT NOT NULL,
+          value TEXT NOT NULL CHECK (json_valid(value)),
+          PRIMARY KEY(source, account_id, channel_id, stream)
+        ) STRICT;
         CREATE TABLE IF NOT EXISTS timers (
           id TEXT PRIMARY KEY,
           text TEXT NOT NULL,
@@ -71,7 +88,7 @@ export class EventStore {
       const columns = this.db.prepare('PRAGMA table_info(events)').all()
       if (!columns.some((column) => column.name === 'sender_label'))
         this.db.exec('ALTER TABLE events ADD COLUMN sender_label TEXT')
-      for (const name of ['entities', 'raw']) {
+      for (const name of ['entities', 'raw', 'details']) {
         if (!columns.some((column) => column.name === name))
           this.db.exec(
             `ALTER TABLE events ADD COLUMN ${name} TEXT CHECK (${name} IS NULL OR json_valid(${name}))`,
@@ -81,8 +98,8 @@ export class EventStore {
       this.insert = this.db.prepare(`
         INSERT INTO events (
           source, account_id, event_id, kind, channel_id, thread_id, message_id,
-          sender_id, sender_kind, sender_label, occurred_at, received_at, text, attachments, entities, raw
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          sender_id, sender_kind, sender_label, occurred_at, received_at, text, attachments, entities, raw, details
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(source, account_id, event_id) DO NOTHING
       `)
       this.profile = this.db.prepare(`
@@ -140,8 +157,34 @@ export class EventStore {
       event.text,
       JSON.stringify(event.attachments),
       event.entities?.length ? JSON.stringify(event.entities) : null,
-      event.raw ? JSON.stringify(event.raw) : null,
+      (event.source === 'slack' || event.source === 'telegram') && event.raw
+        ? JSON.stringify(event.raw)
+        : null,
+      event.source === 'github'
+        ? JSON.stringify(githubDetails.parse(event.github))
+        : event.source === 'aws'
+          ? JSON.stringify(awsDetails.parse(event.aws))
+          : null,
     )
+  }
+
+  checkpoints(source: Source): Checkpoints {
+    const read = this.db.prepare(`
+      SELECT value FROM checkpoints WHERE source = ? AND account_id = ? AND channel_id = ? AND stream = ?
+    `)
+    const write = this.db.prepare(`
+      INSERT INTO checkpoints (source, account_id, channel_id, stream, value) VALUES (?, ?, ?, ?, ?)
+      ON CONFLICT(source, account_id, channel_id, stream) DO UPDATE SET value = excluded.value
+    `)
+    return {
+      read(account, channel, stream) {
+        const row = read.get(source, account, channel, stream)
+        return row && JSON.parse(String(row.value))
+      },
+      write(account, channel, stream, value) {
+        write.run(source, account, channel, stream, JSON.stringify(value))
+      },
+    }
   }
 
   appendLocal(source: 'manual' | 'timer', id: string, text: string, occurredAt = this.now()) {
