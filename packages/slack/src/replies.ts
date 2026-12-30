@@ -45,17 +45,26 @@ function formatAnswer(answer: string, ms: number) {
   return { text: sections.join('') + '\n\n' + footer.replace('<', '&lt;'), blocks }
 }
 
+export type OwnerInvestigation = (prompt: string, signal: AbortSignal) => Promise<string>
+
 type Options = {
   fetchImpl: SlackFetch
   report: (message: string) => void
   agentFetch?: typeof fetch
+  investigateOwner?: OwnerInvestigation | undefined
   now?: () => number
 }
 
 export function createSlackReplies(
   settings: SlackSettings,
   identity: Identity,
-  { fetchImpl, report, agentFetch = globalThis.fetch, now = () => performance.now() }: Options,
+  {
+    fetchImpl,
+    report,
+    agentFetch = globalThis.fetch,
+    investigateOwner,
+    now = () => performance.now(),
+  }: Options,
 ) {
   const agent = settings.agent
   if (!agent) return
@@ -87,7 +96,12 @@ export function createSlackReplies(
     const signal = AbortSignal.any([shutdown.signal, deadlineSignal(300_000)])
     let answer
     try {
-      answer = await askAgent(agent, prompt, signal, agentFetch)
+      // Select exactly one provider. An investigation failure must never send
+      // the private prompt or evidence to the text-only Slack endpoint.
+      answer =
+        event.kind === 'dm' && investigateOwner
+          ? await investigateOwner(prompt, signal)
+          : await askAgent(agent, prompt, signal, agentFetch)
     } catch {
       report('The Slack agent could not finish a reply.')
       answer = shutdown.signal.aborted
@@ -122,6 +136,20 @@ export function createSlackReplies(
   return {
     enqueue: (event: InboundEvent) => {
       if (shutdown.signal.aborted || event.source !== 'slack' || event.senderKind === 'bot') return
+      // The router authenticates incoming events. Bind the privileged callback
+      // to that same installation and owner even if this queue is used directly.
+      if (
+        event.kind === 'dm' &&
+        (event.senderKind !== 'owner' ||
+          event.senderId !== identity.ownerId ||
+          event.senderId === identity.botUserId ||
+          !/^D[A-Z0-9]+$/.test(event.channelId) ||
+          event.accountId !== identity.teamId + ':' + identity.appId ||
+          settings.teamId !== identity.teamId ||
+          settings.appId !== identity.appId ||
+          settings.ownerId !== identity.ownerId)
+      )
+        return
       const tag = '<@' + identity.botUserId + '>'
       const text = event.text.trim()
       const prompt = text.startsWith(tag) ? text.slice(tag.length).trim() : text

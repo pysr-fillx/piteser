@@ -3,7 +3,7 @@ import type { Connector, InboundEvent, Ingest } from '@piteser/core'
 import { SetupError, type SlackSettings } from './config.ts'
 import { normalize, type Identity } from './router.ts'
 import { apiOptions, checkInstallation, type SlackFetch } from './installation.ts'
-import { createSlackReplies } from './replies.ts'
+import { createSlackReplies, type OwnerInvestigation } from './replies.ts'
 
 export { readSettings, type SlackSettings } from './config.ts'
 export { checkInstallation, type SlackFetch }
@@ -43,7 +43,12 @@ export function createSlackConnector(
   {
     fetchImpl = globalThis.fetch,
     report = console.error,
-  }: { fetchImpl?: SlackFetch; report?: (message: string) => void } = {},
+    investigateOwner,
+  }: {
+    fetchImpl?: SlackFetch
+    report?: (message: string) => void
+    investigateOwner?: OwnerInvestigation | undefined
+  } = {},
 ): Connector {
   let startup: Promise<void> | undefined
   let socket: SocketModeClient | undefined
@@ -66,7 +71,7 @@ export function createSlackConnector(
         error: () => report('Slack Socket Mode connection error.'),
       },
     })
-    replies = createSlackReplies(settings, identity, { fetchImpl, report })
+    replies = createSlackReplies(settings, identity, { fetchImpl, report, investigateOwner })
     receive = receiver(identity, ingest, report, replies?.enqueue)
     socket.on('slack_event', receive)
     try {

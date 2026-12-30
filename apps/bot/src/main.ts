@@ -7,6 +7,49 @@ import { checkTelegram, createTelegramConnector, readTelegramSettings } from '@p
 
 const env = process.env
 
+async function ownerInvestigation(
+  directory: string,
+  slack: ReturnType<typeof readSettings> | undefined,
+) {
+  const mode = env.PITESER_SLACK_TOOLS?.trim() || 'off'
+  if (mode === 'off') return
+  if (mode !== 'on') throw new SetupError('Set PITESER_SLACK_TOOLS to on or off.')
+  if (!slack?.agent || env.PITESER_TOOLS !== 'on')
+    throw new SetupError('Slack tools require PITESER_SLACK_REPLIES=on and PITESER_TOOLS=on.')
+
+  const { loadPlatform, ownerRun } = await import('./platform.ts')
+  const { createAuthorizer } = await import('@piteser/core/authorization')
+  const installation = slack.teamId + ':' + slack.appId
+  const load = () => {
+    let platform
+    try {
+      platform = loadPlatform(directory)
+    } catch {
+      throw new SetupError('Check tools.json and the PITESER_AGENT settings for Slack tools.')
+    }
+    if (!platform.model)
+      throw new SetupError('Slack tools require PITESER_AGENT_URL and PITESER_AGENT_MODEL.')
+    if (platform.settings.slack && platform.settings.slack.accountId !== installation)
+      throw new SetupError('The Slack journal target belongs to a different installation.')
+    return { ...platform, model: platform.model }
+  }
+
+  // Preflight only checks local policy. The executor checks each request again.
+  const platform = load()
+  const authorize = createAuthorizer(platform.policy)
+  const owner = ownerRun()
+  if (
+    !platform.tools.some(
+      ({ definition }) => definition.effect === 'read' && authorize(owner, definition).allowed,
+    )
+  )
+    throw new SetupError('Grant a private read tool to both owner and investigator.')
+  return async (prompt: string, signal: AbortSignal) => {
+    const { investigate } = await import('./investigate.ts')
+    return (await investigate(load(), ownerRun(), prompt, signal)).answer
+  }
+}
+
 try {
   const command = process.argv[2]
   if (command !== undefined && command !== '--doctor')
@@ -19,6 +62,7 @@ try {
   if (!hasSlack && !telegram) throw new SetupError('Configure Slack or Telegram in .env.')
   const slack = hasSlack ? readSettings(env) : undefined
   const directory = env.PITESER_DATA_DIR?.trim() || join(homedir(), '.local/share/piteser/ingest')
+  const investigateOwner = await ownerInvestigation(directory, slack)
   const startWeb =
     env.PITESER_PAIRED_WEB === 'on'
       ? (await import('../../web/server/listen.ts')).pairedWeb(directory)
@@ -36,6 +80,8 @@ try {
           : 'Scope metadata unavailable. Check OAuth & Permissions.',
       )
       if (!check.appVerified) console.log('App identity will be checked on incoming events.')
+      if (investigateOwner)
+        console.log('Private Slack owner tools configured. No tools or models called.')
     }
     if (telegram) {
       await checkTelegram(telegram)
@@ -47,7 +93,7 @@ try {
     const connectors: Connector[] = []
     if (slack) {
       const { createSlackConnector } = await import('@piteser/slack')
-      connectors.push(createSlackConnector(slack))
+      connectors.push(createSlackConnector(slack, { investigateOwner }))
     }
     if (telegram) connectors.push(createTelegramConnector(telegram))
     await startListener(directory, connectors, startWeb)
