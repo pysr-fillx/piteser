@@ -35,6 +35,8 @@ for (const source of ['slack', 'telegram'] as const) {
         eventId: '10',
         occurredAt: 10,
         text: 'Build 100%',
+        raw: { metadata: 'provider-only' },
+        profiles: [{ id: 'private', username: 'profile-only' }],
         attachments: [{ ref: 'private-file' }],
       } as const
       try {
@@ -67,7 +69,15 @@ for (const source of ['slack', 'telegram'] as const) {
           messages: [match],
           truncated: false,
         })
-        for (const query of ['hide-me', 'outside', 'unrelated', 'other', 'private-file'])
+        for (const query of [
+          'hide-me',
+          'outside',
+          'unrelated',
+          'other',
+          'private-file',
+          'provider-only',
+          'profile-only',
+        ])
           assert.deepEqual(await search.prepare({ query })(signal), {
             messages: [],
             truncated: false,
