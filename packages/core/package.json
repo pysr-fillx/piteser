@@ -6,16 +6,9 @@
   "exports": {
     ".": "./src/index.ts",
     "./errors": "./src/errors.ts",
-    "./releases": "./src/releases.ts",
-    "./deadlines": "./server/deadlines.ts",
-    "./file-check": "./server/file-check.ts",
-    "./operations/*": "./src/operations/*.ts",
-    "./operations": "./src/operations/index.ts"
+    "./deadlines": "./server/deadlines.ts"
   },
   "scripts": {
     "typecheck": "tsrs --noEmit"
-  },
-  "dependencies": {
-    "zod": "4.6.7"
   }
 }

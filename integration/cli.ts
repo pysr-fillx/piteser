@@ -25,7 +25,7 @@ test('init copies the private template once and preserves existing settings', as
 test('the deployed doctor runs auth.test without loading the listener stack', () => {
   const output = execFileSync(
     process.execPath,
-    ['--import', './demo/mock-slack.ts', 'src/main.js', '--doctor'],
+    ['--import', './demo/mock-channels.ts', 'src/main.js', '--doctor'],
     { env, encoding: 'utf8', timeout: 6000 },
   )
   assert.match(output, /verified through Slack auth.test/)

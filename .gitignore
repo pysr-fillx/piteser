@@ -11,11 +11,6 @@ node_modules/
 *.key
 coverage/
 
-# Web assets and local browser runs
-dist/
-test-results/
-playwright-report/
-
-# Durable personal agent data, including sessions and notification keys
+# Private event data, including SQLite journals
 *.sqlite
 *.sqlite-*

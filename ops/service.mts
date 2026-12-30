@@ -25,7 +25,7 @@ export async function stop(child: ChildProcess | undefined) {
 }
 
 export async function ready(child: ChildProcess, timeoutMs = 60000, settleMs = 3000) {
-  // Only a successful Slack Socket Mode hello causes the app to signal readiness.
+  // The listener signals readiness after all configured sources have connected.
   await new Promise<void>((resolve, reject) => {
     let settling: NodeJS.Timeout | undefined
     const timeout = setTimeout(fail, timeoutMs)
@@ -69,7 +69,7 @@ export async function switchRelease(
   next: string,
   listener: Listener,
 ) {
-  // Never have two clients competing for a Slack event.
+  // Never have two listeners competing for the same deliveries.
   await listener.stop()
   try {
     await listener.start(next, previous)
@@ -158,7 +158,7 @@ async function main() {
   const secrets = join(home, '.config', 'piteser', 'slack.env')
   const permissions = await stat(secrets)
   if (!permissions.isFile() || permissions.uid !== uid || permissions.mode & 0o077) {
-    throw new Error('The Slack configuration must be private to the service account')
+    throw new Error('The source configuration must be private to the service account')
   }
   await mkdir(root, { recursive: true, mode: 0o700 })
   const releases = releaseStore(root, secrets, log)
@@ -172,7 +172,7 @@ async function main() {
       process.exitCode = notApproved
       return
     }
-    log('Prepared ' + sha + ' and verified Slack credentials without starting a listener.')
+    log('Prepared ' + sha + ' and verified configured bot identities without starting a listener.')
     return
   }
 
@@ -210,7 +210,7 @@ async function main() {
       await writeFile(state + '.new', JSON.stringify(status) + '\n', { mode: 0o600 })
       await rename(state + '.new', state)
       current = sha
-      log('Socket Mode ready on ' + sha)
+      log('Event listener ready on ' + sha)
     },
   }
   const shutdown = async () => {

@@ -32,94 +32,22 @@ jobs:
           cache: npm
       - run: npm ci --prefer-offline --ignore-scripts --no-audit --no-fund
       - run: npm run check:source
-      - name: Build, replay simulations and run integrations in parallel
+      - name: Replay ingestion and release simulations and run integrations
         run: bash ops/check-app.sh
-      - name: Test the CLI and the paired app with only the bot's runtime dependencies
+      - name: Verify the listener with production dependencies only
         if: matrix.node == 24
         run: |
           npm ci --workspace=@piteser/bot --omit=dev --prefer-offline --ignore-scripts --no-audit --no-fund
-          node --test integration/cli.ts e2e/combined.ts
+          node --test integration/cli.ts integration/production.ts
       - name: Check production dependencies
         if: matrix.node == 24
         run: npm audit --omit=dev --audit-level=high
 
-  browser-results:
-    name: Verify browser results for main
-    if: github.event_name == 'push' && github.run_attempt == '1'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 1
-    permissions:
-      actions: read
-      contents: read
-      pull-requests: read
-    outputs:
-      matched: ${{ steps.verify.outputs.matched }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 2
-          persist-credentials: false
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version-file: .nvmrc
-          package-manager-cache: false
-      - id: verify
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: node ops/browser-results.mts
-
-  webkit:
-    name: webkit ${{ matrix.shard }}
-    needs: browser-results
-    # A skipped verifier (PRs, manual runs and full reruns) must run every shard.
-    if: &run-browsers ${{ !cancelled() && (needs.browser-results.result != 'success' || needs.browser-results.outputs.matched != 'true') }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    strategy:
-      fail-fast: false
-      matrix:
-        browser: [webkit]
-        shard: [1/12, 2/12, 3/12, 4/12, 5/12, 6/12, 7/12, 8/12, 9/12, 10/12, 11/12, 12/12]
-    steps: &browser-steps
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version-file: .nvmrc
-          cache: npm
-      # On PRs this is the tested merge commit, distinct from the branch tip.
-      - name: Exercise chat and Work at ${{ github.sha }}
-        run: |
-          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          bash ops/check-browser.sh "${{ matrix.browser }}" "${{ matrix.shard }}"
-
-  chromium:
-    name: chromium ${{ matrix.shard }}
-    needs: browser-results
-    if: *run-browsers
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    strategy:
-      fail-fast: false
-      matrix:
-        browser: [chromium]
-        shard: [1/3, 2/3, 3/3]
-    steps: *browser-steps
-
   macos:
-    # The deployment host runs these checks on every staged main release.
-    # Pull requests never run on the deployment host.
     if: github.event_name != 'push'
-    # Split the replays between the build and simulation runners. Keep
-    # process startup checks isolated. Production runs all groups together.
-    name: macOS (x64) ${{ matrix.group }}
+    name: macOS listener and release checks
     runs-on: macos-26-intel
     timeout-minutes: 5
-    strategy:
-      fail-fast: false
-      matrix:
-        group: [build, integrations, simulations]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -128,8 +56,5 @@ jobs:
         with:
           node-version-file: .nvmrc
           cache: npm
-      - if: matrix.group == 'build'
-        run: npm ci --workspace=@piteser/web --workspace=@piteser/bot --include=dev --prefer-offline --ignore-scripts --no-audit --no-fund
-      - if: matrix.group != 'build'
-        run: npm ci --workspace=@piteser/bot --omit=dev --prefer-offline --ignore-scripts --no-audit --no-fund
-      - run: bash ops/check-macos.sh "ci-${{ matrix.group }}"
+      - run: npm ci --prefer-offline --ignore-scripts --no-audit --no-fund
+      - run: bash ops/check-macos.sh

@@ -1,4 +1,0 @@
-{
-  "extends": "../../packages/dashboard/tsconfig.json",
-  "include": ["src"]
-}
