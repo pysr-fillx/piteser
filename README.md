@@ -30,9 +30,28 @@ The diagnostic command verifies the configured bot identities with Slack `auth.t
 | Slack    | Human owner's direct messages and explicit app mentions from the configured workspace, including threaded mentions | Workspace, app and event ID |
 | Telegram | Owner's private bot messages including text, supported documents and photos                                        | Bot ID and update ID        |
 
-The adapters check the installation, sender and channel before writing. Slack rejects self-events, wrong workspaces, unrelated channel messages and edits. Telegram rejects groups, forwards, protected messages, bot senders and messages from other users. There is no history scan or backfill. Supported attachments are stored as metadata only. The listener never downloads files.
+The adapters check the installation, sender and channel before writing. Slack rejects self-events, wrong workspaces, unrelated channel messages and edits. Telegram rejects groups, forwards, protected messages, bot senders and messages from other users. There is no history scan or backfill.
 
-Slack acknowledgments carry an empty payload. Telegram confirms earlier deliveries by advancing its polling offset. A write failure leaves the affected delivery unacknowledged. A redelivery after a restart or lost acknowledgment cannot create a second row. Providers can stop retrying, so investigate storage errors promptly.
+The listener saves references to Slack files hosted for the sender and to Telegram documents and photos. It never downloads files. The attachment JSON always has `ref`. Missing `name`, `type` and `size` fields are omitted. A reported zero-byte size stays zero. Telegram photos use the highest available resolution, with byte size as a fallback. The listener labels that variant `photo.jpg` and `image/jpeg`.
+
+### Delivery outcomes
+
+On shutdown the listener prints counts for each source since startup. Only stored events create rows.
+
+| Outcome     | Meaning                                                                         |
+| ----------- | ------------------------------------------------------------------------------- |
+| `stored`    | SQLite committed a new event.                                                   |
+| `duplicate` | This delivery key already exists. The original row stays unchanged.             |
+| `ignored`   | The delivery falls outside the configured scope or has no supported content.    |
+| `invalid`   | The connector could not validate a delivery or identify the updates in a batch. |
+
+Slack acknowledgments carry an empty payload. Telegram processes each batch in update ID order and confirms earlier deliveries with the next polling offset. Invalid messages with a known delivery ID are skipped. If any Telegram update lacks a usable ID, the listener retries the batch at the same offset.
+
+A write failure leaves the affected delivery unacknowledged and uncounted. A redelivery after a restart or lost acknowledgment cannot create a second row. Providers can stop retrying, so investigate storage errors promptly.
+
+### Adding a source
+
+Implement the [connector interface](packages/core/src/index.ts) and register the configured connector in the [CLI](apps/bot/src/main.ts). Validate incoming data inside the connector and call `ingest` with an allowlisted event, `ignored` or `invalid`. Confirm delivery only after that call returns. On `stop()`, finish or cancel outstanding reads before the listener closes SQLite. The [listener](apps/bot/src/listener.ts) handles storage and counts for every connector.
 
 ### Storage
 
@@ -59,4 +78,12 @@ npm test
 npm run check
 ```
 
-The demo uses a loopback Socket Mode connection and a temporary database. The deterministic simulations replay Slack redelivery, Telegram rate limits and write failures, and release transitions on a virtual clock. Each replay compares observations with the same seed. Set `PITESER_SIM_SEED` and `PITESER_SIM_REPLAYS` to vary the input and repeat count. The full check also runs type checking, lint, formatting and integration tests. All fixtures are synthetic.
+The demo uses a loopback Socket Mode connection and a temporary database. The deterministic simulations replay Slack redelivery, Telegram rate limits and write failures, and release transitions on a virtual clock. The ingestion scenario uses fast-check to generate 32 schedules per seed with missing file fields, shuffled batches, disconnects, retries and lost acknowledgments. It checks both sources against the expected rows in SQLite. All fixtures are synthetic.
+
+To reproduce a generated run, use the seed printed by the simulator.
+
+```sh
+PITESER_SIM_SEED=42 PITESER_SIM_REPLAYS=3 npm test -- ingestion
+```
+
+The runner compares observations across replays. The full check also runs type checking, lint, formatting and integration tests.

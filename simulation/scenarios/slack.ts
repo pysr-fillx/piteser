@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { createIngestor } from '@piteser/core'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { receiver } from '@piteser/slack'
@@ -13,16 +14,13 @@ export default scenario('slack', async (sim) => {
   let acks = 0
   let failed = true
   const reports: string[] = []
-  const receive = receiver(
-    identity,
-    (event) => {
-      if (failed) throw new Error('private write failure')
-      const result = store.append(event)
-      sim.step(result, event.eventId)
-      return result
-    },
-    (report: string) => reports.push(report),
-  )
+  const sink = createIngestor((event) => {
+    if (failed) throw new Error('private write failure')
+    const result = store.append(event)
+    sim.step(result, event.eventId)
+    return result
+  })
+  const receive = receiver(identity, sink.ingest, (report: string) => reports.push(report))
   const deliver = (body: unknown, lost = false) =>
     receive({
       type: 'events_api',
@@ -50,9 +48,12 @@ export default scenario('slack', async (sim) => {
     await sim.advance(3000)
     await deliver(dm)
     await deliver(message({ user: 'UOTHER' }, { event_id: 'EvIgnored' }))
+    await deliver(message({ ts: 'bad' }, { event_id: 'EvInvalid' }))
     await deliver(mention)
     await deliver(mention)
-    assert.equal(acks, 4)
+    assert.equal(acks, 5)
+    assert.deepEqual(sink.counts, { stored: 2, duplicate: 2, ignored: 1, invalid: 1 })
+    sim.step('outcomes', sink.counts)
     assert.equal(reports.length, 2)
     assert.ok(!reports.join('').includes('private'))
     const events = rows()

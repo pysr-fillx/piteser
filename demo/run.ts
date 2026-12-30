@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { createIngestor } from '@piteser/core'
 import { once } from 'node:events'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -39,10 +40,10 @@ const fakeApi: SlackFetch = async (url, init) => {
 const directory = await mkdtemp(join(tmpdir(), 'piteser-demo-'))
 const store = new EventStore(directory)
 const reader = new DatabaseSync(join(directory, 'events.sqlite'), { readOnly: true })
-let connector: Awaited<ReturnType<typeof createSlackConnector>> | undefined
+const connector = createSlackConnector(settings, { fetchImpl: fakeApi })
+const sink = createIngestor(store.append)
 try {
-  connector = await createSlackConnector(settings, store.append, { fetchImpl: fakeApi })
-  await connector.start()
+  await connector.start(sink.ingest)
   assert.ok(socket)
   const cases = [
     ['Owner DM', message(), 1],
@@ -60,12 +61,13 @@ try {
     assert.equal(count, expected, label)
     console.log(label.padEnd(20), count, 'stored in total')
   }
+  assert.deepEqual(sink.counts, { stored: 2, duplicate: 1, ignored: 1, invalid: 0 })
   assert.deepEqual(calls, ['auth.test', 'apps.connections.open'])
   console.log(
     'Passed · four acknowledgments, two stored events, zero replies. No live Slack traffic.',
   )
 } finally {
-  await connector?.stop()
+  await connector.stop()
   for (const client of server.clients) client.terminate()
   server.close()
   reader.close()

@@ -1,33 +1,25 @@
-import type { Channel } from '@piteser/core'
-import { createSlackConnector, type SlackSettings } from '@piteser/slack'
-import { createTelegramChannel, type TelegramSettings } from '@piteser/telegram'
+import { createIngestor, type Connector } from '@piteser/core'
 import { EventStore } from './store.ts'
 
-export async function startListener(
-  directory: string,
-  slack: SlackSettings | undefined,
-  telegram: TelegramSettings | undefined,
-) {
+export async function startListener(directory: string, connectors: readonly Connector[]) {
   const store = new EventStore(directory)
-  const channels: Channel[] = []
+  const sources = connectors.map((connector) => ({ connector, sink: createIngestor(store.append) }))
   let stopping = false
   const stop = async () => {
     if (stopping) return
     stopping = true
-    const results = await Promise.allSettled(channels.map((channel) => channel.stop()))
+    const results = await Promise.allSettled(connectors.map((connector) => connector.stop()))
     if (results.some((r) => r.status === 'rejected')) {
       console.error('A source did not disconnect cleanly.')
       process.exitCode = 1
     }
     store.close()
+    for (const { connector, sink } of sources) console.log(connector.source, sink.counts)
     if (process.connected) process.disconnect()
   }
   try {
-    if (slack) channels.push(await createSlackConnector(slack, store.append))
-    if (telegram) channels.push(createTelegramChannel(telegram, store.append))
-    for (const channel of channels) await channel.start()
-    if (slack) console.log('Receiving Slack events through Socket Mode.')
-    if (telegram) console.log('Receiving Telegram private messages.')
+    for (const { connector, sink } of sources) await connector.start(sink.ingest)
+    for (const { source } of connectors) console.log('Receiving ' + source + ' events.')
     process.once('SIGINT', stop)
     process.once('SIGTERM', stop)
     if (process.send) {

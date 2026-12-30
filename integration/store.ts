@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { createIngestor } from '@piteser/core'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -11,7 +12,8 @@ import { identity, message } from '../demo/fixture.ts'
 test('delivery IDs are unique within a source and installation, with the original text immutable', () => {
   const store = new EventStore(':memory:')
   try {
-    const first = normalize(message(), identity)!
+    const first = normalize(message(), identity)
+    assert.ok(typeof first === 'object')
     assert.equal(store.append(first), 'stored')
     assert.equal(store.append({ ...first, text: 'replaced' }), 'duplicate')
     assert.equal(store.append({ ...first, accountId: 'TSECOND:ASECOND' }), 'stored')
@@ -35,7 +37,8 @@ test('a failed SQLite commit withholds the Slack acknowledgment until a retry su
   )
   const reports: string[] = []
   let acks = 0
-  const receive = receiver(identity, store.append, (line: string) => reports.push(line))
+  const sink = createIngestor(store.append)
+  const receive = receiver(identity, sink.ingest, (line: string) => reports.push(line))
   const deliver = (text: string) =>
     receive({
       type: 'events_api',
@@ -46,12 +49,14 @@ test('a failed SQLite commit withholds the Slack acknowledgment until a retry su
     })
   await deliver('secret')
   assert.equal(acks, 0)
+  assert.deepEqual(sink.counts, { stored: 0, duplicate: 0, ignored: 0, invalid: 0 })
   assert.equal(reports.length, 1)
   assert.doesNotMatch(reports[0]!, /secret|failed write/)
   db.exec('DROP TRIGGER fail')
   await deliver('original')
   await deliver('duplicate')
   assert.equal(acks, 2)
+  assert.deepEqual(sink.counts, { stored: 1, duplicate: 1, ignored: 0, invalid: 0 })
   assert.deepEqual(
     db
       .prepare('SELECT text FROM events')

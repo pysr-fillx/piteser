@@ -1,8 +1,9 @@
 import { homedir } from 'node:os'
 import { join } from 'node:path'
+import type { Connector } from '@piteser/core'
 import { SetupError } from '@piteser/core/errors'
 import { checkInstallation, readSettings } from '@piteser/slack/installation'
-import { checkTelegram, readTelegramSettings } from '@piteser/telegram'
+import { checkTelegram, createTelegramConnector, readTelegramSettings } from '@piteser/telegram'
 
 const env = process.env
 
@@ -40,7 +41,13 @@ try {
   } else {
     const { startListener } = await import('./listener.ts')
     const directory = env.PITESER_DATA_DIR?.trim() || join(homedir(), '.local/share/piteser/ingest')
-    await startListener(directory, slack, telegram)
+    const connectors: Connector[] = []
+    if (slack) {
+      const { createSlackConnector } = await import('@piteser/slack')
+      connectors.push(createSlackConnector(slack))
+    }
+    if (telegram) connectors.push(createTelegramConnector(telegram))
+    await startListener(directory, connectors)
   }
 } catch (error) {
   console.error(

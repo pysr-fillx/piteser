@@ -81,6 +81,12 @@ test('the installed CLI persists owner events once across restarts and leaves th
     assert.equal(worker.exitCode, 0)
     assert.deepEqual(calls, [{ type: 'polled', offset: 15 }])
     assert.doesNotMatch(output, /ask this|owner photo|8:fixture/)
+    assert.match(
+      output,
+      run === 0
+        ? /telegram .*stored: 2, duplicate: 0, ignored: 3, invalid: 0/
+        : /telegram .*stored: 0, duplicate: 2, ignored: 3, invalid: 0/,
+    )
   }
   assert.equal((await stat(file)).mode & 0o777, 0o600)
   assert.equal(await readFile(legacy, 'utf8'), 'untouched')

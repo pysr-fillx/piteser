@@ -1,13 +1,16 @@
 import timers from 'node:timers/promises'
 import { z } from 'zod'
-import { SetupError, type Append, type Channel, type InboundEvent } from '@piteser/core'
+import type { Opts } from '@grammyjs/types'
+import { SetupError, type Connector, type Ingest } from '@piteser/core'
 import { deadlineSignal } from '@piteser/core/deadlines'
+import { normalize, telegramId, updates } from './router.ts'
+
+export { normalize } from './router.ts'
 
 const botToken = z
   .string()
   .trim()
   .regex(/^[1-9]\d*:[a-zA-Z0-9_-]+$/)
-const telegramId = z.int().positive()
 const ownerId = z
   .string()
   .trim()
@@ -26,81 +29,13 @@ export function readTelegramSettings(env: NodeJS.ProcessEnv): TelegramSettings |
 }
 
 const identity = z.object({ id: telegramId, is_bot: z.literal(true) })
-const asset = z.object({ file_id: z.string().min(1).max(512), file_size: z.int().positive() })
-const updates = z.array(
-  z.object({ update_id: z.int().nonnegative(), message: z.unknown().optional() }),
-)
-const direct = z.object({
-  chat: z.object({ id: telegramId, type: z.literal('private') }),
-  from: z.object({ id: telegramId, is_bot: z.literal(false) }),
-  message_id: telegramId,
-  message_thread_id: telegramId.optional(),
-  date: z.int().nonnegative().max(999999999999).optional(),
-  text: z.string().optional(),
-  caption: z.string().optional(),
-  document: asset.extend({ file_name: z.string(), mime_type: z.string().default('') }).optional(),
-  photo: z.array(asset).min(1).max(50).optional(),
-  has_protected_content: z.literal(false).optional(),
-  has_media_spoiler: z.literal(false).optional(),
-  forward_origin: z.never().optional(),
-  forward_from: z.never().optional(),
-  forward_from_chat: z.never().optional(),
-  forward_date: z.never().optional(),
-  sender_chat: z.never().optional(),
-  via_bot: z.never().optional(),
-  business_connection_id: z.never().optional(),
-})
-
-function normalize(
-  botId: number,
-  owner: number,
-  update: z.output<typeof updates>[number],
-): InboundEvent | undefined {
-  const parsed = direct.safeParse(update.message)
-  if (!parsed.success) return
-  const { chat, from, message_id, message_thread_id, date, document, photo } = parsed.data
-  if (chat.id !== owner || from.id !== owner) return
-  const text = parsed.data.text ?? parsed.data.caption ?? ''
-  const image = photo?.toSorted((a, b) => b.file_size - a.file_size)[0]
-  const file = document
-    ? {
-        ref: document.file_id,
-        name: document.file_name,
-        type: document.mime_type,
-        size: document.file_size,
-      }
-    : image
-      ? {
-          ref: image.file_id,
-          name: 'photo.jpg',
-          type: 'image/jpeg',
-          size: image.file_size,
-        }
-      : undefined
-  if (!text.trim() && !file) return
-  return {
-    source: 'telegram',
-    accountId: String(botId),
-    eventId: String(update.update_id),
-    kind: 'dm',
-    channelId: String(chat.id),
-    threadId: String(message_thread_id ?? 'main'),
-    messageId: String(message_id),
-    senderId: String(from.id),
-    senderKind: 'owner',
-    occurredAt: date === undefined ? null : date * 1000,
-    text,
-    attachments: file ? [file] : [],
-  }
-}
-
 const result = z.object({ ok: z.literal(true), result: z.unknown() })
 const rateLimit = z.object({ parameters: z.object({ retry_after: z.int().positive() }) })
 type Options = { fetchImpl?: typeof fetch; report?: (message: string) => void }
 
 function client(settings: TelegramSettings, fetchImpl: typeof fetch, signal: AbortSignal) {
   let resumeAt = 0
-  async function call(method: 'getMe' | 'getUpdates', body: object) {
+  async function call<M extends 'getMe' | 'getUpdates'>(method: M, body: Opts<never>[M]) {
     const pause = resumeAt - Date.now()
     if (pause > 0) await timers.setTimeout(pause, undefined, { signal })
     const response = await fetchImpl(
@@ -134,9 +69,7 @@ function client(settings: TelegramSettings, fetchImpl: typeof fetch, signal: Abo
       }
     },
     async poll(offset: number) {
-      return updates.parse(
-        await call('getUpdates', { offset, timeout: 25, allowed_updates: ['message'] }),
-      )
+      return call('getUpdates', { offset, timeout: 25, allowed_updates: ['message'] })
     },
   }
 }
@@ -145,33 +78,36 @@ export function checkTelegram(settings: TelegramSettings) {
   return client(settings, globalThis.fetch, new AbortController().signal).verify()
 }
 
-export function createTelegramChannel(
+export function createTelegramConnector(
   settings: TelegramSettings,
-  append: Append,
   { fetchImpl = globalThis.fetch, report = console.error }: Options = {},
-): Channel {
+): Connector {
   const controller = new AbortController()
   const { signal } = controller
   const api = client(settings, fetchImpl, signal)
   let startup: Promise<void> | undefined
   let polling: Promise<void> | undefined
 
-  async function poll(botId: number) {
+  async function poll(botId: number, ingest: Ingest) {
     // Telegram retains unconfirmed updates. On restart read its pending queue
     // from the beginning and let SQLite deduplicate a replay after a crash.
     let offset = 0
     let retryMs = 1000
     while (!signal.aborted) {
       try {
-        const batch = await api.poll(offset)
-        for (const update of batch) {
+        const batch = updates.safeParse(await api.poll(offset))
+        if (signal.aborted) return
+        if (!batch.success) {
+          // Without reliable IDs we cannot safely confirm any part of this batch.
+          ingest('invalid')
+          throw new Error('Invalid Telegram update IDs.')
+        }
+        for (const update of batch.data.sort((a, b) => a.update_id - b.update_id)) {
           if (signal.aborted) return
-          if (update.update_id < offset) continue
-          const event = normalize(botId, settings.ownerId, update)
-          if (event) append(event)
+          ingest(normalize(botId, settings.ownerId, update))
           // The next getUpdates confirms earlier deliveries. Never advance
           // beyond a failed write, even when a later message is in this batch.
-          offset = update.update_id + 1
+          offset = Math.max(offset, update.update_id + 1)
         }
         retryMs = 1000
       } catch {
@@ -183,12 +119,13 @@ export function createTelegramChannel(
     }
   }
 
-  async function start() {
+  async function start(ingest: Ingest) {
     const id = await api.verify()
-    if (!signal.aborted) polling = poll(id)
+    if (!signal.aborted) polling = poll(id, ingest)
   }
   return {
-    start: () => (startup ??= start()),
+    source: 'telegram',
+    start: (ingest) => (startup ??= start(ingest)),
     async stop() {
       controller.abort()
       await startup?.catch(() => {})

@@ -1,69 +1,46 @@
 import assert from 'node:assert/strict'
+import { createIngestor } from '@piteser/core'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
-import { createTelegramChannel } from '@piteser/telegram'
+import { createTelegramConnector } from '@piteser/telegram'
 import { EventStore } from '../../apps/bot/src/store.ts'
+import { settings, telegramApi, update } from '../../demo/telegram.ts'
 import { scenario } from '../harness.ts'
 
 export default scenario('telegram', async (sim) => {
-  const settings = { ownerId: 7, botToken: '8:fixture' }
-  const update = (id: number, sender = 7) => ({
-    update_id: id,
-    message: {
-      message_id: id + 100,
-      text: 'ask ' + id,
-      chat: { id: sender, type: 'private' },
-      from: { id: sender, is_bot: false },
-    },
-  })
+  const message = (id: number) => update(id, { text: 'ask ' + id })
+  const unrelated = update(11, { text: 'private', from: { id: 9, is_bot: false } })
   const store = new EventStore(sim.directory)
-  const offsets: number[] = []
-  const calls: string[] = []
   let fail = true
   const reports: string[] = []
-  const channel = createTelegramChannel(
-    settings,
-    (event) => {
-      if (event.eventId === '12' && fail) {
-        fail = false
-        throw new Error('disk full')
-      }
-      const result = store.append(event)
-      sim.step(result, event.eventId)
-      return result
-    },
-    {
-      report: (message) => reports.push(message),
-      async fetchImpl(input, init) {
-        const method = new URL(input instanceof Request ? input.url : input).pathname
-          .split('/')
-          .at(-1)!
-        calls.push(method)
-        if (method === 'getMe') return Response.json({ ok: true, result: { id: 8, is_bot: true } })
-        assert.equal(method, 'getUpdates')
-        if (typeof init?.body !== 'string') throw new Error('Expected a JSON body')
-        const { offset } = JSON.parse(init.body)
-        offsets.push(offset)
-        sim.step('poll', offset)
-        if (offsets.length === 1)
-          return Response.json({ parameters: { retry_after: 3 } }, { status: 429 })
-        if (offsets.length === 2)
-          return Response.json({
-            ok: true,
-            result: [update(10), update(11, 9), update(12), update(13)],
-          })
-        if (offsets.length === 3)
-          return Response.json({ ok: true, result: [update(12), update(13)] })
-        return new Promise((_, reject) => {
-          init?.signal?.addEventListener('abort', () => reject(new Error('shutdown')), {
-            once: true,
-          })
-        })
-      },
-    },
-  )
+  const sink = createIngestor((event) => {
+    if (event.eventId === '12' && fail) {
+      fail = false
+      throw new Error('disk full')
+    }
+    const result = store.append(event)
+    sim.step(result, event.eventId)
+    return result
+  })
+  const { fetchImpl, offsets, calls } = telegramApi((offset, attempt) => {
+    sim.step('poll', offset)
+    if (attempt === 1) return Response.json({ parameters: { retry_after: 3 } }, { status: 429 })
+    if (attempt === 2)
+      return Response.json({
+        ok: true,
+        result: [message(13), unrelated, message(12), message(10)],
+      })
+    if (attempt === 3) return Response.json({ ok: true, result: [message(12), message(13)] })
+    if (attempt === 4) return Response.json({ ok: true, result: [message(16), { message: {} }] })
+    if (attempt === 5)
+      return Response.json({ ok: true, result: [message(16), update(15, { message_id: null })] })
+  })
+  const channel = createTelegramConnector(settings, {
+    fetchImpl,
+    report: (message) => reports.push(message),
+  })
   try {
-    await channel.start()
+    await channel.start(sink.ingest)
     await sim.advance(0)
     assert.deepEqual(offsets, [0])
     await sim.advance(1000)
@@ -74,14 +51,21 @@ export default scenario('telegram', async (sim) => {
     await sim.advance(2000)
     // 10 committed, 11 was ignored, and 12 must be stored before 13.
     assert.deepEqual(offsets, [0, 0, 12, 14])
-    assert.deepEqual(calls, ['getMe', 'getUpdates', 'getUpdates', 'getUpdates', 'getUpdates'])
-    assert.equal(reports.length, 2)
+    // No confirmation without a reliable update ID. A bad message with a
+    // known ID can then be skipped without losing the later delivery.
+    assert.deepEqual(sink.counts, { stored: 3, duplicate: 0, ignored: 1, invalid: 1 })
+    await sim.advance(1000)
+    assert.deepEqual(offsets, [0, 0, 12, 14, 14, 17])
+    assert.deepEqual(calls, ['getMe', ...Array<string>(6).fill('getUpdates')])
+    assert.equal(reports.length, 3)
+    assert.deepEqual(sink.counts, { stored: 4, duplicate: 0, ignored: 1, invalid: 2 })
+    sim.step('outcomes', sink.counts)
     const db = new DatabaseSync(join(sim.directory, 'events.sqlite'), { readOnly: true })
     try {
       const events = db.prepare('SELECT * FROM events ORDER BY seq').all()
       assert.deepEqual(
         events.map((row) => row.event_id),
-        ['10', '12', '13'],
+        ['10', '12', '13', '16'],
       )
       sim.step('stored', events)
     } finally {
