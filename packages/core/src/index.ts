@@ -24,18 +24,18 @@ export function attachment(
   }
 }
 
-export type Source = 'slack' | 'telegram'
+export type Source = 'slack' | 'telegram' | 'timer' | 'manual'
 
 export type InboundEvent = Readonly<{
   source: Source
   accountId: string
   eventId: string
-  kind: 'dm' | 'mention'
+  kind: 'dm' | 'mention' | 'timer' | 'manual'
   channelId: string
   threadId: string
   messageId: string
   senderId: string
-  senderKind: 'owner' | 'human' | 'bot'
+  senderKind: 'owner' | 'human' | 'bot' | 'system'
   occurredAt: number | null
   text: string
   attachments: readonly Attachment[]
