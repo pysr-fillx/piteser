@@ -63,7 +63,7 @@ type RunCommand = (
 // The native test process gets no Slack environment. Only verified main can
 // reach this step. Reinstall from the lock before running the release.
 export async function checkCandidate(run: RunCommand, directory: string) {
-  const flags = ['--ignore-scripts', '--no-fund', '--no-audit']
+  const flags = ['--prefer-offline', '--ignore-scripts', '--no-fund', '--no-audit']
   await run('npm', ['ci', '--include=dev', ...flags], directory, 180000)
   await run('/bin/bash', ['ops/check-macos.sh'], directory, 120000)
   await run('npm', ['ci', '--omit=dev', ...flags], directory, 180000)
