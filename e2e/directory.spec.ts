@@ -21,7 +21,7 @@ test('the agent and tool directories agree about project knowledge, limits and o
   page.on('request', (req) => {
     if (req.method() !== 'GET') writes.push(new URL(req.url()).pathname)
   })
-  await sidebar(page, 'Agents')
+  await sidebar(page, 'Manage bots')
   const dialog = page.getByRole('dialog', { name: 'Agents', exact: true })
   await expect(dialog).toBeVisible()
   const search = dialog.getByLabel('Find an agent')

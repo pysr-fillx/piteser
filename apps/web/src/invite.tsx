@@ -7,9 +7,8 @@ import {
   type Participant,
   type Workspace,
 } from '@piteser/core'
-import { Button, cn, Panel } from '@piteser/ui'
+import { AgentAvatar, Button, cn, Panel } from '@piteser/ui'
 import type { Dispatch } from './tools.tsx'
-import { AgentAvatar } from './agent-avatar.tsx'
 import { ModelPicker } from './model-picker.tsx'
 import { Attachments } from './attachments.tsx'
 

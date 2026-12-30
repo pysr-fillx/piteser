@@ -113,3 +113,6 @@ export function Menu({
     </Dropdown.Root>
   )
 }
+
+export { Wordmark, useMedia, useTheme } from './workspace.tsx'
+export { AgentAvatar, Orb } from './agent-avatar.tsx'

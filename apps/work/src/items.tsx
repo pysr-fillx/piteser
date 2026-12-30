@@ -1,7 +1,7 @@
 import { EventLegend, EventStrip } from './EventStrip.tsx'
 import { Replies, type ReplyProps } from './Replies.tsx'
 import { projectNames } from '@piteser/core'
-import { type WorkItem, type WorkRef } from '@piteser/core/operations/work'
+import { type WorkBoard, type WorkItem, type WorkRef } from '@piteser/core/operations/work'
 import { reviewHref, type ReviewTarget } from '@piteser/core/operations/review'
 import {
   Card,
@@ -12,7 +12,7 @@ import {
   Delivery,
   StageFlow,
 } from '@piteser/dashboard'
-import { Button, cn } from '@piteser/ui'
+import { AgentAvatar, Button, cn } from '@piteser/ui'
 import {
   Activity,
   ArrowUpRight,
@@ -60,7 +60,11 @@ function Assignees({ item }: { item: WorkItem }) {
   )
   return (
     <span className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
-      <Bot aria-hidden className="size-3.5 shrink-0" />
+      {first ? (
+        <AgentAvatar id={first.id} name={first.name} className="size-5" />
+      ) : (
+        <Bot aria-hidden className="size-3.5 shrink-0" />
+      )}
       <span className="truncate">
         {first?.name ?? (item.kind === 'question' ? 'Awaiting assignment' : 'No named agent')}
       </span>
@@ -70,32 +74,35 @@ function Assignees({ item }: { item: WorkItem }) {
 }
 
 const lanes = [
-  { name: 'Ready', Icon: CircleDashed, color: 'text-slate-500', statuses: ['ready'] },
-  {
-    name: 'In progress',
-    Icon: Clock3,
-    color: 'text-sky-600 dark:text-sky-300',
-    statuses: ['active'],
-  },
   {
     name: 'Attention',
     Icon: CircleAlert,
     color: 'text-amber-600 dark:text-amber-300',
-    statuses: ['review', 'blocked', 'failed'],
+    key: 'attention',
+  },
+  { name: 'Ready', Icon: CircleDashed, color: 'text-slate-500', key: 'ready' },
+  {
+    name: 'In progress',
+    Icon: Clock3,
+    color: 'text-sky-600 dark:text-sky-300',
+    key: 'active',
   },
   {
     name: 'Closed',
     Icon: CheckCircle2,
     color: 'text-emerald-600 dark:text-emerald-300',
-    statuses: ['completed', 'cancelled'],
+    key: 'closed',
   },
-] satisfies { name: string; Icon: typeof Circle; color: string; statuses: string[] }[]
+] satisfies { name: string; Icon: typeof Circle; color: string; key: keyof WorkBoard }[]
 
-function LaneIndex({ items }: { items: WorkItem[] }) {
+function LaneIndex({ board, total }: { board: WorkBoard; total: number }) {
   return (
-    <nav aria-label="Jump to work status" className="mb-2.5 grid grid-cols-4 gap-1.5 lg:hidden">
-      {lanes.map(({ name, Icon, color, statuses }, index) => {
-        const count = items.filter((item) => statuses.includes(item.status)).length
+    <nav
+      aria-label="Jump to work status"
+      className="mb-2.5 grid grid-cols-4 gap-1.5 @min-[56rem]/dashboard:hidden"
+    >
+      {lanes.map(({ name, Icon, color, key }, index) => {
+        const count = board[key].length
         return (
           <a
             key={name}
@@ -114,7 +121,7 @@ function LaneIndex({ items }: { items: WorkItem[] }) {
             <span
               aria-hidden
               className={cn('absolute bottom-0 left-0 h-0.5 bg-current', color)}
-              style={{ width: (count / items.length) * 100 + '%' }}
+              style={{ width: (count / total) * 100 + '%' }}
             />
           </a>
         )
@@ -123,20 +130,28 @@ function LaneIndex({ items }: { items: WorkItem[] }) {
   )
 }
 
-export function Kanban({ items, open, replies }: CollectionProps & { replies: ReplyProps }) {
-  const columns = lanes.map(({ name, Icon, color, statuses }, index) => {
-    const cards = items.filter((item) => statuses.includes(item.status))
+export function Kanban({
+  board,
+  open,
+  replies,
+}: Pick<CollectionProps, 'open'> & { board: WorkBoard; replies: ReplyProps }) {
+  const columns = lanes.map(({ name, Icon, color, key }, index) => {
+    const cards = board[key]
     return (
       <section
         key={name}
         id={'lane-' + index}
+        tabIndex={-1}
         aria-label={name}
-        className={cn('grid min-w-0 scroll-mt-3 gap-2', !cards.length && 'max-lg:hidden')}
+        className={cn(
+          'grid min-w-0 scroll-mt-3 gap-2',
+          !cards.length && '@max-[56rem]/dashboard:hidden',
+        )}
       >
-        <h2 className="flex items-center gap-2 text-sm font-semibold">
+        <h2 className="flex min-h-10 items-center gap-2 border-b px-1 pb-2 text-sm font-semibold">
           <Icon aria-hidden className={cn('size-4', color)} />
           {name}
-          <span className="rounded-md bg-secondary px-1.5 py-0.5 text-xs text-muted-foreground tabular-nums">
+          <span className="rounded-md bg-foreground/5 px-1.5 py-0.5 text-xs text-muted-foreground tabular-nums">
             {cards.length}
           </span>
         </h2>
@@ -148,17 +163,17 @@ export function Kanban({ items, open, replies }: CollectionProps & { replies: Re
         {cards.map((item) => (
           <Card
             key={item.kind + item.id}
-            className="min-w-0 transition-colors hover:border-primary/50"
+            className="min-w-0 transition-colors hover:border-primary/50 focus-within:border-primary"
           >
             <button
-              className="grid w-full min-w-0 gap-1.5 rounded-xl p-2.5 text-left"
+              className="grid w-full min-w-0 gap-2 rounded-xl p-3 text-left"
               onClick={() => open(item)}
             >
               <span className="flex flex-wrap items-center justify-between gap-1">
                 <Source item={item} />
-                {statuses.length > 1 && <WorkBadge status={item.status} />}
+                {(key === 'attention' || key === 'closed') && <WorkBadge status={item.status} />}
               </span>
-              <span className="line-clamp-3 text-sm leading-[1.35] font-semibold wrap-anywhere">
+              <span className="line-clamp-3 text-[14px] leading-[1.4] font-[585] tracking-[-.015em] wrap-anywhere">
                 {item.title}
               </span>
               {item.delivery ? (
@@ -166,7 +181,7 @@ export function Kanban({ items, open, replies }: CollectionProps & { replies: Re
               ) : (
                 <span className="text-xs leading-4 text-muted-foreground">{item.detail}</span>
               )}
-              <span className="mt-0.5 flex min-w-0 items-center justify-between gap-1.5 border-t pt-1.5">
+              <span className="mt-1 flex min-w-0 items-center justify-between gap-1.5">
                 <Assignees item={item} />
                 <time
                   dateTime={new Date(item.updatedAt).toISOString()}
@@ -184,13 +199,17 @@ export function Kanban({ items, open, replies }: CollectionProps & { replies: Re
   })
   return (
     <div className="min-w-0">
-      <LaneIndex items={items} />
-      <div className="grid min-w-0 items-start gap-3 sm:grid-cols-2 lg:grid-cols-4">
-        <div className="contents lg:col-span-2 lg:grid lg:min-w-0 lg:grid-cols-2 lg:items-start lg:gap-3">
-          {columns.slice(0, 2)}
+      <LaneIndex
+        board={board}
+        total={lanes.reduce((sum, lane) => sum + board[lane.key].length, 0)}
+      />
+      <div className="grid min-w-0 items-start gap-3 @min-[30rem]/dashboard:grid-cols-2 @min-[56rem]/dashboard:grid-cols-4">
+        {columns[0]}
+        <div className="contents @min-[56rem]/dashboard:col-span-2 @min-[56rem]/dashboard:grid @min-[56rem]/dashboard:min-w-0 @min-[56rem]/dashboard:grid-cols-2 @min-[56rem]/dashboard:items-start @min-[56rem]/dashboard:gap-3">
+          {columns.slice(1, 3)}
           <Replies {...replies} />
         </div>
-        {columns.slice(2)}
+        {columns[3]}
       </div>
     </div>
   )
@@ -218,9 +237,9 @@ export function Timeline({ items, open }: CollectionProps) {
                   className="absolute top-5 -left-[21px] size-2 rounded-full bg-primary ring-4 ring-background"
                   aria-hidden
                 />
-                <Card className="flex min-w-0 flex-col gap-1 p-1.5 transition-colors hover:border-primary/50 sm:flex-row sm:items-center">
+                <Card className="flex min-w-0 flex-col gap-1 p-1.5 transition-colors hover:border-primary/50 @min-[30rem]/dashboard:flex-row @min-[30rem]/dashboard:items-center">
                   <button
-                    className="flex min-w-0 flex-1 flex-wrap items-center gap-2 rounded-lg p-1.5 text-left hover:bg-muted sm:flex-nowrap"
+                    className="flex min-w-0 flex-1 flex-wrap items-center gap-2 rounded-lg p-1.5 text-left hover:bg-muted @min-[30rem]/dashboard:flex-nowrap"
                     onClick={() => open(item)}
                   >
                     <time
@@ -229,7 +248,7 @@ export function Timeline({ items, open }: CollectionProps) {
                     >
                       {shortTime.format(item.updatedAt)}
                     </time>
-                    <span className="order-last grid min-w-0 basis-full gap-1 sm:order-none sm:flex-1">
+                    <span className="order-last grid min-w-0 basis-full gap-1 @min-[30rem]/dashboard:order-none @min-[30rem]/dashboard:flex-1">
                       <span className="text-sm font-semibold wrap-anywhere">{item.title}</span>
                       {item.delivery ? (
                         <Delivery summary={item.delivery} compact />

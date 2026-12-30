@@ -7,7 +7,7 @@ A system LaunchDaemon runs the supervisor as a non-admin service user, even when
 1. Open a pull request. GitHub Actions runs the offline test suite on macOS and Linux and checks production dependencies. A PR, a manual workflow run or a failed build cannot promote code.
 2. Merge into `main`. The resulting push gets its own CI run. Anyone allowed to change `main` is trusted to run application code under the service account, including access to its bot credentials. Restrict write access accordingly.
 3. The supervisor checks the tip of `main` over Git HTTPS every 45 seconds while idle. For a new commit it checks the successful [workflow run](https://docs.github.com/en/rest/actions/workflow-runs#list-workflow-runs-for-a-workflow) against the repository ID, workflow ID, event, branch and SHA. The IDs in [releases.mts](releases.mts) pin this repository and workflow. A fork or recreated workflow requires an explicit host-side configuration update.
-4. A short-lived `--prepare` worker uses macOS application scheduling. After the main push passes CI, it verifies the checkout SHA and makes a disposable build copy. It installs the bot’s production dependencies in the clean checkout while the copy installs development dependencies. Both use the lockfile with lifecycle scripts disabled and a build home without Slack variables. [Native staging](check-macos.sh) builds chat and the console, replays simulations and runs integrations before validating launchd. The worker moves just `apps/web/dist` into the runtime after both paths pass. It checks Slack’s `auth.test` and verifies the branch tip again before the supervisor switches listeners.
+4. A short-lived `--prepare` worker uses macOS application scheduling. After the main push passes CI, it verifies the checkout SHA and makes a disposable build copy. It installs the bot’s production dependencies in the clean checkout while the copy installs development dependencies. Both use the lockfile with lifecycle scripts disabled and a build home without Slack variables. [Native staging](check-macos.sh) builds the paired PWA, replays simulations and runs integrations before validating launchd. The worker moves just `apps/web/dist` into the runtime after both paths pass. It checks Slack’s `auth.test` and verifies the branch tip again before the supervisor switches listeners.
 5. The supervisor stops the old listener before starting the new one. It writes `current.json` atomically after the Slack Socket Mode handshake and a short stability check. If startup fails, it restores the old release and skips the failed SHA until the next push or supervisor restart. It retains the current and previous releases after a successful switch.
 
 Expect a brief interruption during a switch. Committed commands survive the switch. In-flight model requests stop on shutdown. The next startup marks incomplete work as failed. A GitHub Actions success means a commit is eligible. Check the host to confirm an actual deployment. The runtime supervisor and launchd configuration are managed separately from app releases.
@@ -16,7 +16,7 @@ Existing supervisors can still launch and check releases through [src/main.js](.
 
 ## Release timing
 
-The target is one to two minutes. Measure CI from workflow creation through the last completed job, including runner queues. Measure deployment from the push to `main` through `connectedAt` for its SHA in `current.json`. Check the public build and console after that. Runner capacity, dependency downloads and retries can extend either interval.
+The target is one to two minutes. Measure CI from workflow creation through the last completed job, including runner queues. Measure deployment from the push to `main` through `connectedAt` for its SHA in `current.json`. Check the public build and Work link after that. Runner capacity, dependency downloads and retries can extend either interval.
 
 - [CI](../.github/workflows/ci.yml) starts two Node jobs and 17 [Playwright shards](https://playwright.dev/docs/test-sharding) independently. PRs and manual runs use a [macOS 26 Intel runner](https://docs.github.com/en/actions/reference/runners/github-hosted-runners) for the same native checks that run on the arm64 deployment host before every release. Twelve WebKit shards and five Chromium shards each run four workers. Every journey gets its own listener, database and copy of the web build.
 - [Browser setup](check-browser.sh) uses the locked Playwright CLI on Ubuntu 24.04. Chromium downloads its headless shell during the build and uses the runner’s system libraries. WebKit pulls the pinned [Playwright image](https://playwright.dev/docs/docker) during dependency installation and the build. Keep the image version and digest in sync with the lockfile. WebKit needs Docker’s default bridge to report an online connection. Both paths keep temporary profiles and SQLite fixtures in memory and use synthetic providers on loopback.
@@ -66,12 +66,12 @@ For a [Cloudflare Tunnel](https://developers.cloudflare.com/tunnel/concepts/rout
 
 The supervisor publishes `apps/web/dist` from the verified build copy. Each build has a content-based ID in the HTML and service worker. HTTPS clients can install a waiting version in Settings or defer it. Keep the app open across a release to exercise this path. A failed asset download leaves the existing worker active. Check the local and HTTPS build IDs after the switch.
 
-The same listener serves the single-page [operations console](../docs/operations.md) at `/console` and its named routes. Forward the path unchanged. Cache only fingerprinted files under `/console/assets/`. Missing bundles and unknown routes must return 404. Every supported deep link loads the same HTML without workspace data. The paired API and revision stream share the existing chat session.
+The listener serves the same PWA at `/`, `/console` and the other [dashboard paths](../docs/operations.md). Forward each path unchanged. Cache only fingerprinted files under `/assets/`. Check that the root and Work both report the same build ID.
 
 ```sh
 curl -fsS http://127.0.0.1:47197/ | grep piteser-version
 curl -fsS https://piteser.example.com/ | grep piteser-version
-curl -fsS https://piteser.example.com/console | grep '<title>Operations'
+curl -fsS https://piteser.example.com/console | grep piteser-version
 curl -fsS https://piteser.example.com/api/session
 ```
 

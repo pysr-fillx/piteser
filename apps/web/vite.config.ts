@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
+import { domains } from '@piteser/core/operations'
 import { defineConfig, transformWithOxc } from 'vite'
 import tailwindcss from '@tailwindcss/vite'
 
@@ -38,8 +39,19 @@ export default defineConfig({
           '/icon-192.png',
           '/icon-512.png',
           '/apple-touch-icon.png',
-          ...Object.keys(bundle)
-            .filter((key) => key.startsWith('assets/'))
+          ...Object.values(bundle)
+            // Dashboard entry points are loaded on first visit. Installing
+            // chat should not have to download every inspector.
+            .filter(
+              (file) =>
+                file.fileName.startsWith('assets/') &&
+                !(
+                  file.type === 'chunk' &&
+                  file.isDynamicEntry &&
+                  domains.some((domain) => file.facadeModuleId?.includes('/apps/' + domain + '/'))
+                ),
+            )
+            .map((file) => file.fileName)
             .sort()
             .map((key) => '/' + key),
         ]

@@ -1,6 +1,6 @@
 # Operations
 
-Open **Operations** from a paired device. Start in **Work** to follow an outcome or **Automations** to understand what triggered it. Four inspectors share the same work links. The [system map](factory-map.html) and [design proposal](architecture.md) describe the longer term design, including additional adapters and execution modes.
+From the sidebar, open **Work** to follow an outcome or **Automations** to see what triggered it. The same app handles chat, approvals, work and inspection. Use **Tools → Connections** to review access and **Timeline → Event log** for execution and delivery history. The [system map](factory-map.html) and [design proposal](architecture.md) describe the longer term design, including additional adapters and execution modes.
 
 ## Try a conversation
 
@@ -14,7 +14,7 @@ Use the local address and one-time code printed by this process. Press Enter in 
 1. In **Work**, search for `A4`. The card represents both the original question and its follow-up. Switching from Kanban to Timeline preserves the filters.
 2. Open **Intake** from the card. Compare the selected message with the thread starter, then expand **Raw source**. The original mention and the display text are separate. Follow an assigned agent to its other work and recorded model calls.
 3. Clear filters in Work. Open the unconfirmed **#fillx-ops** reply in **Outgoing replies**. Its trace contains one accepted reply and one uncertain attempt. Neither the agent finishing nor an earlier successful send establishes the result of the second attempt.
-4. Open **Tools**. Compare simulated Slack verification, Telegram rejection and public GitHub reachability. Select Notion and choose **Check now** to exercise the demo probe.
+4. Open **Tools → Connections**. Compare simulated Slack verification, Telegram rejection and public GitHub reachability. Select Notion and choose **Check now** to exercise the demo probe.
 5. In **Automations**, select a row in **Next seven days**. **Weekly delivery review** has a ready brief and a completed earlier run. **FillX incident review** responds to the simulated sample-collection failure. Follow **Triggering task** to the original failure or **Work** to the new investigation. An event rule has no calendar slot.
 6. In Work, open **Verify the FillX export timestamps** or **Review the Coinbase settlement window**. Follow **Intake** and expand **Command receipt**. The two tasks came from a Slack DM and a Telegram DM.
 7. Find the **Slack DM** under **Outgoing replies**. Its first reply is unconfirmed and the later reply succeeded. Open **Review delivery** to exercise a simulated owner check.
@@ -58,23 +58,23 @@ flowchart LR
   W --> API[Paired read API]
   H[Request metrics and tool probes] --> API
   API --> U[Work and Automations]
-  API --> I[Intake, Agents, Tools and Activity]
+  API --> I[Intake, Agents, Connections and Event log]
   U -->|Open a specific review| O[Paired owner panels]
   O -->|Recheck scope and version| J
 ```
 
-Commands remain in the owning domain. The dashboards read the existing SQLite journal, saved entities and execution records. A check in Tools is the only dashboard request that can contact a provider. Reopening a card, switching views and reconnecting the live stream do not dispatch work.
+Commands remain in the owning domain. The dashboards read the existing SQLite journal, saved entities and execution records. A check in **Tools → Connections** is the only dashboard request that can contact a provider. Reopening a card, switching views and reconnecting the live stream do not dispatch work.
 
-The console loads each view the first time you visit it. Following a link creates a browser history entry. Selecting a row or updating a filter edits the current entry so Back returns to the previous link. Free-text searches stay out of the URL. Revoking a device clears the shared in-memory cache and hides the views, including when you go back. If a release replaces a bundle while the console is open, **Reload console** reopens the current URL with the latest build.
+The workspace loads each view the first time you visit it. Following a link creates a browser history entry. Selecting a row or updating a filter edits the current entry so Back returns to the previous link. Free-text searches stay out of the URL. Revoking a device clears the shared in-memory cache and hides the views, including when you go back. If a release replaces a bundle while the app is open, **Reload view** reopens the current URL with the latest build.
 
 | Area        | URL                     | What to inspect                                                                                                                                                                                           |
 | ----------- | ----------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Work        | `/console`              | Kanban lanes, chronological updates, workload, prerequisites, outgoing replies and destinations. Charts describe up to 60 visible items. Outgoing replies cover all filtered work and page independently. |
+| Work        | `/console`              | Kanban lanes, private Board discussions, delegation, chronological updates and outgoing replies. Charts describe up to 60 visible items. Outgoing replies cover all filtered work and page independently. |
 | Automations | `/console/automations/` | Rules, pinned workflows, upcoming checks, recent results, pending drafts, X release history and Slack monitoring. Calendar columns use the viewer’s timezone. Rule details show the trigger’s timezone.   |
 | Intake      | `/console/intake/`      | Authorized arrivals, the selected original fields and a window of adjacent messages. Earlier, Later and Thread starter move through retained context.                                                     |
 | Agents      | `/console/agents/`      | Assignments, coordinator and specialist roles, available capabilities, model calls, duration and reported token usage.                                                                                    |
-| Tools       | `/console/tools/`       | Configured access, agents, provider checks and past executions. A configured client can still have expired authorization.                                                                                 |
-| Activity    | `/console/activity/`    | Intake, routing, execution and delivery events, run details and HTTP health. Stage and source filters narrow the timeline.                                                                                |
+| Connections | `/console/tools/`       | Configured access, agents, provider checks and past executions. A configured client can still have expired authorization.                                                                                 |
+| Event log   | `/console/activity/`    | Intake, routing, execution and delivery events, run details and HTTP health. Stage and source filters narrow the timeline.                                                                                |
 
 ## How a message becomes work
 
@@ -123,25 +123,29 @@ Use the [channel setup](../README.md#run-the-channels-together) for real input. 
 
 A delivery marked **confirmed** means the provider accepted the send. It says nothing about whether a person read it. **Unconfirmed** requires checking the original destination before another attempt. **Without receipt** covers older generated replies lacking delivery evidence. DM receipts cover owner model turns. Administrative commands and static acknowledgements have no such receipt. Background infrastructure actions stay out of the reply queue.
 
-**Timeline** shows the latest journal entries in revision order. Each stripe is one event. The query reads a bounded window of up to 1,800 candidate records for the current page and shows up to 30 per item. Hover a stripe for its time and event, or open the row’s trace to page through history. Open **Work details** from either view to see counts for the same recent events. Select a stage to open its filtered Activity trace. Expand **Record IDs** for the original identifiers and aliases.
+**Kanban** puts **Attention** first. On the current page, unconfirmed deliveries come first, then failures, other blocked work and reviews. On a phone, tap a lane count to jump to it. Use **Outgoing replies** to check delivery receipts.
+
+**Work → Board** opens private discussions. Start a post, invite agents or delegate a brief. Use **Inspect work** on a discussion to see its tracked outcome. The Board project filter is independent of the Kanban and Timeline filters. Switching views keeps those filters and the search text. Bookmark `/console?view=board` to open Board directly.
+
+**Work → Timeline** shows the latest journal entries in revision order. Each stripe is one event. The query reads a bounded window of up to 1,800 candidate records for the current page and shows up to 30 per item. Hover a stripe for its time and event, or open the row’s trace to page through history. Open **Work details** from Kanban or Timeline to see counts for the same recent events. Select a stage to open the filtered event log. Expand **Record IDs** for the original identifiers and aliases.
 
 ### Resolving a review
 
 **Work details** links to the exact outstanding Slack message, approval, assignment report, workflow brief or proposed team. The paired host checks the current record before opening the panel. An expired or resolved link cannot select a replacement. Opening the review never approves, delegates or sends. Viewing a completed Board result can mark it read.
 
-**Outgoing replies** lists individual direct attempts, newest first within each priority, six rows per page. Its counts cover all matching work even when the owning card sits on another page. A DM’s **Trace** link filters Activity to that exact attempt. **All deliveries for this work** restores the full delivery history.
+**Outgoing replies** lists individual direct attempts, newest first within each priority, six rows per page. Its counts cover all matching work even when the owning card sits on another page. A DM’s **Trace** link filters the event log to that exact attempt. **All deliveries for this work** restores the full delivery history.
 
-For an unconfirmed DM, check the original destination, then choose **Review delivery** in Work, Intake or the trace. Choose what you observed and select **Record check**. This closes only that attempt. The original unknown provider result stays in Activity alongside the owner observation. The command cannot retry delivery. Slack channel checks stay in the existing Slack review panel.
+For an unconfirmed DM, check the original destination, then choose **Review delivery** in Work, Intake or the trace. Choose what you observed and select **Record check**. This closes only that attempt. The original unknown provider result stays in the event log alongside the owner observation. The command cannot retry delivery. Slack channel checks stay in the existing Slack review panel.
 
 ## Observe the system
 
-**Activity** exposes a per-endpoint count, last HTTP response, 4xx and 5xx counts and p95 duration. Each endpoint keeps its most recent 200 requests in memory. The window starts when the listener starts. It covers requests reaching a domain handler, including input validation and checks that lose their session mid-flight. It excludes requests rejected before dispatch and the health query itself. A successful HTTP response can carry a rejected credential check.
+**Timeline → Event log** exposes a per-endpoint count, last HTTP response, 4xx and 5xx counts and p95 duration. Each endpoint keeps its most recent 200 requests in memory. The window starts when the listener starts. It covers requests reaching a domain handler, including input validation and checks that lose their session mid-flight. It excludes requests rejected before dispatch and the health query itself. A successful HTTP response can carry a rejected credential check.
 
-A Slack classifier call has a separate start and outcome. Activity counts the call once at its start, including its model, elapsed time, outcome and any reported token totals. A deliberate review, malformed output, provider error, timeout or interruption remain distinguishable. A classification is separate from a Board run. Tools and Agents show evidence for the same call. Classification telemetry excludes prompts, replies and grants.
+A Slack classifier call has a separate start and outcome. The event log counts the call once at its start, including its model, elapsed time, outcome and any reported token totals. A deliberate review, malformed output, provider error, timeout or interruption remain distinguishable. A classification is separate from a Board run. Connections and Agents show evidence for the same call. Classification telemetry excludes prompts, replies and grants.
 
 A failed result write stops automatic routing. The service retries only the metadata and review writes. It can stage a known outcome locally if the terminal journal event fails. If the whole store rejects writes and the process stops before recovery, only the durable start remains and the next process reports an interruption.
 
-**Tools** separates configuration, check results and execution history. **Check now** performs a read-only installation check for Slack, an identity check for Telegram, Notion or authenticated GitHub, a Gmail profile check or a Codeo catalog request. Anonymous GitHub access checks public reachability only. Identity checks cannot establish channel membership, access to a given repository or successful delivery. Local model clients without a probe show configuration and past calls. Concurrent requests share an attempt. The timeout is eight seconds, the cooldown is 15 seconds and a result becomes stale after five minutes. The running service keeps up to six observations per active adapter.
+**Tools → Connections** separates configuration, check results and execution history. **Check now** performs a read-only installation check for Slack, an identity check for Telegram, Notion or authenticated GitHub, a Gmail profile check or a Codeo catalog request. Anonymous GitHub access checks public reachability only. Identity checks cannot establish channel membership, access to a given repository or successful delivery. Local model clients without a probe show configuration and past calls. Concurrent requests share an attempt. The timeout is eight seconds, the cooldown is 15 seconds and a result becomes stale after five minutes. The running service keeps up to six observations per active adapter.
 
 Set `PITESER_OPERATIONS_LOG=1` in the service environment and restart to emit JSON lines on standard output. A collector can forward those lines to an existing Loki instance. No remote log service is required. Filter for `service=piteser`. Useful low-cardinality labels include `event` and `domain`. Keep timestamps and revisions as fields.
 
@@ -165,17 +169,19 @@ Use `npm run bench:operations` for an isolated measurement against 100 and 3,000
 1. Define request and response shapes under [core operations](../packages/core/src/operations). Preserve the pair `{kind, id}` for work links. An ID on its own is ambiguous. Give each provider its own native identity, replay key, visibility check and destination.
 2. Project authorized data in [agent operations](../packages/agent/src/operations). Use [projectWork](../packages/agent/src/operations/work.ts) and the [ownership index](../packages/agent/src/operations/ownership.ts) for handoff aliases, agent calls and traces. Avoid joins on titles, user names or adjacent timestamps.
 3. Register the reader in the [HTTP dispatcher](../apps/bot/src/http/operations.ts). It validates input and output. The [web listener](../apps/bot/src/http/web.ts) enforces pairing and same-origin requests. Provider connections are constructed on the server. A new check belongs in the [probe adapters](../apps/bot/src/operations/tools.ts).
-4. Export the new page as the default component of its workspace in `apps/`. Register its key in [domains](../packages/core/src/operations/index.ts), add the workspace dependency and lazy route in [the console](../apps/console), then add its navigation, health icon and Tailwind source path. [The dashboard package](../packages/dashboard) owns shared shadcn primitives, theme, API hooks, navigation and live updates. Use `href` for links and `replaceSearch` for the current selection.
+4. Export the page component and register it in the [paired app](../apps/web/src/dashboard.tsx). Add its key to [domains](../packages/core/src/operations/index.ts), its navigation and health icon, and its [Tailwind sources](../apps/web/src/styles.css). Use [dashboard components and queries](../packages/dashboard) inside the existing React root. The app owns pairing, navigation, appearance, the query cache and the revision stream.
 5. Add a scenario through the public path. Verify positive attribution, a deliberately unrelated record, redelivery, timeouts and restart behavior where relevant. Exercise deep links and narrow screens in [browser journeys](../e2e/operations.spec.ts).
 
-Each page uses same-origin POST queries under `/api/operations/`. Search text stays out of links. The revision stream invalidates in-memory reads. Pairing loss clears the query cache and private content. Private responses and operations pages stay out of the offline PWA cache.
+Each page uses same-origin POST queries under `/api/operations/`. Search text stays out of links. The revision stream invalidates in-memory reads. Pairing loss clears the query cache and private content. The service worker caches the public shell and its static assets. Private responses and URLs under `/console` stay out of Cache Storage.
 
 ## Reproduce a run
+
+The [briefing-board scenario](../simulation/scenarios/briefing-board.ts) replays the same decision links and lane ordering as the UI. It checks that a follow-up and its Board discussion lead to the same record across a restart, even when newer work arrives. Inspecting the record must leave the outbound message count unchanged.
 
 ```sh
 npm test
 npm test -- segmentation history intake-routing confirmation deadlines classification classification-recovery
-npm test -- command-intake handoffs replies assessment review-links read-scope
+npm test -- command-intake handoffs replies assessment review-links briefing-board read-scope
 npm test -- direct-accounts task-scope scope-changes lookup-scope memory-scope
 npm test -- schedule-recovery trigger-links event-runs private-runs
 PITESER_SIM_SEED=7 PITESER_SIM_REPLAYS=3 npm test

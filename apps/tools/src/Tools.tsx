@@ -123,7 +123,7 @@ export default function Tools() {
           aria-label="Tool category"
           value={category}
           onChange={(e) => setCategory(e.target.value)}
-          className="h-9 min-w-0 flex-auto rounded-lg border border-input bg-card px-2 text-sm sm:flex-none"
+          className="h-9 min-w-0 flex-auto rounded-lg border border-input bg-card px-2 text-sm @min-[30rem]/dashboard:flex-none"
         >
           <option value="">All categories</option>
           {Object.entries(categories).map(([id, label]) => (
@@ -194,9 +194,9 @@ export default function Tools() {
           </Button>
         </EmptyState>
       ) : (
-        <div className="grid min-w-0 items-start gap-3 lg:grid-cols-[minmax(19rem,2fr)_minmax(0,3fr)]">
+        <div className="grid min-w-0 items-start gap-3 @min-[56rem]/dashboard:grid-cols-[minmax(19rem,2fr)_minmax(0,3fr)]">
           <section aria-label="Tool inventory" className="@container min-w-0">
-            <Card className="max-h-64 divide-y overflow-y-auto lg:max-h-[max(26rem,calc(100dvh-11rem))]">
+            <Card className="max-h-64 divide-y overflow-y-auto @min-[56rem]/dashboard:max-h-[max(26rem,calc(100dvh-11rem))]">
               {grouped.map(({ key, label, rows }) => (
                 <div key={key} className="divide-y">
                   <h2 className="sticky top-0 z-10 flex items-center gap-1.5 bg-secondary px-3 py-1 text-xs font-medium text-muted-foreground">
@@ -211,14 +211,19 @@ export default function Tools() {
                       aria-pressed={active.id === tool.id}
                       aria-controls="tool-detail"
                       className={cn(
-                        'flex min-h-11 w-full scroll-mt-7 items-center gap-2 px-2.5 py-1.5 text-left hover:bg-accent focus-visible:outline-offset-[-3px] lg:min-h-10',
-                        active.id === tool.id && 'bg-primary/5 shadow-[inset_3px_0_var(--primary)]',
+                        'flex min-h-11 w-full scroll-mt-7 items-center gap-2 px-2.5 py-1.5 text-left hover:bg-accent focus-visible:outline-offset-[-3px] @min-[56rem]/dashboard:min-h-10',
+                        active.id === tool.id && 'bg-primary/5 shadow-[inset_3px_0_var(--brand)]',
                       )}
-                      onClick={() => {
+                      onClick={(event) => {
                         setSelected(tool.id)
                         replaceSearch({ id: tool.id, agent })
-                        if (window.matchMedia('(max-width: 63.99rem)').matches)
-                          document.getElementById('tool-detail')?.scrollIntoView({ block: 'start' })
+                        const detail = document.getElementById('tool-detail')
+                        if (
+                          detail &&
+                          detail.getBoundingClientRect().top >=
+                            event.currentTarget.getBoundingClientRect().bottom
+                        )
+                          detail.scrollIntoView({ block: 'start' })
                       }}
                     >
                       <ToolIcon id={tool.id} />
@@ -244,7 +249,7 @@ export default function Tools() {
             role="region"
             aria-label="Tool details"
             id="tool-detail"
-            className="min-w-0 scroll-mt-2 divide-y [&>div]:space-y-2 [&>div]:px-3 [&>div]:py-3 sm:[&>div]:px-4"
+            className="min-w-0 scroll-mt-2 divide-y [&>div]:space-y-2 [&>div]:px-3 [&>div]:py-3 @min-[30rem]/dashboard:[&>div]:px-4"
           >
             <div>
               <div className="flex flex-wrap items-center gap-2">

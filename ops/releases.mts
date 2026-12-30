@@ -86,7 +86,7 @@ export async function checkCandidate(stage: StageCommand, directory: string) {
     for (const result of results) {
       if (result.status === 'rejected') throw result.reason
     }
-    // Chat and the console are the only build products needed by the listener.
+    // The listener serves one static PWA for chat and the dashboard routes.
     await rename(join(build, 'apps/web/dist'), join(directory, 'apps/web/dist'))
   } finally {
     await rm(build, { recursive: true, force: true })

@@ -9,6 +9,7 @@ import {
   CircleStop,
   LoaderCircle,
 } from 'lucide-react'
+import { OperationsLink } from './operations-link.tsx'
 import {
   activeRuns,
   runLimit,
@@ -300,6 +301,9 @@ export function Timeline({ state, dispatch, openThread, openBoard }: Props) {
                       Open {board ? 'Board post' : thread ? 'conversation' : 'task'}{' '}
                       <ArrowUpRight />
                     </Button>
+                    <OperationsLink domain="activity" target={{ kind: run.kind, id: run.id }}>
+                      Work trace
+                    </OperationsLink>
                   </div>
                 </details>
               </li>

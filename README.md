@@ -22,9 +22,9 @@ For an installed iPhone app, first open your **HTTPS** site in Safari. Open the 
 
 ## Operations
 
-Go to `/console` on the same host as chat. If this device needs pairing, choose **Open Piteser** and enter the one-time code to return to the selected dashboard. All six views share one page and live connection. Use Back and Forward to retrace a work item across views, or copy a link to open the same record on another paired device.
+Open **Work** in the sidebar or follow a saved `/console` link. If the device needs pairing, enter the one-time code on that page. **Inspect work** on a briefing decision or Board discussion opens the matching record in place. Use Back and Forward to revisit linked records. **Back to chat** returns to your briefing or conversation with unsent text and files intact.
 
-Open **Operations** in the paired web app. **Work** shows the same outcomes on a Kanban board or a timeline. **Automations** shows their triggers. Follow a work item into **Intake** for the original fields, conversation and routing decision, **Agents** for assignments, **Tools** for access checks or **Activity** for model calls and delivery receipts. A review link opens the exact request in the paired app. **Review delivery** records whether you found an unconfirmed direct reply at its destination. It never sends another message.
+**Work** opens in **Kanban**. Switch to **Board** for private discussions and delegation or **Timeline** for the history of each item. **Automations** shows what triggered them. Follow an item into **Intake** for its source and routing, **Agents** for assignments, **Tools → Connections** for access checks or **Timeline → Event log** for model calls and delivery receipts. Review links open the exact request. **Review delivery** records whether you found an unconfirmed direct reply at its destination. It never sends another message.
 
 Run `npm run demo:operations` for a separate local workspace with synthetic Slack threads, Telegram messages, scheduled checks and assignments. Pair with the address and code printed by that command. The **Demo** badge identifies simulated data. Press Ctrl+C to remove the temporary workspace.
 
@@ -32,15 +32,15 @@ See the [operations guide](docs/operations.md) for the architecture, sample requ
 
 ## Your private briefing
 
-Home brings together decisions, unanswered questions, unread results and work in progress. Select a row to review it or start a private chat in the composer. Tap **+** to attach files, pick a model or open more tools. Use the sidebar to switch workspaces and find chats. Open **Settings** for updates and [per-device quiet hours and morning digests](docs/notifications.md).
+**Briefing** puts decisions and questions under **Needs you**. Unread results and work in progress appear alongside on wide screens and below on phones. Select a row to review it or start a private chat in the composer. Tap **+** to attach files, pick a model or open more tools. Use the sidebar to message an agent or find chats. Open **Settings** for updates and [per-device quiet hours and morning digests](docs/notifications.md).
 
 - **Inbox** ranks decisions and shows why each one needs you. Uncertain Slack deliveries stay first. Snooze an ordinary decision, check **Following up** for work in progress or open **Handled** for recent outcomes. **Review mention → Agent discussion** shows private findings. A Slack acknowledgment can leave an investigation waiting for review. [Review work, approvals and receipts](docs/review.md).
 - **Since you left** opens unread answers and Board results on any paired device. Reading a result leaves decisions open. Search the text of private chats from the sidebar, quote a match into the original chat, or queue one editable text follow-up during a reply. [Resume private work](docs/private-chats.md).
 - **Projects** groups the team, chats, tasks, decisions, Board work and reusable briefs for CashMine, FillX, NEP2 and Fanvo. Choose the project before you begin a chat to include its brief and keep personal memory off. [Set up a project](docs/projects.md).
-- **Workflows** lets you save a Board brief, collect answers across devices and review the recipients before starting. **Schedules** can automatically run private research at a local time or after a matching event. Workflows with required inputs or live checks wait in Inbox. [Create workflows and schedules](docs/workflows.md).
+- **Automations → Workflows** lets you save a Board brief, collect answers across devices and review the recipients before starting. **Schedules** can automatically run private research at a local time or after a matching event. Workflows with required inputs or live checks wait in Inbox. [Create workflows and schedules](docs/workflows.md).
 - **Timeline** shows active runs, available slots, outcomes, model calls and reported usage. Open a run to inspect its source. **Tools → Tasks** lets you link prerequisites and review reports. [Trace runs and inspect private patches](docs/review.md#trace-a-run).
 - **Inbox → Channel activity** keeps Slack and Telegram bot exchanges separate from web chats. Filter or search history and use **Discuss privately** to stage an editable excerpt. Sending the draft shares it with the selected model. Personal Telegram rooms and individual sends live in **Tools → Telegram · Scribe**.
-- **Agents** shows each agent’s role, model and knowledge. **Tools** collects tasks, memory, approvals, connected apps and files. Search either directory to see who can use a tool and when approval is required. Browsing grants no access.
+- **Agents** shows assignments and model calls. Open **Manage agents** to review roles and knowledge. **Tools** collects tasks, memory, approvals, connected apps and files. Search either directory to see who can use a tool and when approval is required. Browsing grants no access.
 
 ## Models and replies
 
@@ -58,13 +58,13 @@ Open **Channel files** for Slack and Telegram bot DMs or **Telegram · Scribe** 
 
 ## Agents and assignments
 
-Piteser coordinates your team. Planner and Reviewer are starter specialists. In **Agents**, choose each bot’s role, provider and model, or add a specialist with a unique one-word name. Piteser’s name and coordinator identity are permanent. Start a new chat to switch bots. A specialist receives its role and recent messages from that chat. It has no access to saved memories, the task list, other chats or approval requests.
+Piteser coordinates your team. Planner and Reviewer are starter specialists. In **Agents → Manage agents**, choose each bot’s role, provider and model, or add a specialist with a unique one-word name. Piteser’s name and coordinator identity are permanent. Start a new chat to switch bots. A specialist receives its role and recent messages from that chat. It has no access to saved memories, the task list, other chats or approval requests.
 
 Assigning an open task changes its owner. Running it asks the assigned specialist for one report based on its role, the task title and any configured project evidence in the paired app. Piteser saves the report in **Tasks**, where you can review it, reassign the task or mark it done. Stop active work before changing the task. A failed or interrupted run requires an explicit retry. Each task keeps its latest run and up to three previous reports or attempts with the original specialist and model.
 
 ## Delegating project work
 
-In the paired app, open **Board → Delegate**. Write a brief or use **Delegate** on a post with text. You can also ask Piteser for a team review in private chat, then choose **Review team**. From a Slack mention, **Delegate on Board** opens an editable copy of the request. For manual handoffs, the team sees the title and brief you approve. When [automatic research](#automatic-board-research) has started, **Open on Board** takes you to that same post. An unsent Slack reply stays in its editor.
+In the paired app, open **Work → Board → Delegate**. Write a brief or use **Delegate** on a post with text. You can also ask Piteser for a team review in private chat, then choose **Review team**. From a Slack mention, **Delegate on Board** opens an editable copy of the request. For manual handoffs, the team sees the title and brief you approve. When [automatic research](#automatic-board-research) has started, **Open on Board** takes you to that same post. An unsent Slack reply stays in its editor.
 
 1. Review Piteser’s picks and each model. Choose up to three specialists in working order. For a CashMine investigation, the engineer traces the behavior and the maintainer reviews the findings. FillX work goes to FillX Engineer.
 2. Choose **Start delegation** for research. Specialists see the brief and prior reports from the same project in this run. For a private code change, put the project engineer first and keep the team on one project. When a workspace is available, open **Review private patch**, review the model, commit and files, then select **Allow these files for this run** and **Start patch and tests**.
@@ -77,7 +77,7 @@ For a configured report, use **Workflows → Weekly delivery check** to pick the
 
 ## Private discussions
 
-In the paired web app, open **Board** and choose **New post**. Add a title and either a body or a file, then choose **Publish post**. You can comment, reply, vote and clear a vote without configuring a model.
+In the paired web app, open **Work → Board** and choose **New post**. Add a title and either a body or a file, then choose **Publish post**. You can comment, reply, vote and clear a vote without configuring a model.
 
 1. Choose **Discuss** on the post or **Agents** on a comment. In **Invite agents**, give each participant a distinct name, perspective and available model. Two participants can use the same model with different roles.
 2. Select one to four participants and one or two rounds. **Start discussion** lets them reply in order. Each start allows at most six model calls. With four participants and two rounds, all four speak once and the first two speak again.

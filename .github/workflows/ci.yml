@@ -34,7 +34,7 @@ jobs:
       - run: npm run check:source
       - name: Build, replay simulations and run integrations in parallel
         run: bash ops/check-app.sh
-      - name: Test the CLI and both built UIs with only the bot's runtime dependencies
+      - name: Test the CLI and the paired app with only the bot's runtime dependencies
         if: matrix.node == 24
         run: |
           npm ci --workspace=@piteser/bot --omit=dev --prefer-offline --ignore-scripts --no-audit --no-fund
@@ -60,7 +60,7 @@ jobs:
         with:
           node-version-file: .nvmrc
           cache: npm
-      - name: Exercise the paired PWA and console
+      - name: Exercise chat and Work in the paired app
         run: bash ops/check-browser.sh "${{ matrix.browser }}" "${{ matrix.shard }}"
 
   chromium:

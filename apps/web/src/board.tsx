@@ -9,7 +9,6 @@ import {
   ChartNoAxesColumn,
   Clock3,
   LoaderCircle,
-  LockKeyhole,
   MessageCircle,
   MessagesSquare,
   Plus,
@@ -19,6 +18,7 @@ import {
   UserRound,
   UsersRound,
 } from 'lucide-react'
+import { OperationsLink } from './operations-link.tsx'
 import {
   type ProjectKey,
   projectNames,
@@ -90,7 +90,12 @@ function Byline({
       {author ? (
         <Person id={agentId} name={author.name} />
       ) : (
-        <span className="grid size-7 shrink-0 place-items-center rounded-full bg-secondary">
+        <span
+          className={cn(
+            'grid size-7 shrink-0 place-items-center rounded-lg',
+            fromSlack ? 'bg-violet-500/10 text-violet-700 dark:text-violet-300' : 'bg-secondary',
+          )}
+        >
           <Icon className="size-4" />
         </span>
       )}
@@ -534,10 +539,10 @@ function Detail({
   }
   return (
     <>
-      <header className="board-column flex shrink-0 items-center justify-between">
+      <header className="board-column flex shrink-0 items-center justify-between py-1">
         <Button
           variant="ghost"
-          className="-ml-2 h-11 rounded-lg"
+          className="h-11 rounded-lg"
           aria-label="Back to Board"
           onClick={back}
         >
@@ -558,7 +563,7 @@ function Detail({
           size="icon"
           variant="ghost"
           aria-label="Delete post"
-          className="-mr-2 text-muted-foreground"
+          className="text-muted-foreground"
           disabled={!post || post.running}
           onClick={() => act({ kind: 'delete' })}
         >
@@ -571,15 +576,18 @@ function Detail({
             <article className="space-y-1.5 py-1.5">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <Byline at={post.createdAt} fromSlack={post.fromSlack} />
+                <OperationsLink domain="work" target={{ kind: 'discussion', id: post.id }}>
+                  Inspect work
+                </OperationsLink>
                 {post.project && (
                   <span className="rounded-lg bg-[var(--brand-surface)] px-2 py-1 text-xs font-medium text-[var(--brand)]">
                     {projectNames[post.project]}
                   </span>
                 )}
               </div>
-              <h1 className="text-2xl leading-tight font-semibold tracking-tight">
+              <h2 className="text-2xl leading-tight font-semibold tracking-tight">
                 {display.title}
-              </h1>
+              </h2>
               {original ? (
                 <div className="text-[15px] leading-relaxed">
                   <MentionBody request={original} />
@@ -739,24 +747,7 @@ export function Board({
         />
       ) : (
         <>
-          <header className="board-column board-header flex shrink-0 items-center gap-2 pt-2 pb-1">
-            <h1 className="flex items-center gap-2 text-2xl font-semibold tracking-tight">
-              Board <LockKeyhole aria-label="Private" className="size-4 text-muted-foreground" />
-            </h1>
-            <Button
-              variant="secondary"
-              className="ml-auto h-11 rounded-full"
-              onClick={() => write('post')}
-            >
-              <Plus />
-              New post
-            </Button>
-            <Button className="h-11 rounded-full" onClick={() => write('delegate')}>
-              <UsersRound />
-              Delegate
-            </Button>
-          </header>
-          <div className="board-column board-scope">
+          <header className="board-column board-scope">
             {posts.length > 0 && (
               <div className="board-sort flex shrink-0 gap-1" role="group" aria-label="Sort posts">
                 {orders.map((item) => (
@@ -773,16 +764,24 @@ export function Board({
               </div>
             )}
             {state.projects && (
-              <>
-                <ProjectFilter
-                  value={project}
-                  change={changeProject}
-                  label="Filter Board by project"
-                />
-                {project && <span>New posts will open in {projectNames[project]}.</span>}
-              </>
+              <ProjectFilter
+                value={project}
+                change={changeProject}
+                label="Filter Board by project"
+              />
             )}
-          </div>
+            <div className="board-header flex items-center gap-2">
+              <Button variant="outline" onClick={() => write('post')}>
+                <Plus />
+                New post
+              </Button>
+              <Button onClick={() => write('delegate')}>
+                <UsersRound />
+                Delegate
+              </Button>
+            </div>
+            {project && <span>New posts will open in {projectNames[project]}.</span>}
+          </header>
           {!posts.length ? (
             <div className="board-column flex min-h-0 flex-col items-center overflow-y-auto px-3 py-8 text-center">
               <div className="mb-2 flex items-center -space-x-2" aria-hidden="true">
@@ -806,49 +805,53 @@ export function Board({
           ) : (
             <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
               <div className="board-column divide-y pb-6">
-                {posts.toSorted(order.compare).map((post) => (
-                  <article key={post.id} className="board-row" aria-label={post.title}>
-                    <div className="min-w-0">
-                      <div className="mb-1 flex flex-wrap items-center gap-x-3 gap-y-1">
-                        <Byline at={post.createdAt} fromSlack={post.fromSlack} />
-                        {discussionProject(post) && (
-                          <span className="text-xs text-[var(--brand)]">
-                            {projectNames[discussionProject(post)!]}
-                          </span>
-                        )}
-                        {post.running && (
-                          <span className="flex items-center gap-1.5 text-xs font-medium text-indigo-700 dark:text-indigo-300">
-                            <LoaderCircle className="size-3.5 animate-spin" />
-                            In progress
-                          </span>
-                        )}
-                      </div>
-                      <h2>
-                        <button
-                          aria-label={post.title}
-                          className="group flex min-h-11 w-full flex-col justify-center gap-0.5 text-left"
-                          onClick={() => select(post.id)}
-                        >
-                          <span className="text-base leading-snug font-semibold tracking-tight group-hover:underline">
-                            {post.title}
-                          </span>
-                          {!(post.fromSlack && post.preview === post.title) && (
-                            <span className="line-clamp-2 text-sm text-muted-foreground">
-                              {post.preview}
+                {posts.toSorted(order.compare).map((post) => {
+                  const excerpt = post.fromSlack && post.preview.startsWith(post.title)
+                  return (
+                    <article key={post.id} className="board-row" aria-label={post.title}>
+                      <div className="min-w-0">
+                        <div className="mb-1 flex flex-wrap items-center gap-x-3 gap-y-1">
+                          <Byline at={post.createdAt} fromSlack={post.fromSlack} />
+                          {discussionProject(post) && (
+                            <span className="rounded-md bg-[var(--brand-surface)] px-2 py-0.5 text-xs font-medium text-[var(--brand)]">
+                              {projectNames[discussionProject(post)!]}
                             </span>
                           )}
-                        </button>
-                      </h2>
-                    </div>
-                    <div className="board-actions">
-                      <Votes post={post} dispatch={dispatch} />
-                      <Button variant="secondary" onClick={() => select(post.id)}>
-                        <MessageCircle />
-                        {post.commentCount} {post.commentCount === 1 ? 'comment' : 'comments'}
-                      </Button>
-                    </div>
-                  </article>
-                ))}
+                          {post.running && (
+                            <span className="flex items-center gap-1.5 text-xs font-medium text-indigo-700 dark:text-indigo-300">
+                              <LoaderCircle className="size-3.5 animate-spin" />
+                              In progress
+                            </span>
+                          )}
+                        </div>
+                        <h2>
+                          <button
+                            aria-label={post.title}
+                            className="group flex min-h-11 w-full flex-col justify-center gap-0.5 text-left"
+                            onClick={() => select(post.id)}
+                          >
+                            <span className="line-clamp-2 text-base leading-snug font-semibold tracking-tight group-hover:underline">
+                              {post.title}
+                              {excerpt && post.preview.length > post.title.length && '…'}
+                            </span>
+                            {!excerpt && (
+                              <span className="line-clamp-2 text-sm text-muted-foreground">
+                                {post.preview}
+                              </span>
+                            )}
+                          </button>
+                        </h2>
+                      </div>
+                      <div className="board-actions">
+                        <Votes post={post} dispatch={dispatch} />
+                        <Button variant="secondary" onClick={() => select(post.id)}>
+                          <MessageCircle />
+                          {post.commentCount} {post.commentCount === 1 ? 'comment' : 'comments'}
+                        </Button>
+                      </div>
+                    </article>
+                  )
+                })}
               </div>
             </div>
           )}

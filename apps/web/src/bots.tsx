@@ -10,8 +10,9 @@ import {
   Trash2,
   UsersRound,
 } from 'lucide-react'
+import { OperationsLink } from './operations-link.tsx'
 import { bot, botLabel, type Bot, type Model, type ProjectKey, type Workspace } from '@piteser/core'
-import { Button, cn, Panel } from '@piteser/ui'
+import { AgentAvatar as BotAvatar, Button, cn, Panel } from '@piteser/ui'
 import {
   liveChecks,
   projectScope,
@@ -19,7 +20,6 @@ import {
   type ProjectScope,
   type ToolAccess,
 } from './agent-access.ts'
-import { AgentAvatar as BotAvatar } from './agent-avatar.tsx'
 import { ModelPicker } from './model-picker.tsx'
 import type { Dispatch } from './tools.tsx'
 
@@ -54,40 +54,23 @@ export function BotShortcuts({
   drafts: Record<string, string>
 }) {
   return (
-    <nav
-      aria-label="Chat with a bot"
-      className="flex shrink-0 gap-1 overflow-x-auto overscroll-x-contain px-3 pt-1 pb-2 [scrollbar-width:none] [[data-low-height]_&]:hidden"
-    >
+    <nav aria-label="Chat with a bot" className="agent-shortcuts">
       {bots.map((item) => (
         <button
           key={item.id}
           type="button"
           title={botLabel(item)}
-          className="flex w-[63px] shrink-0 flex-col items-center gap-1 rounded-xl px-0.5 py-1.5 text-xs font-medium hover:bg-accent"
           aria-label={'Chat with ' + botLabel(item)}
           onClick={() => begin(item.id)}
         >
-          <span className="relative">
-            <BotAvatar id={item.id} name={item.name} className="size-10" />
-            {drafts[botDraft(item.id)]?.trim() && (
-              <Pencil className="absolute -right-1 -bottom-1 size-4 rounded-full bg-background p-0.5" />
-            )}
-          </span>
-          <span className="w-full overflow-hidden text-[11px] leading-tight text-ellipsis">
-            {botLabel(item)}
-          </span>
+          <BotAvatar id={item.id} name={item.name} className="size-6" />
+          <span className="truncate">{botLabel(item)}</span>
+          {drafts[botDraft(item.id)]?.trim() && <Pencil aria-hidden className="ml-auto size-3.5" />}
         </button>
       ))}
-      <button
-        type="button"
-        aria-label="Manage bots"
-        onClick={manage}
-        className="flex w-[63px] shrink-0 flex-col items-center gap-1 rounded-xl py-1.5 text-xs font-medium text-muted-foreground hover:bg-accent"
-      >
-        <span className="grid size-10 place-items-center rounded-full border border-dashed border-muted-foreground/50">
-          <UsersRound className="size-5" />
-        </span>
-        Manage
+      <button type="button" aria-label="Manage bots" onClick={manage}>
+        <UsersRound aria-hidden className="size-6 rounded-full border border-dashed p-1" />
+        Manage agents
       </button>
     </nav>
   )
@@ -418,7 +401,14 @@ export function Bots({
                 </>
               )}
             </div>
-            {show && <AgentAccess state={state} item={item} access={access} />}
+            {show && (
+              <>
+                <AgentAccess state={state} item={item} access={access} />
+                <OperationsLink domain="agents" target={{ id: item.id }}>
+                  Assignments and model calls
+                </OperationsLink>
+              </>
+            )}
           </div>
         )
       })}

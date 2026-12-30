@@ -106,8 +106,8 @@ export default scenario('release', async (sim) => {
   assert.equal(live, tip)
   assert.equal(checked, 51)
 
-  // Hold one install open while the other fails or finishes. Only a completely
-  // checked pair of static builds can cross into a production installation.
+  // Hold one install open while the other fails or finishes. The paired app
+  // and its lazy dashboard assets must reach production together.
   for (const failure of ['build', 'runtime', 'checks', 'none']) {
     const root = await mkdtemp(join(tmpdir(), 'release-'))
     try {
@@ -138,19 +138,19 @@ export default scenario('release', async (sim) => {
         }
         assert.deepEqual(args, ['ops/check-macos.sh'])
         checking.resolve()
-        await mkdir(join(cwd, 'apps/web/dist/console'), { recursive: true })
-        await writeFile(join(cwd, 'apps/web/dist/index.html'), 'chat')
-        await writeFile(join(cwd, 'apps/web/dist/console/index.html'), 'work')
+        await mkdir(join(cwd, 'apps/web/dist/assets'), { recursive: true })
+        await writeFile(join(cwd, 'apps/web/dist/index.html'), 'shell')
+        await writeFile(join(cwd, 'apps/web/dist/assets/work.js'), 'work')
+        await writeFile(join(cwd, 'apps/web/dist/sw.js'), 'worker')
         if (failure === 'checks') throw new Error('checks')
       }, target)
       if (failure === 'none') {
         await staged
         assert.equal(await readFile(join(target, 'runtime'), 'utf8'), 'bot')
-        assert.equal(await readFile(join(target, 'apps/web/dist/index.html'), 'utf8'), 'chat')
-        assert.equal(
-          await readFile(join(target, 'apps/web/dist/console/index.html'), 'utf8'),
-          'work',
-        )
+        const dist = join(target, 'apps/web/dist')
+        assert.equal(await readFile(join(dist, 'index.html'), 'utf8'), 'shell')
+        assert.equal(await readFile(join(dist, 'assets/work.js'), 'utf8'), 'work')
+        assert.equal(await readFile(join(dist, 'sw.js'), 'utf8'), 'worker')
       } else {
         await assert.rejects(staged, { message: failure })
         assert.deepEqual(await readdir(join(target, 'apps/web')), [])

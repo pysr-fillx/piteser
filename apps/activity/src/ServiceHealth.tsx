@@ -157,7 +157,10 @@ export function ServiceHealth() {
   const [expanded, setExpanded] = useState(false)
   const failures = query.data?.routes.reduce((sum, route) => sum + route.errors + route.invalid, 0)
   return (
-    <aside aria-label="Dashboard API health" className="min-w-0 lg:sticky lg:top-3 lg:order-last">
+    <aside
+      aria-label="Dashboard API health"
+      className="min-w-0 @min-[56rem]/dashboard:sticky @min-[56rem]/dashboard:top-3 @min-[56rem]/dashboard:order-last"
+    >
       <Card className="text-xs tabular-nums">
         <div className="flex min-h-10 items-center gap-1.5 px-3">
           <Server aria-hidden className="size-4 shrink-0 text-primary" />
@@ -173,7 +176,7 @@ export function ServiceHealth() {
           )}
           <button
             type="button"
-            className="ml-auto grid size-8 shrink-0 place-items-center rounded-lg hover:bg-accent lg:hidden"
+            className="ml-auto grid size-8 shrink-0 place-items-center rounded-lg hover:bg-accent @min-[56rem]/dashboard:hidden"
             aria-label="Endpoint measurements"
             aria-expanded={expanded}
             aria-controls="endpoint-measurements"
@@ -182,7 +185,10 @@ export function ServiceHealth() {
             <ChevronDown aria-hidden className={cn('size-4', expanded && 'rotate-180')} />
           </button>
         </div>
-        <div id="endpoint-measurements" className={cn(!expanded && 'max-lg:hidden')}>
+        <div
+          id="endpoint-measurements"
+          className={cn(!expanded && '@max-[56rem]/dashboard:hidden')}
+        >
           {query.error || !query.data ? (
             <QueryState query={query} />
           ) : (

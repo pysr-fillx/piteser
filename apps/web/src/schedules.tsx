@@ -10,6 +10,7 @@ import {
   Plus,
   Zap,
 } from 'lucide-react'
+import { OperationsLink } from './operations-link.tsx'
 import {
   botLabel,
   formatScheduleTime,
@@ -424,6 +425,9 @@ function Row({ item, state, dispatch, edit }: Props & { item: Schedule; edit: ()
           </span>
         </div>
         <p className="mt-0.5">{description(item.trigger)}</p>
+        <OperationsLink domain="automations" target={{ kind: 'schedule', id: item.id }}>
+          Check history
+        </OperationsLink>
         <p className="mt-1 flex items-center gap-1.5 text-xs font-medium">
           <Mode aria-hidden className="size-3.5 text-[var(--brand)]" />
           {item.privateRunKey ? 'Automatic private runs' : 'Inbox drafts'}

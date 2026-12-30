@@ -47,6 +47,8 @@ export function useDomain<T>(
   options?: { enabled?: boolean; refetchOnMount?: 'always' },
 ) {
   return useQuery({
+    gcTime: 30_000,
+    refetchInterval: 60_000,
     queryKey: ['operations', domain, input],
     queryFn: ({ signal }) => postDomain(domain, schema, input, signal),
     enabled: options?.enabled ?? true,

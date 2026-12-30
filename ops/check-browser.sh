@@ -11,7 +11,7 @@ install_project_dependencies() {
 
 if [[ "$browser" = chromium ]]; then
   # The runner already has Chromium's system libraries. Fetch only the
-  # matching headless shell while building both UIs.
+  # matching headless shell while building the paired app.
   install_project_dependencies
   node "$cli" install --only-shell chromium &
   download=$!

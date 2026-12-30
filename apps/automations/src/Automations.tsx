@@ -116,7 +116,7 @@ export default function Automations() {
     },
   }
   return (
-    <div className="grid min-w-0 items-start gap-3 md:grid-cols-[minmax(16rem,28%)_minmax(0,1fr)] xl:grid-cols-[21.5rem_minmax(0,1fr)] 2xl:grid-cols-[23rem_minmax(0,1fr)]">
+    <div className="grid min-w-0 items-start gap-3 @min-[720px]/dashboard:grid-cols-[minmax(16rem,28%)_minmax(0,1fr)] @min-[72rem]/dashboard:grid-cols-[21.5rem_minmax(0,1fr)] @min-[86rem]/dashboard:grid-cols-[23rem_minmax(0,1fr)]">
       <Card className="grid min-w-0 gap-1 p-1.5">
         <div className="relative m-0.5 mb-0">
           <Search className="absolute top-2 left-2.5 size-4 text-muted-foreground" aria-hidden />
@@ -130,7 +130,7 @@ export default function Automations() {
             onChange={(e) => setSearch(e.target.value)}
           />
         </div>
-        <div className="max-h-52 overflow-y-auto p-0.5 md:max-h-[calc(100dvh-11rem)]">
+        <div className="max-h-52 overflow-y-auto p-0.5 @min-[720px]/dashboard:max-h-[calc(100dvh-11rem)]">
           {rules.length > 0 && (
             <h2 className="flex items-center gap-1.5 px-2 pt-2 pb-1 text-[11px] font-semibold tracking-wide text-muted-foreground uppercase">
               <CalendarDays aria-hidden className="size-3.5 text-amber-700 dark:text-amber-300" />
