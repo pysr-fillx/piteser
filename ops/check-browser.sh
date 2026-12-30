@@ -20,13 +20,11 @@ npm run build
 wait "$pull"
 trap - EXIT
 
-# Keep the browser online for journeys such as Scribe without a route to
-# external providers. With only loopback, Chromium reports navigator.onLine=false.
-network=$(docker network create --internal "piteser-browser-$$")
-trap 'docker network rm "$network" >/dev/null' EXIT
+# Use Docker's default bridge. WebKit needs a default route to report an
+# online browser. Fixtures bind to loopback and use synthetic providers.
 # SQLite commits hundreds of events while seeding the console. Keep disposable
 # databases on tmpfs, still in separate directories across fixture restarts.
-docker run --rm --init --shm-size=1g --network="$network" \
+docker run --rm --init --shm-size=1g \
   --tmpfs /tmp:rw,nosuid,nodev,size=1g,mode=1777 \
   --volume "$PWD:/workspace:ro" --workdir /workspace \
   --volume "$(command -v node):/usr/local/bin/node:ro" \
