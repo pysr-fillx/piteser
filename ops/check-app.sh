@@ -13,16 +13,22 @@ export NODE_COMPILE_CACHE="$scratch/compiled"
 # runs all repeats of its scenarios. Integrations use temporary workspaces.
 npm run build &
 jobs=("$!")
+groups=(build)
 for shard in 1 2 3; do
   TMPDIR="$scratch" npm test -- "--shard=$shard/3" &
   jobs+=("$!")
+  groups+=("simulation $shard/3")
 done
 npm run test:integration &
 jobs+=("$!")
+groups+=(integrations)
 
-# Always reap every job before the runtime install replaces node_modules.
+# Wait for every group before the caller can clean up the build directory.
 failed=0
-for job in "${jobs[@]}"; do
-  wait "$job" || failed=1
+for i in "${!jobs[@]}"; do
+  if ! wait "${jobs[$i]}"; then
+    echo "Failed group: ${groups[$i]}" >&2
+    failed=1
+  fi
 done
 exit "$failed"

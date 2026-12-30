@@ -1,7 +1,7 @@
 // The deployment host reads public GitHub metadata. It needs no GitHub credential.
 import { execFile } from 'node:child_process'
 import { existsSync } from 'node:fs'
-import { mkdir, mkdtemp, readdir, rename, rm } from 'node:fs/promises'
+import { cp, mkdir, mkdtemp, readdir, rename, rm } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { promisify } from 'node:util'
 
@@ -53,21 +53,44 @@ export async function passedCI(sha: string) {
   return isRecord(body) && Array.isArray(body.workflow_runs) && approved(body.workflow_runs[0], sha)
 }
 
-type RunCommand = (
+type StageCommand = (
+  label: string,
   program: string,
   args: string[],
   cwd: string,
   timeout: number,
 ) => Promise<unknown>
 
-// The native test process gets no Slack environment. Only verified main can
-// reach this step. Reinstall from the lock before running the release.
-export async function checkCandidate(run: RunCommand, directory: string) {
+// Only a verified main push reaches this step. Build in a disposable copy so
+// npm can install the runtime in the original clean checkout at the same time.
+export async function checkCandidate(stage: StageCommand, directory: string) {
   const flags = ['--prefer-offline', '--ignore-scripts', '--no-fund', '--no-audit']
-  await run('npm', ['ci', '--include=dev', ...flags], directory, 180000)
-  await run('/bin/bash', ['ops/check-macos.sh'], directory, 120000)
-  // Both UIs are static at this point. Only the listener runs on the host.
-  await run('npm', ['ci', '--workspace=@piteser/bot', '--omit=dev', ...flags], directory, 180000)
+  const build = await mkdtemp(join(dirname(directory), '.build-'))
+  try {
+    await cp(directory, build, { recursive: true, verbatimSymlinks: true })
+    async function compile() {
+      await stage('Build install', 'npm', ['ci', '--include=dev', ...flags], build, 180000)
+      await stage('Native checks', '/bin/bash', ['ops/check-macos.sh'], build, 120000)
+    }
+    // Both installs must stop writing before either directory can be removed.
+    const results = await Promise.allSettled([
+      compile(),
+      stage(
+        'Runtime install',
+        'npm',
+        ['ci', '--workspace=@piteser/bot', '--omit=dev', ...flags],
+        directory,
+        180000,
+      ),
+    ])
+    for (const result of results) {
+      if (result.status === 'rejected') throw result.reason
+    }
+    // Chat and the console are the only build products needed by the listener.
+    await rename(join(build, 'apps/web/dist'), join(directory, 'apps/web/dist'))
+  } finally {
+    await rm(build, { recursive: true, force: true })
+  }
 }
 
 export function releaseStore(
@@ -134,7 +157,22 @@ export function releaseStore(
         const { stdout } = await run('git', ['rev-parse', 'HEAD'], tmp)
         if (stdout.trim() !== sha) return false
         await rm(join(tmp, '.git'), { recursive: true })
-        await checkCandidate(run, tmp)
+        const stage: StageCommand = async (label, program, args, cwd, timeout) => {
+          const start = performance.now()
+          try {
+            await run(program, args, cwd, timeout)
+          } catch (error) {
+            // Never forward arbitrary child output into the service log.
+            report(label + ' failed for ' + sha)
+            if (isRecord(error) && typeof error.stderr === 'string') {
+              const groups = /^Failed group: (build|simulation [123]\/3|integrations)$/gm
+              for (const [group] of error.stderr.matchAll(groups)) report(group)
+            }
+            throw error
+          }
+          report(label + ' passed in ' + Math.round(performance.now() - start) + ' ms')
+        }
+        await checkCandidate(stage, tmp)
         report('Native tests and launchd validation passed for ' + sha)
         await rename(tmp, target)
       } finally {
