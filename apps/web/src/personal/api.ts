@@ -3,6 +3,7 @@ import type { Account, Room } from '@piteser/telegram/personal'
 export type Status = {
   status: 'off' | 'unpaired' | 'login' | 'unavailable' | 'ready'
   sample: boolean
+  agents?: boolean
   revision?: string
   activity?: string
 }
@@ -16,6 +17,7 @@ export type Target = { accountId: string; roomId: string }
 
 export async function request(path: string, input?: object, signal?: AbortSignal) {
   const form = input instanceof FormData
+  const timeout = AbortSignal.timeout(path === '/agent' ? 100000 : 70000)
   const response = await fetch('/api/telegram-personal' + path, {
     headers: {
       'x-piteser': 'messages',
@@ -24,9 +26,7 @@ export async function request(path: string, input?: object, signal?: AbortSignal
     ...(input && { method: 'POST', body: form ? input : JSON.stringify(input) }),
     cache: 'no-store',
     redirect: 'error',
-    signal: signal
-      ? AbortSignal.any([signal, AbortSignal.timeout(70000)])
-      : AbortSignal.timeout(70000),
+    signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
   })
   if (response.status === 401) window.location.reload()
   if (!response.ok) {

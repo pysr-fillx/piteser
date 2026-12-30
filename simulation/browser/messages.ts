@@ -273,6 +273,7 @@ export default scenario(
         'All',
         'Slack',
         'Telegram Bot',
+        'Telegram Personal',
         'GitHub',
         'AWS',
         'Timer',

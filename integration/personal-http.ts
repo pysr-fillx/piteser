@@ -145,3 +145,41 @@ test('file reviews pin validated bytes, require approval and check room access o
   await call('/access', { ...target, approve: false })
   assert.equal((await read()).status, 403)
 })
+
+test('paired inbox and agent routes enforce distinct chat and host permissions', async (t) => {
+  const original = process.env
+  process.env = { PITESER_TOOLS: 'on' }
+  t.after(() => {
+    process.env = original
+  })
+  const { call, app, cookie } = await fixture(t)
+  assert.equal((await call('/inbox', undefined, '')).status, 401)
+  assert.deepEqual(await (await call('/inbox')).json(), { entries: [], partial: false })
+  await call('')
+  const { room } = (await (await call('/access', { ...target, approve: true })).json()) as {
+    room: { accessVersion: string }
+  }
+  const inbox = await call('/inbox')
+  assert.equal(inbox.headers.get('cache-control'), 'no-store')
+  const value = await inbox.text()
+  assert.match(value, /Design studio/)
+  assert.doesNotMatch(value, /Weekend rides|cover sketches|contextVersion/)
+  assert.doesNotMatch(
+    await (await app.request(origin + '/api/all', { headers: { ...headers, cookie } })).text(),
+    /studio|proofs/,
+  )
+  const input = {
+    ...target,
+    accessVersion: room.accessVersion,
+    task: 'draft',
+    prompt: 'Draft a reply',
+    messages: [],
+    consent: false,
+    provider: 'cod',
+  }
+  assert.equal((await call('/agent', input, '')).status, 401)
+  assert.equal((await call('/agent', input, cookie, 'https://elsewhere.example')).status, 403)
+  assert.equal((await call('/agent', input)).status, 403)
+  await call('/access', { ...target, approve: false })
+  assert.deepEqual(await (await call('/inbox')).json(), { entries: [], partial: false })
+})

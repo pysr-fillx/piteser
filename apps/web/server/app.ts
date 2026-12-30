@@ -88,7 +88,7 @@ export function messagesApi(
       await next()
     })
   }
-  addPersonal(app, pairing, sample !== null, personal)
+  addPersonal(app, directory, pairing, sample !== null, personal)
   addOperations(app, directory, sample !== null, !!pairing)
   const providers = providerReader(sample !== null, runStatus)
   app.get('/api/providers', async (c) => c.json(await providers()))

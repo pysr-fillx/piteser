@@ -1,11 +1,19 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { Download, Paperclip, Reply, Send, X } from 'lucide-react'
-import type { Account, Delivery, Draft, Message, Room } from '@piteser/telegram/personal'
+import { Download, Paperclip, Reply, Send, Sparkles, X } from 'lucide-react'
+import { AgentPanel } from './agent.tsx'
+import type {
+  Account,
+  Delivery,
+  DisplayMessage,
+  Draft,
+  Message,
+  Room,
+} from '@piteser/telegram/personal'
 import { Button } from '../components/ui/button.tsx'
 import { Panel } from '../components/ui/controls.tsx'
 import { errorText, personal, request, type Target } from './api.ts'
 
-type History = { messages: Message[]; next?: string }
+type History = { messages: DisplayMessage[]; next?: string }
 
 function date(time: number) {
   return new Date(time).toLocaleString(undefined, {
@@ -17,18 +25,21 @@ function date(time: number) {
 }
 
 function Composer({
+  agent,
   target,
   reply,
   clearReply,
   refresh,
   sample,
 }: {
+  agent: { room: Extract<Room, { approved: true }>; messages: DisplayMessage[] } | undefined
   target: Target
   reply: Message | undefined
   clearReply: () => void
   refresh: () => void
   sample: boolean
 }) {
+  const [assist, setAssist] = useState(false)
   const [text, setText] = useState('')
   const [file, setFile] = useState<File>()
   const [preview, setPreview] = useState<Draft>()
@@ -106,6 +117,33 @@ function Composer({
             </Button>
           )}
         </div>
+      )}
+      {agent && (
+        <div className="personal-assist-bar">
+          <Button
+            variant="ghost"
+            size="small"
+            disabled={busy || uncertain}
+            onClick={() => setAssist(true)}
+          >
+            <Sparkles size={14} /> Ask agent
+          </Button>
+        </div>
+      )}
+      {assist && agent && (
+        <AgentPanel
+          {...agent}
+          target={target}
+          sample={sample}
+          canDraft={!file && !text && !reply}
+          close={() => setAssist(false)}
+          onDraft={(draft) => {
+            setAssist(false)
+            setNotice('')
+            setText(draft.text)
+            setPreview(draft)
+          }}
+        />
       )}
       {reply && (
         <div className="personal-quote">
@@ -225,13 +263,15 @@ function Composer({
 }
 
 export function Conversation({
+  agents,
   room,
   account,
   sample,
   activity,
   reload,
 }: {
-  room: Room
+  agents: boolean
+  room: Extract<Room, { approved: true }>
   account: Account
   sample: boolean
   activity: string | undefined
@@ -399,6 +439,7 @@ export function Conversation({
       </div>
       {history && (
         <Composer
+          agent={agents ? { room, messages: history.messages } : undefined}
           target={target}
           sample={sample}
           reply={reply}

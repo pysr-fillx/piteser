@@ -439,3 +439,71 @@
     flex-wrap: wrap;
   }
 }
+
+.personal-assist-bar {
+  display: flex;
+  margin-bottom: 4px;
+}
+.personal-assist-bar button {
+  color: var(--accent);
+}
+.personal-agent {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 14px;
+  margin-top: 16px;
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+.personal-agent p,
+.personal-consent {
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.5;
+}
+.personal-agent a {
+  color: var(--accent);
+  text-decoration: underline;
+}
+.personal-agent [aria-pressed='true'] {
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 7%, var(--panel));
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--panel));
+}
+.personal-agent textarea,
+.personal-selection {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--paper);
+}
+.personal-agent textarea {
+  padding: 10px;
+  resize: vertical;
+  font-weight: 400;
+}
+.personal-selection {
+  overflow-y: auto;
+  max-height: 30dvh;
+}
+.personal-selection label,
+.personal-consent {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  cursor: pointer;
+}
+.personal-selection label {
+  padding: 10px 12px;
+  white-space: pre-wrap;
+}
+.personal-selection label + label {
+  border-top: 1px solid var(--line);
+}
+.personal-selection label:has(:checked) {
+  background: color-mix(in srgb, var(--accent) 6%, var(--panel));
+}
+.personal-agent input {
+  margin-top: 4px;
+  accent-color: var(--accent);
+  flex: none;
+}

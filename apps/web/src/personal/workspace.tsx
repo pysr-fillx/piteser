@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import {
   ArrowLeft,
   Bookmark,
@@ -34,7 +34,16 @@ function Avatar({ room }: { room: Room }) {
 
 const kind = { private: 'Direct message', group: 'Group', saved: 'Private notes' }
 
-function Chats({ connection, refresh }: { connection: Status; refresh: () => void }) {
+function Chats({
+  connection,
+  refresh,
+  focus,
+}: {
+  connection: Status
+  refresh: () => void
+  focus: string | undefined
+}) {
+  const initial = useRef(focus)
   const [data, setData] = useState<Rooms>()
   const [selected, select] = useState('')
   const [query, setQuery] = useState('')
@@ -64,17 +73,34 @@ function Chats({ connection, refresh }: { connection: Status; refresh: () => voi
       const pages = new Map<string, Room>()
       let offset: number | undefined = 0
       let result: Rooms | undefined
-      for (let i = 0; i <= page && offset !== undefined; i++) {
+      let loaded = 0
+      for (let i = 0; (i <= page || (initial.current && i < 5)) && offset !== undefined; i++) {
         const next: Rooms = await personal('?offset=' + offset, undefined, signal)
         if (next.status !== 'ready' || (result && next.account.id !== result.account.id))
           throw new Error('Account changed. Refresh Telegram Personal.')
         result = next
+        loaded = i
         for (const item of result.rooms) pages.set(item.id, item)
         offset = result.nextOffset
+        if (
+          initial.current &&
+          result.rooms.some((item) => item.approved && item.accessVersion === initial.current)
+        )
+          break
       }
       if (!result || signal.aborted) return
       setData({ ...result, rooms: [...pages.values()] })
       setError('')
+      if (initial.current) {
+        const target = [...pages.values()].find(
+          (item) => item.approved && item.accessVersion === initial.current,
+        )
+        initial.current = undefined
+        if (target) {
+          select(target.id)
+          setPage(loaded)
+        } else setError('Access changed. Choose a chat again.')
+      }
     }
     void read().catch((err) => {
       if (!signal.aborted) {
@@ -246,6 +272,7 @@ function Chats({ connection, refresh }: { connection: Status; refresh: () => voi
                 account={account}
                 room={room}
                 sample={connection.sample}
+                agents={!!connection.agents}
                 activity={connection.activity}
                 reload={reload}
               />
@@ -256,8 +283,8 @@ function Chats({ connection, refresh }: { connection: Status; refresh: () => voi
                   Open <bdi>{room.name}</bdi>?
                 </h2>
                 <p>
-                  Approving this chat lets all paired devices read it. Telegram can mark visible
-                  messages as read. You review every send separately.
+                  Paired devices can read this chat and see recent messages in All. Opening the chat
+                  may mark messages as read. Agent context and every send require separate review.
                 </p>
                 <Button variant="solid" disabled={busy} onClick={() => void access(room)}>
                   Approve chat <ChevronRight size={15} />
@@ -270,8 +297,8 @@ function Chats({ connection, refresh }: { connection: Status; refresh: () => voi
             <ShieldCheck size={25} />
             <h2>Choose a chat</h2>
             <p>
-              Open chats individually. Your personal conversations stay out of agent tools and the
-              shared inbox.
+              Approve chats to see recent messages in All. Choose what to share with an agent for
+              each request. You review every send.
             </p>
             {connection.sample && <small>Sample account · Nothing is sent to Telegram</small>}
           </div>
@@ -292,7 +319,8 @@ function Chats({ connection, refresh }: { connection: Status; refresh: () => voi
   )
 }
 
-export function TelegramPersonal() {
+export function TelegramPersonal({ focus }: { focus: string | undefined }) {
+  const [initialFocus, setInitialFocus] = useState(focus)
   const [connection, setConnection] = useState<Status>()
   const [retry, setRetry] = useState(0)
   const refresh = useCallback(() => setRetry((n) => n + 1), [])
@@ -303,6 +331,7 @@ export function TelegramPersonal() {
       pending?.abort()
       pending = undefined
       if (document.hidden) {
+        setInitialFocus(undefined)
         setConnection(undefined)
         return
       }
@@ -331,7 +360,7 @@ export function TelegramPersonal() {
     }
   }, [retry])
   return connection?.status === 'ready' ? (
-    <Chats connection={connection} refresh={refresh} />
+    <Chats focus={initialFocus} connection={connection} refresh={refresh} />
   ) : (
     <PersonalSetup status={connection?.status} refresh={refresh} />
   )
