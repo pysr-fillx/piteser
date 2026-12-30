@@ -191,3 +191,45 @@ test('personal chat and follow-ups explain enabled Slack DMs without suggesting 
   assert.match(updated, /"service":"notion"/)
   assert.doesNotMatch(updated, /fixture-mail|fixture-notes|Messages tab/)
 })
+
+test('X writing and review receive only the supplied release input on every transport', async () => {
+  const prompts: string[] = []
+  const models = createModels(
+    config,
+    async (url, init) => {
+      const body = JSON.parse(await new Request(url, init).text())
+      assert.equal(body.tools, undefined)
+      assert.equal(body.store, false)
+      assert.equal(body.input.length, 1)
+      prompts.push(JSON.stringify(body))
+      return sse(delta('OK'), completed('OK'))
+    },
+    async (_launch, prompt) => {
+      prompts.push(prompt)
+      return 'OK'
+    },
+  )
+  for (const provider of ['cod', 'claude', 'codeo'] as const) {
+    for (const review of [false, true]) {
+      const input = {
+        ...context(provider),
+        projectContext: 'Private repository',
+        discussion: { name: 'Mina', role: 'Board role' },
+        product: 'CashMine',
+        highlights: ['Screened highlights'],
+        ...(review ? { post: 'Proposed post' } : {}),
+      }
+      let reply = ''
+      for await (const chunk of models.releaseCopy(input.selection, input, signal)) reply += chunk
+      assert.equal(reply, 'OK')
+      const prompt = prompts.at(-1)!
+      assert.match(prompt, /Screened highlights/)
+      assert.equal(prompt.includes('Proposed post'), review)
+      assert.match(prompt, review ? /PUBLISH/ : /Write a public X/)
+      assert.doesNotMatch(
+        prompt,
+        /Earlier question|Earlier reply|Memory #1|Open task|private-channel|Private repository|Mina|Board role|fixture-pool-key/,
+      )
+    }
+  }
+})

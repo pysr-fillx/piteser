@@ -29,7 +29,11 @@
     "unpair-all": "node --env-file-if-exists=.env src/main.js --unpair-all",
     "pair": "node --env-file-if-exists=.env src/main.js --pair",
     "providers": "node --env-file-if-exists=.env src/main.js --providers",
-    "telegram:login": "node --env-file-if-exists=.env src/main.js --telegram-login"
+    "telegram:login": "node --env-file-if-exists=.env src/main.js --telegram-login",
+    "x:connect": "node --env-file-if-exists=.env apps/bot/src/announcements/cli.ts connect",
+    "x:disconnect": "node --env-file-if-exists=.env apps/bot/src/announcements/cli.ts disconnect",
+    "x:status": "node --env-file-if-exists=.env apps/bot/src/announcements/cli.ts status",
+    "x:preview": "node --env-file-if-exists=.env apps/bot/src/announcements/cli.ts preview"
   },
   "devDependencies": {
     "@piteser/core": "0.1.0",

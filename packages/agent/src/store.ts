@@ -2,6 +2,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { mkdirSync, chmodSync } from 'node:fs'
 import { join } from 'node:path'
 import { z } from 'zod'
+import { announcementReceipt } from '@piteser/core/releases'
 import { slackClassification } from '@piteser/core/operations/classification'
 import { canAssess, directAssessment, directReply, type DirectReply } from './delivery.ts'
 import { prepareDirectOwners, projectDirectOwner } from './direct-owners.ts'
@@ -57,6 +58,7 @@ const memoryConflict = z.strictObject({
   source: z.enum(['web', 'slack', 'telegram']),
 })
 const schemas = {
+  announcement: announcementReceipt.extend({ id }),
   directReply,
   directAssessment,
   taskCommand,
@@ -114,6 +116,7 @@ const schemas = {
 }
 export type SlackMonitorState = z.infer<typeof schemas.slackMonitor>
 type Records = {
+  announcement: z.infer<typeof schemas.announcement>
   directReply: DirectReply
   directAssessment: z.infer<typeof directAssessment>
   taskCommand: TaskCommand
@@ -147,6 +150,10 @@ type Collection = keyof Records
 // Each fact carries the next projection. The journal keeps only metadata so
 // deleting a chat or forgetting a memory also removes its contents.
 export type DomainEvent =
+  | {
+      type: `announcement.${Records['announcement']['status']}`
+      announcement: Records['announcement']
+    }
   | { type: `delivery.${DirectReply['status']}`; directReply: DirectReply }
   | { type: 'delivery.assessed'; directAssessment: Records['directAssessment'] }
   | { type: 'followUp.queued' | 'followUp.edited' | 'followUp.held'; followUp: Records['followUp'] }
@@ -539,6 +546,7 @@ export class Store {
 }
 
 function projection(event: DomainEvent): [Collection, Records[Collection] | string] {
+  if ('announcement' in event) return ['announcement', event.announcement]
   if ('directReply' in event) return ['directReply', event.directReply]
   if ('directAssessment' in event) return ['directAssessment', event.directAssessment]
   if ('followUp' in event) return ['followUp', event.followUp]
