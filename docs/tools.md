@@ -41,7 +41,9 @@ Place `tools.json` inside the private Piteser data directory (default `~/.local/
 
 Set `PITESER_TOOLS=on` in the host environment or the private root `.env`. Run `npm run tools -- list` to inspect owner access without executing tools. The host account needs the GitHub CLI signed into github.com for the selected repository (Actions and Checks read), or the AWS CLI with the specified profile and read access to the configured ECS service or CloudWatch log group. Use dedicated identities with the minimum provider access. The adapter checks the selected AWS account on each request.
 
-To ask a question, set `PITESER_AGENT_URL` to a complete HTTPS or HTTP loopback Chat Completions endpoint, `PITESER_AGENT_MODEL` to a model supporting function calls and optionally `PITESER_AGENT_API_KEY`. Only configure a provider trusted to process the prompt and all permitted tool results. Redaction is best effort. Keep secrets out of command arguments, which can appear in shell history.
+For [Telegram Personal questions and drafts](telegram-personal.md#ask-an-agent-or-draft-a-reply), use the dedicated per-request controls in an approved chat. The paired host uses its signed-in `cod` or `claudeo` launcher and grants the investigator access only to the chosen messages.
+
+For a general investigation, set `PITESER_AGENT_URL` to a complete HTTPS or HTTP loopback Chat Completions endpoint, `PITESER_AGENT_MODEL` to a model supporting function calls and optionally `PITESER_AGENT_API_KEY`. Only configure a provider trusted to process the prompt and all permitted tool results. Redaction is best effort. Keep secrets out of command arguments, which can appear in shell history.
 
 ```sh
 npm run tools -- ask "What failed in the latest staging build?"

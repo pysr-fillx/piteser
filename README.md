@@ -16,7 +16,7 @@ With Node.js 24 or newer, run `npm ci` and `npm run web`, then open [Piteser](ht
 
 ### Telegram Personal
 
-Use [Telegram Personal](docs/telegram-personal.md) to sign in to your own account with TDLib, approve individual chats and review each send. The paired workspace keeps these chats separate from bot ingestion and agent access. Try the sample account at [/telegram-personal](http://127.0.0.1:4174/telegram-personal) with `npm run demo:web`.
+Use [Telegram Personal](docs/telegram-personal.md) to sign in to your own account with TDLib, approve individual chats and review each send. Under **Ingestion**, the paired workspace includes recent previews from approved chats in **All**. Use **Ask agent** in a chat to choose context for a single private question or draft. The host can enable the signed-in `cod` and `claudeo` launchers with `PITESER_TELEGRAM_AGENTS=on` and `PITESER_TOOLS=on`. Try the sample account at [/telegram-personal](http://127.0.0.1:4174/telegram-personal) with `npm run demo:web`.
 
 ### Browse Slack and Telegram
 
@@ -42,7 +42,7 @@ Search each source by text, sender name, @username, sender ID, channel ID or fil
 
 For a disposable journal, run `npm run demo:web` and open [the sample inbox](http://127.0.0.1:4174). It opens on **All** with synthetic Slack conversations, Telegram messages and file metadata, activity from two GitHub repositories, AWS activity, manual entries and completed timers. **Timer** also has a pending reminder you can cancel. Ctrl+C stops the demo and removes its data, including any entries you added.
 
-The web app reads Slack, Telegram, GitHub and AWS history without modifying it. It never downloads files or sends messages. The [Slack mark](https://slack.com/media-kit) and fonts are served locally. Both `npm run web` and `npm run demo:web` listen on IPv4 loopback without sign-in. Keep these commands private to a trusted machine.
+The journal views read Slack, Telegram Bot, GitHub and AWS history without modifying it. File downloads and reviewed sends are available in the paired Telegram Personal chat view. The [Slack mark](https://slack.com/media-kit) and fonts are served locally. Both `npm run web` and `npm run demo:web` listen on IPv4 loopback without sign-in. Keep these commands private to a trusted machine.
 
 ### Paired HTTPS deployment
 

@@ -279,6 +279,13 @@ function Investigator({
             ))}
           </section>
         ))}
+        {id === 'investigator' && (
+          <Link to="/" search={{ source: 'personal' }} className="op-hint mt-4">
+            <MessagesSquare size={15} />
+            Ask with Telegram context
+            <ChevronRight size={14} className="ml-auto" />
+          </Link>
+        )}
         <Link to="/operations" search={{ tab: 'access', agent: id }} className="op-hint mt-4">
           <ShieldCheck size={15} />
           Inspect access

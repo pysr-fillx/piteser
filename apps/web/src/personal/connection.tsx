@@ -17,7 +17,7 @@ export function PersonalConnection({ access }: { access: boolean }) {
   }, [])
   const state = connection?.status
   return (
-    <Link to="/telegram-personal" className="personal-link">
+    <Link to="/" search={{ source: 'personal' }} className="personal-link">
       <span className="personal-mark">
         <Send size={18} />
       </span>
@@ -25,8 +25,8 @@ export function PersonalConnection({ access }: { access: boolean }) {
         <strong>Telegram Personal</strong>
         <p>
           {access
-            ? 'Manage each chat separately. Only the paired owner can open approved chats.'
-            : 'Your own Telegram account · No agent access'}
+            ? 'Approve chats for paired devices. Share selected messages per request and review every send.'
+            : 'Your account · Approved chats in Ingestion'}
         </p>
       </div>
       <span className="personal-action">
@@ -70,8 +70,8 @@ export function PersonalSetup({
                 : 'Connect your Telegram account'}
           </h2>
           <p>
-            Choose which chats to open on your paired devices. Personal messages stay separate from
-            bot messages and agent tools. Every send needs your review.
+            Choose which chats appear in Ingestion. Share selected messages with an agent only when
+            authorized. Every send needs your review.
           </p>
           {status === 'unpaired' ? (
             <p>

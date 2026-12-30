@@ -3,6 +3,7 @@ import { join } from 'node:path'
 import { chromium } from 'playwright'
 import { messagesApp } from '../../apps/web/server/app.ts'
 import { samplePersonal } from '../../demo/personal.ts'
+import { labels, seedJournal } from '../../demo/journal.ts'
 import { scenario } from '../harness.ts'
 
 export default scenario(
@@ -12,9 +13,10 @@ export default scenario(
     const origin = 'http://127.0.0.1:41739'
     const capture = process.env.PITESER_SIM_CAPTURE
     try {
+      await seedJournal(sim.directory, sim.now())
       for (const mobile of [false, true]) {
         const client = samplePersonal(sim.now())
-        const app = messagesApp(sim.directory, {}, undefined, undefined, client)
+        const app = messagesApp(sim.directory, labels, undefined, undefined, client)
         const page = await browser.newPage({
           locale: 'en-US',
           timezoneId: 'UTC',
@@ -71,12 +73,56 @@ export default scenario(
           await button('Approve chat').click()
           await main.getByText('See you in the studio at three.').waitFor()
           await observe('conversation')
-          await page.getByRole('button', { name: 'Reply to Julian Park' }).click()
+          await page.goto(origin + '/?source=all')
+          const row = main.getByRole('button', {
+            name: /See you in the studio at three.*Telegram Personal/,
+          })
+          await row.waitFor()
+          await main.locator('.row-source').nth(33).waitFor()
+          assert.equal(
+            await main.locator('.row-source').filter({ hasText: 'Telegram Personal' }).count(),
+            4,
+          )
+          await observe('inbox')
+          const search = main
+            .getByRole('searchbox')
+            .or(main.getByRole('textbox', { name: 'Search events' }))
+          await search.fill('print proofs')
+          await row.waitFor({ state: 'hidden' })
+          await main.getByRole('button', { name: /print proofs.*Telegram Personal/ }).click()
+          await button('Ask agent').click()
+          const panel = page.getByRole('dialog')
+          await button('claudeo').click()
+          await panel.getByRole('textbox', { name: 'Instructions' }).fill('When will we meet?')
+          await panel.getByRole('checkbox', { name: /See you in the studio/ }).check()
+          assert(await button('Ask privately').isDisabled())
+          const permission = panel.getByRole('checkbox', { name: /Use these sample messages/ })
+          await permission.check()
+          await button('Ask privately').click()
+          await panel
+            .getByRole('status')
+            .getByText(/latest selected message.*three/)
+            .waitFor()
+          assert(!(await permission.isChecked()))
+          await observe('agent')
+          await button('cod').click()
+          await panel
+            .getByRole('textbox', { name: 'Instructions' })
+            .fill('Confirm the time and offer to bring both print samples.')
+          await permission.check()
+          await button('Create draft').click()
+          await panel.getByText('I’ll see you at three with both print samples.').waitFor()
+          assert(!actions.some((a) => a.endsWith('/decide')))
+          await observe('agent-review')
+          await button('Back to draft').click()
+          await panel.waitFor({ state: 'hidden' })
           const input = page.getByRole('textbox', { name: 'Message' })
+          assert.equal(await input.inputValue(), 'I’ll see you at three with both print samples.')
+          await page.getByRole('button', { name: 'Reply to Julian Park' }).click()
           await input.fill('I’ll bring the print samples.')
           await button('Review').click()
           await page.getByRole('dialog').getByText('I’ll bring the print samples.').waitFor()
-          assert(!actions.some((a) => a.endsWith('/decide')))
+          assert.equal(actions.filter((a) => a.endsWith('/decide')).length, 1)
           await observe('review')
           await button('Back to draft').click()
           await page.getByRole('dialog').waitFor({ state: 'hidden' })

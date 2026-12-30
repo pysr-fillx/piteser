@@ -34,12 +34,16 @@ import {
   useSidebar,
 } from './ui/sidebar.tsx'
 
-export function SourceIcon({ value }: { value: View }) {
+const ingestion = view.options.flatMap<View | 'personal'>((item) =>
+  item === 'telegram' ? [item, 'personal'] : [item],
+)
+export function SourceIcon({ value }: { value: View | 'personal' }) {
   switch (value) {
     case 'all':
       return <Layers size={15} />
     case 'slack':
       return <img src={slack} width="15" height="15" alt="" />
+    case 'personal':
     case 'telegram':
       return <Send size={15} className="text-sky-500" />
     case 'aws':
@@ -84,9 +88,7 @@ export function WorkspaceSidebar({
             <SidebarMenuItem>
               <SidebarMenuButton
                 tooltip="Ingestion"
-                isActive={
-                  !expanded && active !== 'personal' && active !== 'providers' && !isSection(active)
-                }
+                isActive={!expanded && active !== 'providers' && !isSection(active)}
                 aria-expanded={expanded}
                 aria-controls={expanded ? 'ingestion-sources' : undefined}
                 onClick={() => {
@@ -100,7 +102,7 @@ export function WorkspaceSidebar({
               </SidebarMenuButton>
               {expanded && (
                 <SidebarMenuSub id="ingestion-sources" aria-label="Ingestion sources">
-                  {view.options.map((value) => (
+                  {ingestion.map((value) => (
                     <SidebarMenuSubItem key={value}>
                       <SidebarMenuSubButton
                         isActive={value === active}
@@ -115,23 +117,18 @@ export function WorkspaceSidebar({
                         onClick={() => setOpenMobile(false)}
                       >
                         <SourceIcon value={value} />
-                        <span>{value === 'telegram' ? 'Telegram Bot' : viewNames[value]}</span>
+                        <span>
+                          {value === 'telegram'
+                            ? 'Telegram Bot'
+                            : value === 'personal'
+                              ? 'Telegram Personal'
+                              : viewNames[value]}
+                        </span>
                       </SidebarMenuSubButton>
                     </SidebarMenuSubItem>
                   ))}
                 </SidebarMenuSub>
               )}
-            </SidebarMenuItem>
-            <SidebarMenuItem>
-              <SidebarMenuButton
-                tooltip="Telegram Personal"
-                isActive={active === 'personal'}
-                render={<Link to="/telegram-personal" />}
-                onClick={() => setOpenMobile(false)}
-              >
-                <Send size={16} />
-                <span>Telegram Personal</span>
-              </SidebarMenuButton>
             </SidebarMenuItem>
             {section.options.map((tab) => {
               const { title, icon: Icon } = sections[tab]

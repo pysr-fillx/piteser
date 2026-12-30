@@ -54,6 +54,7 @@ import { roomKey, ConversationSidebar } from './components/chat-list.tsx'
 import { isSection, section, type Section } from './sections.ts'
 import { agent } from '../agents.ts'
 import { Operations } from './components/operations.tsx'
+import { usePersonalInbox } from './personal/inbox.ts'
 import { TelegramPersonal } from './personal/workspace.tsx'
 import { ActivitySidebar } from './components/activity.tsx'
 import { awsFilters, AwsCoverage } from './components/aws.tsx'
@@ -62,7 +63,7 @@ import './styles.css'
 import './messages.css'
 
 const searchSchema = z.object({
-  source: view.optional().catch(undefined),
+  source: view.or(z.literal('personal')).optional().catch(undefined),
   target: awsScope.optional().catch(undefined),
   repo: repositoryName.optional().catch(undefined),
   range: period.optional().catch(undefined),
@@ -86,7 +87,9 @@ const providers = createRoute({
 const personal = createRoute({
   getParentRoute: () => rootRoute,
   path: '/telegram-personal',
-  component: () => <Workspace active="personal" />,
+  beforeLoad: () => {
+    throw redirect({ to: '/', search: { source: 'personal' }, replace: true })
+  },
 })
 const operations = createRoute({
   getParentRoute: () => rootRoute,
@@ -151,23 +154,50 @@ const speeds = [
 
 function Ingestion() {
   const { source: active = 'slack' } = messages.useSearch()
-  return <Workspace active={active} />
+  const navigate = useNavigate()
+  const [focus, setFocus] = useState<string>()
+  useEffect(() => {
+    if (active !== 'personal') setFocus(undefined)
+  }, [active])
+  return (
+    <Workspace
+      active={active}
+      focus={focus}
+      openChat={(version) => {
+        setFocus(version)
+        void navigate({ to: '/', search: { source: 'personal' } })
+      }}
+    />
+  )
 }
 
-function Workspace({ active }: { active: View | 'personal' | 'providers' | Section }) {
+function Workspace({
+  active,
+  focus,
+  openChat,
+}: {
+  active: View | 'personal' | 'providers' | Section
+  focus?: string | undefined
+  openChat?: (version: string) => void
+}) {
   const [help, setHelp] = useState(false)
   return (
     <>
       <WorkspaceSidebar active={active} onHelp={() => setHelp(true)} />
       <SidebarInset>
         {active === 'personal' ? (
-          <TelegramPersonal />
+          <TelegramPersonal focus={focus} />
         ) : active === 'providers' ? (
           <Providers />
         ) : isSection(active) ? (
           <Operations active={active} />
         ) : (
-          <SourceFeed key={active} active={active} onHelp={() => setHelp(true)} />
+          <SourceFeed
+            openChat={openChat}
+            key={active}
+            active={active}
+            onHelp={() => setHelp(true)}
+          />
         )}
       </SidebarInset>
       {help && (
@@ -200,7 +230,15 @@ function Workspace({ active }: { active: View | 'personal' | 'providers' | Secti
   )
 }
 
-function SourceFeed({ active, onHelp }: { active: View; onHelp: () => void }) {
+function SourceFeed({
+  active,
+  onHelp,
+  openChat,
+}: {
+  active: View
+  onHelp: () => void
+  openChat: ((version: string) => void) | undefined
+}) {
   const navigate = useNavigate()
   const { isMobile } = useSidebar()
   const messagesOnly = active === 'slack' || active === 'telegram'
@@ -267,7 +305,10 @@ function SourceFeed({ active, onHelp }: { active: View; onHelp: () => void }) {
     else if (chat && !scope) setInitialRoom(chat)
   }, [chat, group, scope])
   const sample = data?.sample
+  const [refresh, setRefresh] = useState(0)
+  const inbox = usePersonalInbox(params, Number(speed), refresh)
   const retry = () => {
+    setRefresh((n) => n + 1)
     void client.refetchQueries({ queryKey: ['events'], type: 'active' })
   }
   const change = (values: z.infer<typeof searchSchema>) => {
@@ -516,6 +557,13 @@ function SourceFeed({ active, onHelp }: { active: View; onHelp: () => void }) {
                 </div>
               </div>
               {aws && data && <AwsCoverage data={data} target={target} />}
+              {(inbox.error || inbox.partial) && (
+                <p className="op-hint my-2" role="status">
+                  {inbox.error
+                    ? 'Telegram Personal is unavailable. Refresh to try again.'
+                    : 'Showing recent Telegram chats. Open Telegram Personal for the full list.'}
+                </p>
+              )}
               <div className="messages-panel">
                 {content && (
                   <ContentPicker
@@ -556,6 +604,8 @@ function SourceFeed({ active, onHelp }: { active: View; onHelp: () => void }) {
                   />
                 ) : (
                   <MessageList
+                    personal={inbox.entries}
+                    openChat={openChat}
                     source={active}
                     group={group}
                     content={content}

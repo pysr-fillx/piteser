@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import type { InboxEntry } from '@piteser/telegram/personal'
 import {
   AtSign,
   Check,
@@ -62,7 +63,46 @@ function Kind({ message }: { message: Receipt }) {
   )
 }
 
+function PersonalRow({
+  item,
+  now,
+  open,
+}: {
+  item: InboxEntry
+  now: number
+  open: (version: string) => void
+}) {
+  return (
+    <li>
+      <button className="message-grid message-row" onClick={() => open(item.accessVersion)}>
+        <span className="person">
+          <Avatar name={item.sender} />
+          <strong dir="auto">{item.sender}</strong>
+        </span>
+        <span className="preview">
+          <span className="snippet">
+            <bdi className="font-medium">{item.chat}</bdi> · <bdi>{item.text}</bdi>
+          </span>
+        </span>
+        <span className="row-source">
+          <SourceIcon value="personal" />
+          Telegram Personal
+        </span>
+        <time
+          dateTime={new Date(item.createdAt).toISOString()}
+          title={new Date(item.createdAt).toLocaleString()}
+        >
+          {relative(now, item.createdAt)}
+        </time>
+        <ChevronRight className="row-chevron" size={16} />
+      </button>
+    </li>
+  )
+}
+
 export function MessageList({
+  personal,
+  openChat,
   source,
   group,
   content,
@@ -75,6 +115,8 @@ export function MessageList({
   filtered,
   clear,
 }: {
+  personal: InboxEntry[]
+  openChat: ((version: string) => void) | undefined
   source: View
   group: Grouping | undefined
   content: ContentType | undefined
@@ -99,7 +141,7 @@ export function MessageList({
     timer: 'No completed timers',
     manual: 'No manual events yet',
   }
-  if (!rows.length)
+  if (!rows.length && !personal.length)
     return (
       <div className="empty-list">
         <Inbox size={26} />
@@ -205,6 +247,8 @@ export function MessageList({
       </ul>
     )
   }
+  const time = (row: Receipt | InboxEntry) => ('key' in row ? row.createdAt : row.receivedAt)
+  const timeline = personal.length ? [...rows, ...personal].sort((a, b) => time(b) - time(a)) : rows
   return (
     <>
       <div aria-hidden="true" className={(combined ? 'message-grid' : 'event-grid') + ' columns'}>
@@ -214,7 +258,18 @@ export function MessageList({
         <span>Received</span>
       </div>
       <ul>
-        {rows.map((message) => {
+        {timeline.map((message) => {
+          if ('key' in message)
+            return (
+              openChat && (
+                <PersonalRow
+                  key={message.key}
+                  item={message}
+                  now={now ?? Date.now()}
+                  open={openChat}
+                />
+              )
+            )
           const name = sender(message, sample)
           const files = message.attachments
           return (
