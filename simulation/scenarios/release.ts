@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict'
-import { approved } from '../../ops/releases.mts'
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { approved, checkCandidate } from '../../ops/releases.mts'
 import { releasePoller } from '../../ops/service.mts'
 import { scenario } from '../harness.ts'
 
@@ -102,4 +105,61 @@ export default scenario('release', async (sim) => {
   await poll()
   assert.equal(live, tip)
   assert.equal(checked, 51)
+
+  // Hold one install open while the other fails or finishes. The paired app
+  // and its lazy dashboard assets must reach production together.
+  for (const failure of ['build', 'runtime', 'checks', 'none']) {
+    const root = await mkdtemp(join(tmpdir(), 'release-'))
+    try {
+      const target = join(root, 'target')
+      await mkdir(join(target, 'apps/web'), { recursive: true })
+      await writeFile(join(target, 'package-lock.json'), tip)
+      const installing = Promise.withResolvers<void>()
+      const checking = Promise.withResolvers<void>()
+      const staged = checkCandidate(async (_, program, args, cwd) => {
+        assert.equal(await readFile(join(cwd, 'package-lock.json'), 'utf8'), tip)
+        if (program === 'npm') {
+          assert.ok(args.includes('--ignore-scripts'))
+          if (args.includes('--omit=dev')) {
+            assert.equal(cwd, target)
+            assert.ok(args.includes('--workspace=@piteser/bot'))
+            installing.resolve()
+            if (failure !== 'build') await checking.promise
+            if (failure === 'runtime') throw new Error('runtime')
+            await writeFile(join(cwd, 'runtime'), 'bot')
+          } else {
+            assert.notEqual(cwd, target)
+            assert.ok(args.includes('--include=dev'))
+            await installing.promise
+            if (failure === 'build') throw new Error('build')
+            await writeFile(join(cwd, 'dev'), 'compiler')
+          }
+          return
+        }
+        assert.deepEqual(args, ['ops/check-macos.sh'])
+        checking.resolve()
+        await mkdir(join(cwd, 'apps/web/dist/assets'), { recursive: true })
+        await writeFile(join(cwd, 'apps/web/dist/index.html'), 'shell')
+        await writeFile(join(cwd, 'apps/web/dist/assets/work.js'), 'work')
+        await writeFile(join(cwd, 'apps/web/dist/sw.js'), 'worker')
+        if (failure === 'checks') throw new Error('checks')
+      }, target)
+      if (failure === 'none') {
+        await staged
+        assert.equal(await readFile(join(target, 'runtime'), 'utf8'), 'bot')
+        const dist = join(target, 'apps/web/dist')
+        assert.equal(await readFile(join(dist, 'index.html'), 'utf8'), 'shell')
+        assert.equal(await readFile(join(dist, 'assets/work.js'), 'utf8'), 'work')
+        assert.equal(await readFile(join(dist, 'sw.js'), 'utf8'), 'worker')
+      } else {
+        await assert.rejects(staged, { message: failure })
+        assert.deepEqual(await readdir(join(target, 'apps/web')), [])
+      }
+      assert.ok(!(await readdir(target)).includes('dev'))
+      assert.deepEqual(await readdir(root), ['target'])
+      sim.step('staged release', { failure, published: failure === 'none' })
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  }
 })

@@ -1,6 +1,11 @@
 #!/bin/bash
 # Use the same build and test groups on Linux and the native release host.
 set -euo pipefail
+group=${1:-all}
+case "$group" in
+  all|build|simulations|integrations) ;;
+  *) echo "Unknown check group: $group" >&2; exit 1 ;;
+esac
 # Simulation journals are discarded after each replay. On Linux keep them
 # off the runner's disk. Integrations still use the normal temporary directory.
 base=${TMPDIR:-/tmp}
@@ -11,18 +16,32 @@ export NODE_COMPILE_CACHE="$scratch/compiled"
 
 # Only the build writes dist. Every simulation process owns its clock and
 # runs all repeats of its scenarios. Integrations use temporary workspaces.
-npm run build &
-jobs=("$!")
-for shard in 1 2 3; do
-  TMPDIR="$scratch" npm test -- "--shard=$shard/3" &
+jobs=()
+groups=()
+if [[ "$group" = all || "$group" = build ]]; then
+  npm run build &
   jobs+=("$!")
-done
-npm run test:integration &
-jobs+=("$!")
+  groups+=(build)
+fi
+if [[ "$group" = all || "$group" = simulations ]]; then
+  for shard in 1 2 3; do
+    TMPDIR="$scratch" npm test -- "--shard=$shard/3" &
+    jobs+=("$!")
+    groups+=("simulation $shard/3")
+  done
+fi
+if [[ "$group" = all || "$group" = integrations ]]; then
+  npm run test:integration &
+  jobs+=("$!")
+  groups+=(integrations)
+fi
 
-# Always reap every job before the runtime install replaces node_modules.
+# Wait for every group before the caller can clean up the build directory.
 failed=0
-for job in "${jobs[@]}"; do
-  wait "$job" || failed=1
+for i in "${!jobs[@]}"; do
+  if ! wait "${jobs[$i]}"; then
+    echo "Failed group: ${groups[$i]}" >&2
+    failed=1
+  fi
 done
 exit "$failed"

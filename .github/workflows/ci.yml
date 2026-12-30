@@ -34,7 +34,7 @@ jobs:
       - run: npm run check:source
       - name: Build, replay simulations and run integrations in parallel
         run: bash ops/check-app.sh
-      - name: Test the CLI and both built UIs with only the bot's runtime dependencies
+      - name: Test the CLI and the paired app with only the bot's runtime dependencies
         if: matrix.node == 24
         run: |
           npm ci --workspace=@piteser/bot --omit=dev --prefer-offline --ignore-scripts --no-audit --no-fund
@@ -51,7 +51,7 @@ jobs:
       fail-fast: false
       matrix:
         browser: [webkit]
-        shard: [1/10, 2/10, 3/10, 4/10, 5/10, 6/10, 7/10, 8/10, 9/10, 10/10]
+        shard: [1/12, 2/12, 3/12, 4/12, 5/12, 6/12, 7/12, 8/12, 9/12, 10/12, 11/12, 12/12]
     steps: &browser-steps
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -60,7 +60,7 @@ jobs:
         with:
           node-version-file: .nvmrc
           cache: npm
-      - name: Exercise the paired PWA and console
+      - name: Exercise chat and Work in the paired app
         run: bash ops/check-browser.sh "${{ matrix.browser }}" "${{ matrix.shard }}"
 
   chromium:
@@ -71,16 +71,22 @@ jobs:
       fail-fast: false
       matrix:
         browser: [chromium]
-        shard: [1/7, 2/7, 3/7, 4/7, 5/7, 6/7, 7/7]
+        shard: [1/3, 2/3, 3/3]
     steps: *browser-steps
 
   macos:
     # The deployment host runs these checks on every staged main release.
     # Pull requests never run on the deployment host.
     if: github.event_name != 'push'
-    name: macOS (arm64)
-    runs-on: macos-15
+    # Keep the process startup checks off the runners compiling the app
+    # and replaying simulations. Production still runs all groups together.
+    name: macOS (x64) ${{ matrix.group }}
+    runs-on: macos-26-intel
     timeout-minutes: 5
+    strategy:
+      fail-fast: false
+      matrix:
+        group: [build, integrations, simulations]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -89,5 +95,8 @@ jobs:
         with:
           node-version-file: .nvmrc
           cache: npm
-      - run: npm ci --prefer-offline --ignore-scripts --no-audit --no-fund
-      - run: bash ops/check-macos.sh
+      - if: matrix.group == 'build'
+        run: npm ci --workspace=@piteser/web --include=dev --prefer-offline --ignore-scripts --no-audit --no-fund
+      - if: matrix.group != 'build'
+        run: npm ci --workspace=@piteser/bot --omit=dev --prefer-offline --ignore-scripts --no-audit --no-fund
+      - run: bash ops/check-macos.sh "${{ matrix.group }}"

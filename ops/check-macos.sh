@@ -3,7 +3,7 @@
 set -euo pipefail
 umask 077
 test "$(uname -s)" = Darwin
-bash ops/check-app.sh
+bash ops/check-app.sh "$@"
 scratch="$(mktemp -d "${TMPDIR:-/tmp}/piteser-check.XXXXXXXX")"
 trap 'rm -rf "$scratch"' EXIT
 plist="$scratch/launchd.plist"

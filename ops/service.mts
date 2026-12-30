@@ -1,5 +1,5 @@
 // Install this supervisor separately from the application it updates.
-import { fork, type ChildProcess } from 'node:child_process'
+import { fork, spawn, type ChildProcess } from 'node:child_process'
 import { once } from 'node:events'
 import { mkdir, readFile, rename, stat, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
@@ -84,6 +84,25 @@ export async function switchRelease(
 
 const idleMs = 45_000
 const retryMs = 120_000
+const notApproved = 2
+
+// launchd schedules the listener as a background daemon. Give just the
+// short-lived preflight the same scheduling as an interactive --prepare.
+// The worker has no IPC channel to the listener and exits before switching.
+async function prepareRelease(sha: string) {
+  const worker = spawn(
+    '/usr/sbin/taskpolicy',
+    ['-a', process.execPath, import.meta.filename, '--prepare', sha],
+    {
+      env: { HOME: homedir(), PATH: dirname(process.execPath) + ':/usr/bin:/bin' },
+      stdio: ['ignore', 'inherit', 'inherit'],
+    },
+  )
+  const [code] = await once(worker, 'exit')
+  if (code === notApproved) return false
+  if (code !== 0) throw new Error('Release preparation failed')
+  return true
+}
 
 // Looking up the branch tip uses Git. Only prepare() calls the public Actions
 // API. Check a fresh push more often while it is likely to finish, then fall
@@ -129,6 +148,9 @@ export function releasePoller(
 
 async function main() {
   process.umask(0o077)
+  if (process.argv.length > 2 && process.argv[2] !== '--prepare') {
+    throw new Error('Expected --prepare or no arguments')
+  }
   const uid = process.getuid?.()
   if (!uid) throw new Error('Use an unprivileged service account')
   const home = homedir()
@@ -141,9 +163,15 @@ async function main() {
   await mkdir(root, { recursive: true, mode: 0o700 })
   const releases = releaseStore(root, secrets, log)
   const state = join(root, 'current.json')
-  if (process.argv.includes('--prepare')) {
-    const sha = await releases.latest()
-    if (!(await releases.prepare(sha))) throw new Error('No approved release')
+  if (process.argv[2] === '--prepare') {
+    const expected = process.argv[3]
+    const sha = expected ?? (await releases.latest())
+    if (!isCommit(sha)) throw new Error('Invalid release identifier')
+    if (!(await releases.prepare(sha))) {
+      if (!expected) throw new Error('No approved release')
+      process.exitCode = notApproved
+      return
+    }
     log('Prepared ' + sha + ' and verified Slack credentials without starting a listener.')
     return
   }
@@ -212,7 +240,12 @@ async function main() {
     if (message !== lastNotice) log(message)
     lastNotice = message
   }
-  const poll = releasePoller(releases, listener, () => current, notice)
+  const poll = releasePoller(
+    { ...releases, prepare: prepareRelease },
+    listener,
+    () => current,
+    notice,
+  )
   while (!stopping) {
     let next = retryMs
     try {
@@ -227,7 +260,11 @@ async function main() {
 
 if (import.meta.main) {
   main().catch(() => {
-    log('Service startup failed. Check the local configuration, network and release status.')
+    log(
+      process.argv[2] === '--prepare'
+        ? 'Preflight failed. Check the release stage, network and configuration.'
+        : 'Service startup failed. Check the local configuration, network and release status.',
+    )
     process.exit(1)
   })
 }
