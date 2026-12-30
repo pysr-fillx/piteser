@@ -20,9 +20,11 @@ npm run build
 wait "$pull"
 trap - EXIT
 
-# Run every journey against its own loopback server. All temporary artifacts
-# stay inside this container. Only compiled modules are shared by the fixtures.
-docker run --rm --init --shm-size=1g --network=none \
+# Keep the browser online for journeys such as Scribe without a route to
+# external providers. With only loopback, Chromium reports navigator.onLine=false.
+network=$(docker network create --internal "piteser-browser-$$")
+trap 'docker network rm "$network" >/dev/null' EXIT
+docker run --rm --init --shm-size=1g --network="$network" \
   --volume "$PWD:/workspace:ro" --workdir /workspace \
   --volume "$(command -v node):/usr/local/bin/node:ro" \
   --env CI=true --env NODE_COMPILE_CACHE=/tmp/node-compile-cache \
