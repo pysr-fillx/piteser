@@ -10,7 +10,9 @@
     "./deadlines": "./server/deadlines.ts",
     "./authorization": "./src/authorization.ts",
     "./executor": "./server/executor.ts",
-    "./audit": "./server/audit.ts"
+    "./audit": "./server/audit.ts",
+    "./runner": "./server/runner.ts",
+    "./chat": "./server/chat.ts"
   },
   "scripts": {
     "typecheck": "tsrs --noEmit"
