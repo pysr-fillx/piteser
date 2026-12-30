@@ -6,7 +6,8 @@ import { awsDetails } from '@piteser/core/aws'
 import { githubDetails } from '@piteser/core/github'
 import type { WorkCommand } from '@piteser/core/work'
 import type { RequestCommand } from '@piteser/core/request'
-import { commitRequest, commitWork } from './work.ts'
+import type { WorkSignal } from '@piteser/telegram/personal'
+import { commitPersonal, commitRequest, commitWork } from './work.ts'
 import { upgradeRequests } from './requests.ts'
 
 export class EventStore {
@@ -207,6 +208,10 @@ export class EventStore {
       text,
       attachments: [],
     })
+  }
+
+  personalWork(signal: WorkSignal) {
+    return commitPersonal(this.db, signal, this.now(), this.append)
   }
 
   saveWork(command: WorkCommand) {

@@ -61,6 +61,9 @@ export class NativeAccount implements TelegramClient {
   private readonly timeout: number
   private owner: string | undefined
   private closing = false
+  private ready: (() => void) | undefined
+  private incoming: ((account: string, room: string, message: string) => void) | undefined
+  private handles = new Set<string>()
   private reset: (() => void) | undefined
   private changed: ((accountId: string, roomId: string) => void) | undefined
   private readonly waiting = new Map<string, (delivery: Delivery) => void>()
@@ -75,6 +78,15 @@ export class NativeAccount implements TelegramClient {
     client.on('update', (event) => this.update(event))
   }
 
+  onReady(listener: () => void) {
+    this.ready = listener
+    listener()
+  }
+
+  onIncoming(listener: (account: string, room: string, message: string) => void) {
+    this.incoming = listener
+  }
+
   onActivity(listener: (accountId: string, roomId: string) => void) {
     this.changed = listener
   }
@@ -84,6 +96,13 @@ export class NativeAccount implements TelegramClient {
 
   private update(event: Td.Update) {
     if (this.closing) return
+    if (
+      event._ === 'updateAuthorizationState' &&
+      event.authorization_state._ === 'authorizationStateReady'
+    ) {
+      this.ready?.()
+      return
+    }
     if (event._ === 'updateFileGenerationStart') {
       void this.files.generate(event)
       return
@@ -113,6 +132,13 @@ export class NativeAccount implements TelegramClient {
       supported(event.message, String(event.message.chat_id))
     ) {
       this.changed?.(this.owner, String(event.message.chat_id))
+      if (
+        event.message.content._ === 'messageText' &&
+        !event.message.edit_date &&
+        (!event.message.is_outgoing || String(event.message.chat_id) === this.owner)
+      ) {
+        this.incoming?.(this.owner, String(event.message.chat_id), String(event.message.id))
+      }
     } else if (event._ === 'updateMessageSendSucceeded' || event._ === 'updateMessageSendFailed') {
       const id = String(event.message.chat_id)
       if (this.owner && event._ === 'updateMessageSendSucceeded') this.changed?.(this.owner, id)
@@ -149,6 +175,7 @@ export class NativeAccount implements TelegramClient {
       this.reset?.()
     }
     this.owner = id
+    this.handles = new Set(me.usernames?.active_usernames.map((name) => '@' + name.toLowerCase()))
     return { id, name: person(me) }
   }
 
@@ -240,7 +267,11 @@ export class NativeAccount implements TelegramClient {
     return
   }
 
-  private async text(m: Td.message, roomId: string): Promise<Message | undefined> {
+  private async text(
+    m: Td.message,
+    roomId: string,
+    users = new Map<number, Promise<Td.user>>(),
+  ): Promise<Message | undefined> {
     if (!this.owner || !supported(m, roomId)) return
     const file = media(m)
     const text = m.content._ === 'messageText' ? m.content.text.text : file?.caption
@@ -252,23 +283,49 @@ export class NativeAccount implements TelegramClient {
         sender = 'You'
         regular = true
       } else {
-        const user = await bounded(
-          this.client.invoke({ _: 'getUser', user_id: m.sender_id.user_id }),
-        )
+        const id = m.sender_id.user_id
+        const lookup = users.get(id) ?? bounded(this.client.invoke({ _: 'getUser', user_id: id }))
+        users.set(id, lookup)
+        const user = await lookup
         sender = person(user)
         regular = user.type._ === 'userTypeRegular'
       }
     }
+    const eligible =
+      regular &&
+      m.can_be_saved &&
+      m.content._ === 'messageText' &&
+      !m.forward_info &&
+      !m.import_info &&
+      !m.via_bot_user_id
+    const mentioned =
+      m.content._ === 'messageText' &&
+      m.content.text.entities.some(
+        (entity) =>
+          (entity.type._ === 'textEntityTypeMentionName' &&
+            String(entity.type.user_id) === this.owner) ||
+          (entity.type._ === 'textEntityTypeMention' &&
+            this.handles.has(
+              text.slice(entity.offset, entity.offset + entity.length).toLowerCase(),
+            )),
+      )
+    const reply =
+      m.reply_to?._ === 'messageReplyToMessage' &&
+      String(m.reply_to.chat_id) === roomId &&
+      m.reply_to.message_id > 0
+        ? String(m.reply_to.message_id)
+        : undefined
     return {
       id: String(m.id),
       text,
-      ...(regular &&
-        m.can_be_saved &&
-        m.content._ === 'messageText' &&
-        !m.forward_info &&
-        !m.import_info &&
-        !m.reply_to &&
-        !m.via_bot_user_id && { contextEligible: true as const }),
+      ...(eligible && !m.reply_to && { contextEligible: true as const }),
+      ...(eligible &&
+        (!m.is_outgoing || roomId === this.owner) &&
+        (m.is_outgoing ||
+          (m.sender_id._ === 'messageSenderUser' &&
+            String(m.sender_id.user_id) !== this.owner)) && {
+          incoming: { mentioned, ...(reply && { replyTo: reply }) },
+        }),
       ...(file ? { attachment: file.metadata } : {}),
       sender,
       outgoing: m.is_outgoing,
@@ -297,7 +354,9 @@ export class NativeAccount implements TelegramClient {
     const rows = batch.messages.filter((m): m is Td.message =>
       Boolean(m && String(m.id) !== before),
     )
-    const messages = await Promise.all(rows.reverse().map((m) => this.text(m, roomId)))
+    // Resolve a sender once per history page, including in the combined feed.
+    const users = new Map<number, Promise<Td.user>>()
+    const messages = await Promise.all(rows.reverse().map((m) => this.text(m, roomId, users)))
     const oldest = rows[0]
     return {
       messages: messages.filter((m): m is Message => Boolean(m)),

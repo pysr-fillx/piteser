@@ -1,3 +1,6 @@
+import { randomUUID } from 'node:crypto'
+import type { Append } from '@piteser/core'
+import type { WorkSignal, WorkResult } from '@piteser/telegram/personal'
 import type { DatabaseSync } from 'node:sqlite'
 import { canTransition, closed, work, workCommand, type WorkCommand } from '@piteser/core/work'
 import { requestCommand, type RequestCommand } from '@piteser/core/request'
@@ -8,6 +11,7 @@ import {
   installRequests,
   MissingReference,
   receiptFor,
+  recordReply,
   WorkConflict,
 } from './requests.ts'
 
@@ -240,4 +244,93 @@ export function commitRequest(
 ) {
   const cmd = requestCommand.parse(input)
   return commit(db, cmd, () => saveRequest(db, cmd, at, append))
+}
+
+// One generic receipt per private conversation thread. No Telegram account,
+// chat, message ID, sender, text, attachment or model input enters the journal.
+export function commitPersonal(db: DatabaseSync, signal: WorkSignal, at: number, append: Append) {
+  const { key, parent, reason, owner } = signal
+  const origin = { source: 'telegram' as const, accountId: 'personal', eventId: parent ?? key }
+  db.exec('BEGIN IMMEDIATE')
+  try {
+    install(db)
+    const row = db
+      .prepare(`SELECT id FROM work_requests WHERE source='telegram'
+      AND accountId='personal' AND eventId=? ORDER BY id LIMIT 1`)
+      .get(origin.eventId)
+    let result: WorkResult | undefined
+    if (row) {
+      const item = getRequest(db, Number(row.id))
+      if (reason !== 'reply') {
+        result = { requestId: item.id, workId: item.workId }
+      } else if (
+        (item.status === 'accepted' || item.status === 'proposed') &&
+        (item.workId === null || !closed(getWork(db, item.workId).state.status))
+      ) {
+        if (recordReply(db, item, key, at) && item.workId !== null) {
+          logWork(
+            db,
+            item.workId,
+            at,
+            'telegram-reply:' + key,
+            JSON.stringify({ requestId: item.id }),
+            'New Telegram Personal reply on R-' + item.id,
+          )
+        }
+        result = { requestId: item.id, workId: item.workId }
+      }
+    } else if (reason !== 'reply') {
+      const description = {
+        command: 'Review a /work command in Telegram Personal',
+        mention: 'Review a mention in Telegram Personal',
+        request: 'Review a direct request in Telegram Personal',
+        manual: 'Follow up on a Telegram Personal message',
+      }[reason]
+      append({
+        ...origin,
+        kind: reason === 'mention' ? 'mention' : 'dm',
+        channelId: 'private',
+        threadId: key,
+        messageId: key,
+        senderId: 'Telegram Personal',
+        senderKind: 'system',
+        senderLabel: 'Telegram Personal',
+        occurredAt: null,
+        text: description,
+        attachments: [],
+      })
+      const requestId = createRequest(db, origin, null, { description }, at)
+      let workId: number | null = null
+      if (signal.create) {
+        const request = getRequest(db, requestId)
+        changeRequest(db, request, { status: 'accepted' }, at)
+        workId = saveWork(
+          db,
+          workCommand.parse({
+            commandId: randomUUID(),
+            action: 'fromRequest',
+            requestId,
+            requestVersion: 2,
+            definition: {
+              title: description + ' · R-' + requestId,
+              priority: 'normal',
+              owner,
+              objective: 'Review the private source and address the request.',
+              acceptanceCriteria: ['Record the outcome and review any reply in Telegram Personal.'],
+            },
+          }),
+          at,
+          () => {
+            throw new MissingReference()
+          },
+        )
+      }
+      result = { requestId, workId }
+    }
+    db.exec('COMMIT')
+    return result
+  } catch (error) {
+    db.exec('ROLLBACK')
+    throw error
+  }
 }

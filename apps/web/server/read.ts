@@ -32,6 +32,8 @@ function messages(db: DatabaseSync, query: RequestParams, start: number, end: nu
   const details = columns.has('details')
   const activity = query.source === 'github' || query.source === 'aws'
   const where = [
+    // Private Work references are never bot deliveries or global feed rows.
+    "NOT (source='telegram' AND account_id='personal')",
     activity ? 'coalesce(occurred_at, received_at) BETWEEN ? AND ?' : 'received_at BETWEEN ? AND ?',
   ]
   const params: (string | number)[] = [start, end]

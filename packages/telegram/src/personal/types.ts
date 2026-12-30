@@ -1,3 +1,4 @@
+import type { Rules } from './rules.ts'
 import type { Attachment } from './attachments.ts'
 export type TelegramFile = Pick<Attachment, 'name' | 'type'> & { bytes: Uint8Array }
 export type Account = { id: string; name: string }
@@ -11,6 +12,7 @@ export type Message = {
   editedAt?: number
   attachment?: Attachment
   contextEligible?: true
+  incoming?: { mentioned: boolean; replyTo?: string }
 }
 export type DisplayMessage = Message & { contextVersion?: string }
 export type InboxEntry = {
@@ -50,6 +52,8 @@ export interface TelegramClient {
   view(roomId: string, ids: string[]): Promise<void>
   download?(roomId: string, messageId: string): Promise<Uint8Array>
   send(roomId: string, text: string, replyTo?: string, file?: TelegramFile): Promise<Delivery>
+  onReady?(listener: () => void): void
+  onIncoming?(listener: (accountId: string, roomId: string, messageId: string) => void): void
   onReset?(listener: () => void): void
   onActivity?(listener: (accountId: string, roomId: string) => void): void
   close(): Promise<void>
@@ -63,4 +67,5 @@ export class ScribeError extends Error {
   }
 }
 
-export type Room = RoomInfo & ({ approved: false } | { approved: true; accessVersion: string })
+export type Room = RoomInfo &
+  ({ approved: false } | { approved: true; accessVersion: string; rules: Rules })

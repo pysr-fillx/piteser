@@ -228,3 +228,19 @@ export function upgradeRequests(db: DatabaseSync) {
       WHERE removedAt IS NULL AND role!='request';
   `)
 }
+
+// An explicit Telegram reply revises its existing request. The content and
+// provider identifiers stay behind the private source resolver.
+export function recordReply(db: DatabaseSync, item: Request, token: string, at: number) {
+  const commandId = 'telegram-reply:' + token
+  if (db.prepare('SELECT 1 FROM request_history WHERE commandId=?').get(commandId)) return false
+  db.prepare('UPDATE work_requests SET version=version+1,updatedAt=? WHERE id=?').run(at, item.id)
+  const next = getRequest(db, item.id)
+  record(db, next, 'New reply in Telegram Personal')
+  db.prepare('UPDATE request_history SET commandId=? WHERE requestId=? AND version=?').run(
+    commandId,
+    next.id,
+    next.version,
+  )
+  return true
+}
