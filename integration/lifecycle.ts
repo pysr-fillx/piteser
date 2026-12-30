@@ -24,6 +24,9 @@ async function launch(t: TestContext) {
     stdio: ['ignore', 'ignore', 'ignore', 'ipc'],
     env: {
       ...env,
+      // The checks share only compiled modules. Each listener still starts
+      // its own in-memory store, connection and IPC handshake.
+      NODE_COMPILE_CACHE: process.env.NODE_COMPILE_CACHE,
       PITESER_DATA_DIR: ':memory:',
       PITESER_POOL_KEY_FILE: '/dev/null',
       MOCK_SLACK_PORT: String(address.port),

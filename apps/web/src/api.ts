@@ -56,7 +56,8 @@ export const api = {
   memoryHistory: async (signal: AbortSignal): Promise<MemoryHistoryPreview> =>
     (await request('memory/history', 'GET', undefined, signal)).json(),
   discussion: (id: string) => json<Discussion>('discussions/' + id),
-  thread: (id: string) => json<Thread>('threads/' + id),
+  thread: async (id: string, signal?: AbortSignal): Promise<Thread> =>
+    (await request('threads/' + id, 'GET', undefined, signal)).json(),
   directReceipt: (thread: string, entry: string) =>
     json<IntakeResult>('operations/intake', 'POST', {
       focus: { kind: 'thread', id: thread, entry },
@@ -101,7 +102,15 @@ export function clearWorkspace() {
   sessionStorage.removeItem('piteser:update-drafts')
 }
 
-export function refresh() {
+export async function refresh() {
+  // Invalidation reuses an in-flight first read when there is no cached data.
+  // That read can still say "running" after the stream has finished. Drop it
+  // so the latest revision wins on both the sending and observing devices.
+  await queries.cancelQueries({
+    queryKey: ['thread'],
+    fetchStatus: 'fetching',
+    predicate: (q) => q.state.data === undefined,
+  })
   return queries.invalidateQueries({
     predicate: (q) =>
       ['thread', 'discussion', 'workspace', 'timeline'].includes(String(q.queryKey[0])),

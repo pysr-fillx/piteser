@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { checkInstallation, readSettings } from '@piteser/slack'
+import { checkInstallation, readSettings } from '@piteser/slack/installation'
 import { checkFailure, lookupProbes, type ToolProbes } from '@piteser/agent/operations/tools'
 import { readTelegramSettings } from '../channels/telegram.ts'
 

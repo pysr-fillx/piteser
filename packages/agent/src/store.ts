@@ -7,6 +7,7 @@ import { slackClassification } from '@piteser/core/operations/classification'
 import { canAssess, directAssessment, directReply, type DirectReply } from './delivery.ts'
 import { prepareDirectOwners, projectDirectOwner } from './direct-owners.ts'
 import { taskCommand, type TaskCommand, type DirectSource } from './task-commands.ts'
+import { AgentError } from './errors.ts'
 import { Files, type FileClaim } from './files.ts'
 import { projectResult } from './continuity.ts'
 import { prepareTimeline, projectExecution } from './timeline.ts'
@@ -42,6 +43,8 @@ import {
   type Thread,
   type ThreadSummary,
 } from '@piteser/core'
+
+export { AgentError }
 
 export function preview(text: string) {
   return text.replace(/\s+/g, ' ').trim().slice(0, 120).toWellFormed()
@@ -282,14 +285,6 @@ export type DomainEvent =
       discussion: Discussion
     }
   | { type: 'approval.deleted' | 'thread.deleted' | 'discussion.deleted'; id: string }
-
-export class AgentError extends Error {
-  readonly status: number
-  constructor(message: string, status = 400) {
-    super(message)
-    this.status = status
-  }
-}
 
 export type Notice = {
   revision: number

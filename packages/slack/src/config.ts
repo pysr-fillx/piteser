@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { SetupError } from '@piteser/core'
+import { SetupError } from '@piteser/core/errors'
 
 export { SetupError }
 

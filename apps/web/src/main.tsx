@@ -418,7 +418,7 @@ function Desk({
   const live = runs[active]
   const thread = useQuery({
     queryKey: ['thread', active],
-    queryFn: () => api.thread(active),
+    queryFn: ({ signal }) => api.thread(active, signal),
     enabled: Boolean(summary),
   })
   const last = summary ? thread.data?.turns.at(-1) : undefined

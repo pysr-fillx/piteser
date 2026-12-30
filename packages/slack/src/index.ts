@@ -16,14 +16,13 @@ import {
   type MessageHandler,
   type MentionHandler,
 } from './router.ts'
-import manifest from '../../../manifest.json' with { type: 'json' }
+import { apiOptions, checkInstallation, type SlackFetch } from './installation.ts'
 
-export { readSettings, SetupError, type SlackSettings }
+export { readSettings, SetupError, checkInstallation, type SlackFetch, type SlackSettings }
 export { slackVerifier } from './verification.ts'
 export { SlackHistoryError, slackHistory } from './history.ts'
 export type { MessageHandler, SlackMessage } from './router.ts'
 
-export type SlackFetch = webApi.FetchFunction
 export type ConnectorOptions = {
   fetchImpl?: SlackFetch
   report?: (message: string) => void
@@ -33,7 +32,6 @@ export type ConnectorOptions = {
   onMentionTransport?: (transport: SlackMentionTransport) => void
 }
 
-const required = manifest.oauth_config.scopes.bot
 const postResult = z.discriminatedUnion('ok', [
   z.object({
     ok: z.literal(true),
@@ -108,62 +106,6 @@ function mentionTransport(
       }
     },
   }
-}
-
-// In live use the destination stays fixed. The demo injects an in-memory
-// Web API responder and returns a loopback WebSocket URL.
-function apiOptions(fetchImpl: SlackFetch) {
-  return {
-    slackApiUrl: 'https://slack.com/api/',
-    fetch: fetchImpl,
-    timeout: 12000,
-    logLevel: LogLevel.ERROR,
-    retryConfig: { retries: 0 },
-    rejectRateLimitedCalls: true,
-  }
-}
-
-export async function checkInstallation(
-  settings: SlackSettings,
-  fetchImpl: SlackFetch = globalThis.fetch,
-) {
-  const { teamId, ownerId, appId, botToken } = settings
-  const api = new webApi.WebClient(botToken, apiOptions(fetchImpl))
-  let auth
-  try {
-    auth = await api.auth.test()
-  } catch {
-    throw new SetupError('Slack auth.test failed. Check the bot token, installation and network.')
-  }
-  if (!auth.ok || !auth.user_id || !auth.bot_id)
-    throw new SetupError('Expected an installed Slack bot.')
-  if (auth.team_id !== teamId) throw new SetupError('Bot workspace differs from SLACK_TEAM_ID.')
-  if (auth.user_id === ownerId) throw new SetupError('Use your human ID for SLACK_OWNER_ID.')
-  if (auth.app_id && auth.app_id !== appId) throw new SetupError('Bot belongs to a different app.')
-  const scopes = auth.response_metadata?.scopes
-  if (Array.isArray(scopes)) {
-    const missing = required.filter((s) => !scopes.includes(s))
-    if (missing.length)
-      throw new SetupError('Reinstall with missing scopes ' + missing.join(', ') + '.')
-  }
-  return Object.freeze({
-    teamId,
-    ownerId,
-    appId,
-    botId: auth.bot_id,
-    botUserId: auth.user_id,
-    appVerified: auth.app_id === appId,
-    scopesVerified: Array.isArray(scopes),
-    directory: {
-      people: scopes?.includes('users:read') === true,
-      channels:
-        scopes?.includes('channels:read') === true || scopes?.includes('groups:read') === true,
-    },
-    files: {
-      read: scopes?.includes('files:read') === true,
-      send: scopes?.includes('files:write') === true,
-    },
-  })
 }
 
 // Public boundary for any future runtime. Invoke once per Slack installation.
