@@ -1,0 +1,48 @@
+import { serve } from '@hono/node-server'
+import { once } from 'node:events'
+import { existsSync } from 'node:fs'
+import { messagesApp } from './app.ts'
+import { startTimers } from './local.ts'
+import { Pairing, pairingSettings } from './pairing.ts'
+
+export function listen(
+  directory: string,
+  sample: Record<string, string> | null = null,
+  pairing?: Pairing,
+) {
+  const port = Number(
+    process.env.PITESER_WEB_PORT || process.env.PITESER_DASHBOARD_PORT || (sample ? 4174 : 4173),
+  )
+  if (!Number.isInteger(port) || port < 1 || port > 65535)
+    throw new Error('Choose a valid PITESER_WEB_PORT.')
+  const timers = startTimers(directory)
+  const app = messagesApp(directory, sample, timers.refresh, pairing)
+  const server = serve({ fetch: app.fetch, hostname: '127.0.0.1', port }, () => {
+    console.log('Piteser ' + (sample ? 'sample ' : '') + 'messages at http://127.0.0.1:' + port)
+  })
+  server.once('close', timers.stop)
+  server.once('error', timers.stop)
+  return server
+}
+
+// The supervisor may switch releases only after the paired server can bind and
+// the listener is connected. The ordinary local server stays a separate command.
+export function pairedWeb(directory: string) {
+  const settings = pairingSettings(directory, process.env)
+  if (!existsSync(new URL('../dist/index.html', import.meta.url)))
+    throw new Error('Missing web build.')
+  return async () => {
+    const pairing = new Pairing(settings)
+    try {
+      const server = listen(directory, null, pairing)
+      await once(server, 'listening')
+      return async () => {
+        await new Promise<void>((resolve) => server.close(() => resolve()))
+        pairing.close()
+      }
+    } catch (error) {
+      pairing.close()
+      throw error
+    }
+  }
+}

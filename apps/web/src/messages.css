@@ -1,0 +1,706 @@
+/* Grouping is scoped to Slack and Telegram. */
+.feed-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+.feed-toolbar .log-controls {
+  flex: 1;
+  min-width: 0;
+  margin-bottom: 0;
+}
+.group-picker,
+.content-picker,
+.group-picker button,
+.content-picker button,
+.file-label {
+  display: flex;
+  align-items: center;
+}
+.group-picker {
+  padding: 3px;
+  border-radius: 8px;
+  background: var(--hover);
+  gap: 2px;
+}
+.group-picker button,
+.content-picker button {
+  justify-content: center;
+  gap: 6px;
+  padding-inline: 10px;
+  color: var(--quiet);
+  height: 26px;
+  font-size: 12.5px;
+  font-weight: 500;
+  border-radius: 5px;
+}
+.group-picker button:hover,
+.content-picker button:hover {
+  color: var(--ink);
+  background: color-mix(in srgb, var(--muted) 6%, transparent);
+}
+.group-picker button[aria-pressed='true'] {
+  background: var(--panel);
+  box-shadow:
+    0 1px 3px #12142a16,
+    0 0 0 1px #12142a08;
+  color: var(--ink);
+}
+.content-picker {
+  gap: 3px;
+  margin: 0 0 5px;
+}
+.content-picker button[aria-pressed='true'] {
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 9%, var(--panel));
+}
+.content-picker button span {
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  opacity: 0.8;
+}
+@container (max-width: 940px) {
+  .feed-toolbar {
+    display: block;
+  }
+  .group-picker {
+    width: fit-content;
+    margin-bottom: 6px;
+  }
+  .feed-toolbar:has(.group-picker) .search {
+    max-width: none;
+  }
+}
+@container (max-width: 715px) {
+  .group-picker {
+    width: 100%;
+  }
+  .group-picker button {
+    flex: 1;
+  }
+}
+@container (max-width: 510px) {
+  .group-picker button,
+  .content-picker button {
+    font-size: 12px;
+    gap: 4px;
+    padding-inline: 5px;
+  }
+  .content-picker {
+    justify-content: space-between;
+    gap: 1px;
+    padding-inline: 4px;
+  }
+  .content-picker svg {
+    display: none;
+  }
+}
+@container (max-width: 385px) {
+  .group-picker svg,
+  .content-picker button span {
+    display: none;
+  }
+}
+
+.source-layout {
+  display: grid;
+  grid-template-columns: clamp(13rem, 33%, 16rem) minmax(0, 1fr);
+  align-items: start;
+}
+.source-main {
+  min-width: 0;
+  container-type: inline-size;
+}
+.source-layout .source-sidebar {
+  position: sticky;
+  top: 0;
+  height: 100svh;
+  border-right: 1px solid var(--line);
+  background: var(--paper);
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+.source-sidebar h2 {
+  display: flex;
+  align-items: center;
+  min-height: 48px;
+  padding-inline: 16px;
+  margin-bottom: 2px;
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: -0.35px;
+}
+.source-sidebar .rooms {
+  overflow: visible;
+}
+.source-sidebar .room {
+  padding-block: 5px;
+}
+.source-sidebar .room[aria-current='true'] {
+  background: color-mix(in srgb, var(--ink) 6%, transparent);
+}
+.source-sidebar .room-icon {
+  width: 26px;
+  height: 26px;
+}
+.source-sidebar .room-icon svg {
+  width: 15px;
+  height: 15px;
+}
+.source-sidebar h3 {
+  margin: 12px 16px 4px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+  font-size: 12px;
+  font-weight: 550;
+  color: var(--muted);
+}
+.source-sidebar > .room {
+  padding-block: 3px;
+}
+.source-sidebar > .room .room-icon {
+  background: transparent;
+}
+.panel .source-sidebar {
+  margin: 12px -8px 0;
+}
+.panel .source-sidebar h2 {
+  display: none;
+}
+.source-picker {
+  margin-bottom: 10px;
+  max-width: 100%;
+  overflow: hidden;
+  font-size: 12px;
+}
+.room,
+.room-title,
+.room-preview {
+  display: flex;
+  align-items: center;
+}
+.room {
+  width: calc(100% - 12px);
+  margin: 2px 6px;
+  border-radius: 7px;
+  padding: 10px;
+  gap: 10px;
+  text-align: left;
+}
+.room:hover {
+  background: var(--hover);
+}
+.room[aria-current='true'] {
+  background: color-mix(in srgb, var(--accent) 9%, var(--panel));
+}
+.room-icon {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  background: var(--hover);
+  color: var(--quiet);
+  border-radius: 8px;
+}
+.room[aria-current='true'] .room-icon {
+  background: var(--panel);
+  color: var(--accent);
+}
+.room-body {
+  flex: 1;
+  min-width: 0;
+}
+.room-title {
+  justify-content: space-between;
+  gap: 6px;
+}
+.room-title strong {
+  font-size: 13px;
+  font-weight: 570;
+}
+.room-preview {
+  font-size: 12px;
+  color: var(--muted);
+  gap: 4px;
+  margin-top: 2px;
+}
+.room-title strong,
+.file-label > span,
+.telegram-name > :not(time),
+.slack-context,
+.chat-rows .snippet,
+.telegram-snippet .snippet {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* A compact, borderless reading pane for the two message sources. */
+.chat-workspace {
+  padding: 9px 14px;
+}
+.chat-workspace .page-head {
+  margin-bottom: 7px;
+}
+.chat-workspace h1 {
+  font-size: 17px;
+}
+.chat-workspace :is(.sample, .search, .control, .messages-panel) {
+  border: 0;
+  box-shadow: none;
+}
+.chat-workspace .messages-panel {
+  border-radius: 0;
+}
+.chat-workspace .search {
+  background: var(--hover);
+  padding-inline: 9px;
+  font-size: 12.5px;
+}
+.chat-workspace .search:focus-within {
+  outline: 1px solid var(--accent);
+}
+.chat-workspace .log-controls {
+  gap: 4px;
+}
+.chat-workspace .log-controls > button {
+  padding-inline: 7px;
+  font-size: 12px;
+}
+.chat-workspace footer {
+  margin-top: 7px;
+  font-size: 11px;
+}
+.chat-workspace .load-more {
+  padding: 6px;
+  border: 0;
+}
+.chat-workspace:has(.conversations) {
+  display: flex;
+  flex-direction: column;
+  height: 100dvh;
+  min-height: 28rem;
+}
+.chat-workspace:has(.conversations) > section,
+.conversations,
+.chat {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  flex: 1;
+}
+.messages-panel:has(.conversations) {
+  flex: 1;
+  display: flex;
+}
+.rooms,
+.chat-scroll {
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+.all-chats,
+.slack-room,
+.slack-section summary,
+.telegram-room,
+.chat-rows .message-row,
+.chat-head,
+.chat-message,
+.chat-author,
+.thread-link {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  text-align: left;
+  font-size: 13px;
+}
+.all-chats,
+.slack-room,
+.slack-section summary,
+.telegram-room {
+  width: calc(100% - 12px);
+  margin-inline: 6px;
+  border-radius: 6px;
+  padding: 0 10px;
+  min-height: 29px;
+}
+.all-chats {
+  font-weight: 550;
+  margin-bottom: 4px;
+}
+.all-chats:hover,
+.slack-room:hover,
+.slack-section summary:hover,
+.telegram-room:hover {
+  background: color-mix(in srgb, var(--ink) 5%, transparent);
+}
+.chat-rows .message-row,
+.chat-message {
+  border: 0;
+  padding: 5px 6px;
+  width: 100%;
+  border-radius: 5px;
+  line-height: 1.42;
+  align-items: flex-start;
+}
+.chat-rows .message-row:hover,
+.slack-chat .chat-message:hover {
+  background: var(--hover);
+}
+.chat-body,
+.telegram-body {
+  flex: 1;
+  min-width: 0;
+}
+.chat-rows .snippet,
+.telegram-room .snippet {
+  display: block;
+}
+.chat-author strong,
+.telegram-name strong {
+  font-weight: 630;
+  letter-spacing: -0.1px;
+}
+.chat-rows time,
+.conversations time,
+.telegram-name time {
+  flex: none;
+  font-size: 11px;
+}
+.chat-head {
+  min-height: 34px;
+  padding: 3px 6px;
+  margin-bottom: 3px;
+}
+.chat-head h2 {
+  font-size: 14px;
+  font-weight: 620;
+  overflow-wrap: anywhere;
+}
+.chat-head p {
+  font-size: 11px;
+  color: var(--muted);
+}
+.chat-scroll {
+  flex: 1;
+  overflow-anchor: none;
+  padding-bottom: 8px;
+}
+.chat-empty,
+.chat-scroll .older-messages {
+  display: flex;
+  margin: 8px auto;
+  justify-content: center;
+  color: var(--muted);
+  font-size: 12px;
+}
+.chat-text {
+  display: block;
+  width: 100%;
+  text-align: left;
+  font-size: 13.5px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.chat-copy {
+  white-space: pre-wrap;
+}
+.chat-rows .file-count,
+.file-label {
+  max-width: 100%;
+  min-width: 0;
+  width: fit-content;
+  font-size: 12px;
+  gap: 4px;
+}
+.file-label {
+  color: var(--link);
+}
+.chat-text .file-label {
+  margin-top: 2px;
+}
+.date-divider {
+  color: var(--muted);
+  text-align: center;
+  font-weight: 550;
+  font-size: 11.5px;
+  margin: 6px auto;
+}
+
+/* Slack keeps channel names and direct messages on one line. */
+.source-layout .slack-sidebar {
+  background: color-mix(in srgb, #87358d 4%, var(--paper));
+}
+.slack-section {
+  margin-top: 8px;
+}
+.slack-section summary {
+  cursor: pointer;
+  color: var(--quiet);
+  font-size: 12px;
+  font-weight: 540;
+  min-height: 26px;
+}
+.slack-section summary::-webkit-details-marker {
+  display: none;
+}
+.slack-section[open] summary svg {
+  transform: rotate(90deg);
+}
+.slack-room {
+  padding-left: 15px;
+  color: var(--quiet);
+}
+.slack-room small {
+  margin-left: auto;
+}
+.slack-room[aria-current],
+.slack-sidebar .all-chats[aria-current] {
+  background: #632c69;
+  color: white;
+  font-weight: 550;
+}
+.dark .slack-room[aria-current],
+.dark .slack-sidebar .all-chats[aria-current] {
+  background: #e5c7f2;
+  color: #36123e;
+}
+.slack-room .avatar {
+  border-radius: 4px;
+  width: 17px;
+  height: 17px;
+  font-size: 8px;
+}
+.slack {
+  --link: #12689e;
+}
+.dark .slack {
+  --link: #6fc6f5;
+}
+.slack .date-divider {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--quiet);
+}
+.slack .date-divider::before,
+.slack .date-divider::after {
+  content: '';
+  flex: 1;
+  height: 1px;
+  background: var(--faint);
+}
+.slack .avatar {
+  position: static;
+  width: 31px;
+  height: 31px;
+  margin-top: 2px;
+  border-radius: 7px;
+}
+.slack .chat-head .avatar {
+  width: 22px;
+  height: 22px;
+  margin: 0;
+}
+.slack .tag {
+  color: var(--link);
+  background: color-mix(in srgb, var(--link) 9%, transparent);
+  font-weight: 450;
+  border-radius: 3px;
+  padding-inline: 2px;
+}
+.slack-context {
+  font-size: 12px;
+  color: var(--muted);
+}
+.slack .continuation {
+  padding-block: 0 2px;
+  padding-left: 45px;
+  min-height: 24px;
+}
+.continuation time {
+  margin-left: 7px;
+}
+.chat-rows .continuation time {
+  float: right;
+}
+.thread-link {
+  gap: 5px;
+  color: var(--link);
+  font-weight: 580;
+  font-size: 12px;
+  margin-top: 3px;
+}
+.thread-link:hover {
+  text-decoration: underline;
+}
+
+/* Telegram uses a chat avatar, the latest message, and its local time. */
+.telegram,
+.telegram-sidebar {
+  --link: #1674ac;
+}
+.dark :is(.telegram, .telegram-sidebar) {
+  --link: #76c7fb;
+}
+.telegram-room,
+.telegram .chat-rows .message-row {
+  padding: 6px 8px;
+  align-items: center;
+}
+.telegram-room[aria-current] {
+  background: #2278b9;
+  color: white;
+}
+.telegram-sidebar .all-chats[aria-current] {
+  color: var(--link);
+  background: color-mix(in srgb, var(--link) 10%, transparent);
+}
+.telegram-avatar {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 34px;
+  height: 34px;
+  background: linear-gradient(#64bef6, #298ad5);
+  border-radius: 50%;
+  font-size: 15px;
+  font-weight: 560;
+}
+.telegram-avatar > * {
+  grid-area: 1/1;
+}
+.telegram-avatar > span {
+  color: white;
+}
+.telegram-avatar.topic {
+  background: none;
+  color: #9464db;
+}
+.telegram-avatar.topic span {
+  font-size: 13px;
+}
+.telegram-name,
+.telegram-snippet {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+.telegram-name > span,
+.telegram-snippet {
+  font-size: 12px;
+  color: var(--muted);
+}
+.telegram-name > span::before {
+  content: '· ';
+}
+.telegram-name time {
+  margin-left: auto;
+}
+.telegram-snippet svg {
+  color: var(--link);
+}
+.telegram-snippet .file-count {
+  max-width: 55%;
+}
+.telegram-snippet .file-count:has(+ .snippet:empty) {
+  max-width: 100%;
+}
+.telegram-room[aria-current]
+  :is(.telegram-name span, time, .telegram-snippet, .telegram-snippet svg) {
+  color: #f1f8ff;
+}
+.telegram-chat {
+  --bubble: #e3fecf;
+  --stamp: #4b7848;
+}
+.dark .telegram-chat {
+  --bubble: #294c6c;
+  --stamp: #a0d5ff;
+}
+.telegram-chat .chat-scroll {
+  display: flex;
+  flex-direction: column;
+  padding: 5px 10px 10px;
+  border-radius: 6px;
+  background: linear-gradient(
+    148deg,
+    color-mix(in srgb, #67b9e0 14%, var(--panel)),
+    color-mix(in srgb, #6cbe95 14%, var(--panel))
+  );
+}
+.telegram-chat .chat-scroll > * {
+  flex-shrink: 0;
+}
+.telegram-chat .chat-scroll > ul {
+  margin-top: auto;
+}
+.telegram-chat .date-divider {
+  width: fit-content;
+  padding: 2px 9px;
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--ink) 7%, transparent);
+  color: var(--quiet);
+}
+.telegram-chat .chat-message {
+  justify-content: flex-end;
+  padding: 2px 0;
+}
+.telegram-chat .chat-body {
+  flex: none;
+  width: fit-content;
+  max-width: min(94%, 34rem);
+}
+.telegram-chat .chat-text {
+  padding: 6px 10px;
+  border-radius: 11px 11px 3px 11px;
+  background: var(--bubble);
+}
+.telegram-chat .chat-text:hover {
+  filter: brightness(0.97);
+}
+.telegram-chat .chat-text time {
+  float: right;
+  margin: 4px 0 0 8px;
+  color: var(--stamp);
+}
+@container (max-width: 600px) {
+  .chat-workspace {
+    padding: 8px;
+  }
+  .chat-workspace .feed-toolbar .log-controls {
+    gap: 5px;
+  }
+  .chat-rows .snippet {
+    white-space: normal;
+    overflow-wrap: anywhere;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+  }
+  .chat-rows .message-row {
+    padding-inline: 3px;
+  }
+  .chat-rows .message-row.continuation {
+    padding-left: 42px;
+    min-height: 30px;
+  }
+  .telegram-snippet:has(.file-count) {
+    flex-wrap: wrap;
+  }
+  .telegram-snippet .file-count {
+    max-width: 100%;
+    width: 100%;
+  }
+}
+@media (width < 48rem) {
+  .slack-room,
+  .slack-section summary,
+  .all-chats {
+    min-height: 36px;
+  }
+}

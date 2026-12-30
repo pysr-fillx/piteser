@@ -3,8 +3,10 @@ import { readdir } from 'node:fs/promises'
 import { replay, type Scenario } from './harness.ts'
 
 process.env.TZ = 'UTC'
-const folder = new URL('./scenarios/', import.meta.url)
 const names = process.argv.slice(2)
+const browser = names[0] === '--browser'
+if (browser) names.shift()
+const folder = new URL(browser ? './browser/' : './scenarios/', import.meta.url)
 const seed = Number(process.env.PITESER_SIM_SEED ?? '42')
 const repeats = Number(process.env.PITESER_SIM_REPLAYS ?? '2')
 assert.ok(Number.isSafeInteger(seed) && seed >= 0 && seed <= 0xffffffff, 'Expected a 32-bit seed')

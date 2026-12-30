@@ -6,6 +6,8 @@ import { createIngestor } from '@piteser/core'
 import { receiver } from '@piteser/slack'
 import { createTelegramConnector } from '@piteser/telegram'
 import { EventStore } from '../../apps/bot/src/store.ts'
+import { snapshot } from '../../apps/web/contract.ts'
+import { messagesApi } from '../../apps/web/server/app.ts'
 import { identity, message } from '../../demo/fixture.ts'
 import { settings, telegramApi, update } from '../../demo/telegram.ts'
 import { scenario } from '../harness.ts'
@@ -105,6 +107,18 @@ export default scenario('ingestion', async (sim) => {
           assert.deepEqual(stored, expected)
           sim.step(source, stored)
         }
+        // Both providers reused the same IDs. Only Slack's first successful
+        // deliveries should appear in the message log, newest receipt first.
+        const response = await messagesApi(directory).request('http://127.0.0.1/api/slack', {
+          headers: { 'x-piteser': 'messages' },
+        })
+        const log = snapshot.parse(await response.json())
+        const observed = log.messages.map((m) => [m.eventId, m.attachments])
+        assert.deepEqual(
+          observed,
+          order.toReversed().map((id) => expected[id - 1]),
+        )
+        sim.step('Slack log', observed)
         sim.step('delivery', { offsets, acks, slack: slack.counts, telegram: telegram.counts })
       } finally {
         await connector.stop()

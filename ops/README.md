@@ -4,9 +4,17 @@ A system LaunchDaemon runs the supervisor as an unprivileged service user. The s
 
 ## Upgrade from a web release
 
-The supervisor modules live outside the repository checkout. Replace both `service.mts` and `releases.mts` using the host instructions below before staging this version. Earlier supervisors that copy a web build will fail to stage an ingestion-only release. An older listener can still send replies while running or if restored by rollback. Stop that listener before switching if silence is required throughout the transition.
+The supervisor modules live outside the repository checkout. Replace both `service.mts` and `releases.mts` using the host instructions below. The staging worker builds the web app in a disposable checkout and installs the listener and web runtime dependencies in the release. An older listener can still send replies while running or if restored by rollback. Stop that listener before switching if silence is required throughout the transition.
 
-Keep only the enabled sources and optional data directory in the private configuration file. Retire the old web tunnel and remove unused write permissions separately. The new listener does not bind an HTTP port or open the old workspace database.
+The listener only binds an HTTP port when [paired HTTPS access](../README.md#paired-https-deployment) is enabled. Use the private `~/.config/piteser/slack.env` file for those settings and any [Slack reply settings](../README.md#enable-timed-agent-replies-in-slack). To retain existing device sessions, set `PITESER_PAIRING_DB` to the absolute path of the old agent database. To find provider launchers outside the service's minimal PATH, set `PITESER_PROVIDER_PATH` to a colon-separated list of trusted absolute directories including Node and the system tools. This setting only affects provider status commands.
+
+To pair a new device, run the following in a private terminal on the host. The code is single use and expires after five minutes.
+
+```sh
+cd "$HOME/.local/share/piteser"
+cd "releases/$(node -p 'require("./current.json").sha')"
+node --env-file="$HOME/.config/piteser/slack.env" apps/web/server/pair.ts
+```
 
 ## How a change reaches the listener
 
@@ -55,7 +63,7 @@ tail -n 15 service.log
 ps -p "$(node -p 'require("./current.json").pid')" -o user,pid,ppid,etime,comm
 ```
 
-Compare `sha` with the commit in GitHub. `connectedAt` describes the last successful startup. Check the [event counts](../README.md#storage) after an authorized test delivery. There is no reply.
+Compare `sha` with the commit in GitHub. `connectedAt` describes the last successful startup. Check the [event counts](../README.md#storage) after an authorized test delivery. Slack sends timed answers only when the listener has replies enabled.
 
 - For a regression after startup, revert the offending commit on `main` and let CI test the revert. A failed build or a failed preflight leaves the running release in place.
 - For a credential change, update the private file, run the current release's `node --env-file="$HOME/.config/piteser/slack.env" src/main.js --doctor` in its directory and then restart the service.

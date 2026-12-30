@@ -107,21 +107,30 @@ export default scenario('release', async (sim) => {
   assert.equal(checked, 51)
 
   // The test copy and runtime install must both settle before cleanup.
-  for (const failure of ['build', 'runtime', 'checks', 'none']) {
+  for (const failure of ['build', 'runtime', 'checks', 'web', 'none']) {
     const root = await mkdtemp(join(tmpdir(), 'release-'))
     try {
       const target = join(root, 'target')
-      await mkdir(target)
+      await mkdir(join(target, 'apps/web'), { recursive: true })
       await writeFile(join(target, 'package-lock.json'), tip)
       const installing = Promise.withResolvers<void>()
       const checking = Promise.withResolvers<void>()
       const staged = checkCandidate(async (_, program, args, cwd) => {
         assert.equal(await readFile(join(cwd, 'package-lock.json'), 'utf8'), tip)
         if (program === 'npm') {
+          if (args[0] === 'run') {
+            assert.deepEqual(args, ['run', 'build'])
+            assert.notEqual(cwd, target)
+            if (failure === 'web') throw new Error('web')
+            await mkdir(join(cwd, 'apps/web/dist'))
+            await writeFile(join(cwd, 'apps/web/dist/index.html'), tip)
+            return
+          }
           assert.ok(args.includes('--ignore-scripts'))
           if (args.includes('--omit=dev')) {
             assert.equal(cwd, target)
             assert.ok(args.includes('--workspace=@piteser/bot'))
+            assert.ok(args.includes('--workspace=@piteser/web'))
             installing.resolve()
             if (failure !== 'build') await checking.promise
             if (failure === 'runtime') throw new Error('runtime')
@@ -143,9 +152,11 @@ export default scenario('release', async (sim) => {
       if (failure === 'none') {
         await staged
         assert.equal(await readFile(join(target, 'runtime'), 'utf8'), 'bot')
-        assert.deepEqual((await readdir(target)).sort(), ['package-lock.json', 'runtime'])
+        assert.equal(await readFile(join(target, 'apps/web/dist/index.html'), 'utf8'), tip)
+        assert.deepEqual((await readdir(target)).sort(), ['apps', 'package-lock.json', 'runtime'])
       } else {
         await assert.rejects(staged, { message: failure })
+        assert.deepEqual(await readdir(join(target, 'apps/web')), [])
       }
       assert.ok(!(await readdir(target)).includes('dev'))
       assert.deepEqual(await readdir(root), ['target'])
