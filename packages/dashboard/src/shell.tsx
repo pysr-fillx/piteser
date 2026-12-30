@@ -16,9 +16,12 @@ import {
   UsersRound,
   type LucideIcon,
 } from 'lucide-react'
-import type { ReactNode } from 'react'
+import { useLayoutEffect, useRef, type ReactNode } from 'react'
 import { useRevisionStream } from './stream.ts'
 import { EmptyState } from './index.tsx'
+import './theme.css'
+
+export { useConsoleRoute } from './navigation.ts'
 
 const sections: Record<Domain, [string, LucideIcon, string]> = {
   work: ['Work', PanelsTopLeft, 'Follow outcomes, owners and progress across sources.'],
@@ -157,15 +160,32 @@ function Status({ connection }: { connection: ReturnType<typeof useRevisionStrea
   )
 }
 
-export function Shell({ domain, children }: { domain: Domain; children: ReactNode }) {
+export function Shell({
+  domain,
+  children,
+  visit,
+}: {
+  domain: Domain
+  children: ReactNode
+  visit: number
+}) {
   const connection = useRevisionStream()
   const [title, Icon, description] = sections[domain]
+  const heading = useRef<HTMLHeadingElement>(null)
+  useLayoutEffect(() => {
+    document.title = title + ' · Piteser'
+    if (visit) heading.current?.focus({ preventScroll: true })
+  }, [title, visit])
   return (
     <div className="min-h-dvh">
       <Navigation domain={domain} />
       <main className="mx-auto w-full min-w-0 max-w-[1800px] px-3 pt-2.5 pb-8 sm:px-5 xl:px-6">
         <header className="mb-2.5 flex min-h-9 flex-wrap items-center gap-2.5">
-          <h1 className="flex items-center gap-2 text-xl font-semibold tracking-tight">
+          <h1
+            ref={heading}
+            tabIndex={-1}
+            className="flex items-center gap-2 text-xl font-semibold tracking-tight outline-none"
+          >
             <Icon aria-hidden className="size-5 text-primary" />
             {title}
           </h1>

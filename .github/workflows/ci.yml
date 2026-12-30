@@ -31,12 +31,13 @@ jobs:
           node-version: ${{ matrix.node }}
           cache: npm
       - run: npm ci --prefer-offline --ignore-scripts --no-audit --no-fund
-      - run: npm run check
-      - run: npm run build
-      - name: Test CLI with production dependencies only
+      - run: npm run check:source
+      - name: Build, replay simulations and run integrations in parallel
+        run: bash ops/check-app.sh
+      - name: Test the CLI and both built UIs with only the bot's runtime dependencies
         if: matrix.node == 24
         run: |
-          npm ci --omit=dev --prefer-offline --ignore-scripts --no-audit --no-fund
+          npm ci --workspace=@piteser/bot --omit=dev --prefer-offline --ignore-scripts --no-audit --no-fund
           node --test integration/cli.ts e2e/combined.ts
       - name: Check production dependencies
         if: matrix.node == 24
@@ -45,17 +46,12 @@ jobs:
   webkit:
     name: webkit ${{ matrix.shard }}
     runs-on: ubuntu-24.04
-    # Keep this image in sync with @playwright/test in package-lock.json.
-    # It includes WebKit and the system libraries each runner would install.
-    container:
-      image: mcr.microsoft.com/playwright:v1.66.1-noble@sha256:6e51ecafc37cbc4a35e851b5610767561f89e7f0de7d2e91032b74a24f854199
-      options: --init --shm-size=1g
     timeout-minutes: 5
     strategy:
       fail-fast: false
       matrix:
         browser: [webkit]
-        shard: [1/11, 2/11, 3/11, 4/11, 5/11, 6/11, 7/11, 8/11, 9/11, 10/11, 11/11]
+        shard: [1/10, 2/10, 3/10, 4/10, 5/10, 6/10, 7/10, 8/10, 9/10, 10/10]
     steps: &browser-steps
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -64,15 +60,8 @@ jobs:
         with:
           node-version-file: .nvmrc
           cache: npm
-      - run: npm ci --prefer-offline --ignore-scripts --no-audit --no-fund
-      - run: npm run build
-      - if: matrix.browser == 'chromium'
-        run: npx --no-install playwright install --with-deps --only-shell chromium
       - name: Exercise the paired PWA and console
-        run: >-
-          npm run test:browser --
-          --project=${{ matrix.browser }}
-          --fully-parallel --workers=3 --shard=${{ matrix.shard }}
+        run: bash ops/check-browser.sh "${{ matrix.browser }}" "${{ matrix.shard }}"
 
   chromium:
     name: chromium ${{ matrix.shard }}
@@ -82,7 +71,7 @@ jobs:
       fail-fast: false
       matrix:
         browser: [chromium]
-        shard: [1/5, 2/5, 3/5, 4/5, 5/5]
+        shard: [1/7, 2/7, 3/7, 4/7, 5/7, 6/7, 7/7]
     steps: *browser-steps
 
   macos:
@@ -90,7 +79,7 @@ jobs:
     # Pull requests never run on the deployment host.
     if: github.event_name != 'push'
     name: macOS (arm64)
-    runs-on: macos-latest
+    runs-on: macos-15
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

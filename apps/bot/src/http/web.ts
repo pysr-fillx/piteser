@@ -6,7 +6,7 @@ import { z, ZodError } from 'zod'
 import { parseInput, replyStream } from '@piteser/ag-ui'
 import { AgentError, type Agent } from '@piteser/agent'
 import { historySearch, id, request, SetupError, timelineRequest } from '@piteser/core'
-import { consoleRoot, isDomain } from '@piteser/core/operations'
+import { consoleRoot, domainForPath } from '@piteser/core/operations'
 import { ScribeError, type ScribeService } from '@piteser/telegram'
 import { Notifications } from '../push.ts'
 import { Sessions } from './sessions.ts'
@@ -48,15 +48,6 @@ async function asset(res: ServerResponse, path: string, directory: string) {
   if (name.startsWith('/assets/'))
     res.setHeader('Cache-Control', 'public, max-age=31536000, immutable')
   res.end(contents)
-}
-
-// Only the named application roots and generated files under assets/ are
-// public. Never use a decoded request path or query string as a file name.
-function dashboardPage(pathname: string) {
-  if (pathname === consoleRoot || pathname === consoleRoot + '/') return 'work'
-  if (!pathname.startsWith(consoleRoot + '/')) return
-  const page = /^\/([a-z]+)\/?$/.exec(pathname.slice(consoleRoot.length))?.[1]
-  if (page && isDomain(page)) return page
 }
 
 function json(res: ServerResponse, value: unknown, status = 200) {
@@ -159,15 +150,15 @@ export async function listen(agent: Agent, options: Options) {
       res.setHeader('Strict-Transport-Security', 'max-age=31536000')
       if (req.headers['x-forwarded-proto'] === 'http') {
         if (req.method !== 'GET') throw new AgentError('HTTPS required.', 403)
-        res.writeHead(308, { Location: origin + (dashboardPage(pathname) ? path : '/') })
+        res.writeHead(308, { Location: origin + (domainForPath(pathname) ? path : '/') })
         res.end()
         return
       }
     }
     if (!path.startsWith('/api/')) {
       if (req.method !== 'GET') throw new AgentError('Not found.', 404)
-      const page = dashboardPage(pathname)
-      if (page) return asset(res, '/', join(directory, 'console', page))
+      // Serve the shared shell only for known routes. Missing chunks must stay 404s.
+      if (domainForPath(pathname)) return asset(res, '/', join(directory, 'console'))
       if (pathname.startsWith(consoleRoot + '/assets/'))
         return asset(res, pathname.slice(consoleRoot.length), join(directory, 'console'))
       return asset(res, path, directory)

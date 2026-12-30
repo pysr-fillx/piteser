@@ -288,6 +288,16 @@ test('an approval shows the receiving bot and role, dispatches only after confir
   await expect(page.getByText('denied', { exact: true })).toBeVisible()
   expect(await tasks()).toEqual([])
   await ask()
+  // Replay WebKit delivering the previous auto-scroll after the report
+  // grows the card, before the resize observer sees its new height.
+  await page.getByRole('region', { name: 'Conversation' }).evaluate((pane) => {
+    const report = new MutationObserver(() => {
+      if (!pane.querySelector('section[aria-label="Draft a plan"] summary')) return
+      report.disconnect()
+      pane.dispatchEvent(new Event('scroll'))
+    })
+    report.observe(pane, { childList: true, subtree: true })
+  })
   const accepted = page.waitForRequest(app.origin + '/api/commands')
   await button(page, 'Delegate once').click()
   expect((await accepted).postDataJSON().command).toMatchObject({

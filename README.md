@@ -22,7 +22,7 @@ For an installed iPhone app, first open your **HTTPS** site in Safari. Open the 
 
 ## Operations
 
-Go to `/console` on the same host as chat. If this device needs pairing, choose **Open Piteser** and enter the one-time code to return to the selected dashboard.
+Go to `/console` on the same host as chat. If this device needs pairing, choose **Open Piteser** and enter the one-time code to return to the selected dashboard. All six views share one page and live connection. Use Back and Forward to retrace a work item across views, or copy a link to open the same record on another paired device.
 
 Open **Operations** in the paired web app. **Work** shows the same outcomes on a Kanban board or a timeline. **Automations** shows their triggers. Follow a work item into **Intake** for the original fields, conversation and routing decision, **Agents** for assignments, **Tools** for access checks or **Activity** for model calls and delivery receipts. A review link opens the exact request in the paired app. **Review delivery** records whether you found an unconfirmed direct reply at its destination. It never sends another message.
 

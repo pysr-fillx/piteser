@@ -152,7 +152,8 @@ function Measurements({ health }: { health: Health }) {
 }
 
 export function ServiceHealth() {
-  const query = useDomain('health', healthResult, {})
+  // The shell may have sampled health before the previous view sent its requests.
+  const query = useDomain('health', healthResult, {}, { refetchOnMount: 'always' })
   const [expanded, setExpanded] = useState(false)
   const failures = query.data?.routes.reduce((sum, route) => sum + route.errors + route.invalid, 0)
   return (

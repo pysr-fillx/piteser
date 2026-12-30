@@ -1,11 +1,8 @@
 import { test as base, expect, type Page } from '@playwright/test'
 import type { Command, Workspace } from '@piteser/core'
-import { serve, type Fixture } from './fixture.ts'
+import { serve, serveWith, type Fixture } from './fixture.ts'
 
-const test = base.extend<{ app: Fixture; pastChats: false | 'sample' | 'many' }>({
-  app: serve,
-  pastChats: false,
-})
+const test = base.extend<{ app: Fixture }>({ app: serve })
 const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true })
 
 async function send(page: Page, message: string) {
@@ -26,8 +23,7 @@ async function command(page: Page, app: Fixture, command: Command) {
   expect(response.ok()).toBe(true)
 }
 
-test.beforeEach(async ({ page, app, pastChats }) => {
-  if (pastChats) await app.restart({ pastChats })
+test.beforeEach(async ({ page, app }) => {
   await page.setViewportSize({ width: 375, height: 812 })
   await page.addInitScript(() => {
     Object.defineProperty(navigator, 'standalone', { value: true })
@@ -135,7 +131,7 @@ test('a new chat receives the matching learned note after many unrelated saves',
 })
 
 test.describe('Review past chats', () => {
-  test.use({ pastChats: 'sample' })
+  test.use({ app: serveWith({ pastChats: 'sample' }) })
 
   test('preview is private until the owner saves a selection, then fresh chats recall it', async ({
     app,
@@ -262,7 +258,7 @@ test.describe('Review past chats', () => {
 })
 
 test.describe('Review past chats in batches', () => {
-  test.use({ pastChats: 'many' })
+  test.use({ app: serveWith({ pastChats: 'many' }) })
 
   test('the owner can skip all 100 suggestions and save only the next one', async ({
     app,

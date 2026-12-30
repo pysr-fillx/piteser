@@ -17,6 +17,7 @@ import {
 import type { ComponentProps, ReactNode } from 'react'
 
 export { href, postDomain, useDomain } from './api.ts'
+export { replaceSearch } from './navigation.ts'
 export { AgentLink } from './agent-link.tsx'
 export { stages } from './stages.ts'
 export { StageFlow } from './stage-flow.tsx'

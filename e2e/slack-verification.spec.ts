@@ -1,12 +1,11 @@
 import { expect, test as base, type Page } from '@playwright/test'
-import { serve, type Fixture } from './fixture.ts'
+import { serveWith, type Fixture } from './fixture.ts'
 import { sidebar } from './navigation.ts'
 
-const test = base.extend<{ app: Fixture }>({ app: serve })
+const test = base.extend<{ app: Fixture }>({ app: serveWith({ specialists: true, slack: true }) })
 const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true })
 
 test.beforeEach(async ({ page, app }) => {
-  await app.restart({ specialists: true, slack: true })
   await page.setViewportSize({ width: 402, height: 874 })
   await page.addInitScript(() => {
     Object.defineProperties(navigator, {

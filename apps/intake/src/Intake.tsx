@@ -15,7 +15,7 @@ import {
   Input,
   QueryState,
   SourceIcon,
-  href,
+  replaceSearch,
   useDomain,
 } from '@piteser/dashboard'
 import { Button, cn } from '@piteser/ui'
@@ -155,10 +155,7 @@ export default function Intake() {
 
   function select(ref?: IntakeRef) {
     setFocus(ref)
-    const params = ref
-      ? { kind: ref.kind, id: ref.id, ...(ref.entry ? { entry: ref.entry } : {}) }
-      : undefined
-    history.replaceState(null, '', href('intake', params))
+    replaceSearch({ kind: ref?.kind, id: ref?.id, entry: ref?.entry })
     if (!ref && desktop) return
     requestAnimationFrame(() => {
       const section = ref ? panel.current : list.current

@@ -13,6 +13,7 @@ import {
   href,
   Input,
   QueryState,
+  replaceSearch,
   ToolIcon,
   useDomain,
 } from '@piteser/dashboard'
@@ -305,12 +306,7 @@ export default function Agents() {
     ),
   )
   function select(next: AgentsQuery) {
-    const url = new URL(location.href)
-    if (next.id) url.searchParams.set('id', next.id)
-    else url.searchParams.delete('id')
-    if (next.scope && next.scope !== 'open') url.searchParams.set('scope', next.scope)
-    else url.searchParams.delete('scope')
-    history.replaceState(history.state, '', url)
+    replaceSearch({ id: next.id, scope: next.scope === 'open' ? undefined : next.scope })
     setPreviousRoster(agents)
     setInput(next)
   }

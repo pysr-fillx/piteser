@@ -14,6 +14,7 @@ import {
   EmptyState,
   href,
   QueryState,
+  replaceSearch,
   sourceLabels,
   stages,
   StageFlow,
@@ -147,10 +148,7 @@ export default function Activity() {
   function filter(next: Filters) {
     setFilters(next)
     setPages([])
-    const search: Record<string, string> = { ...work }
-    if (next.stage) search.stage = next.stage
-    if (next.source) search.source = next.source
-    history.replaceState(null, '', href('activity', search))
+    replaceSearch({ ...work, stage: next.stage, source: next.source })
   }
   const { stage, source } = filters
   const next = data?.next

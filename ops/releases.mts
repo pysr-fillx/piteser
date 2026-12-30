@@ -66,7 +66,8 @@ export async function checkCandidate(run: RunCommand, directory: string) {
   const flags = ['--prefer-offline', '--ignore-scripts', '--no-fund', '--no-audit']
   await run('npm', ['ci', '--include=dev', ...flags], directory, 180000)
   await run('/bin/bash', ['ops/check-macos.sh'], directory, 120000)
-  await run('npm', ['ci', '--omit=dev', ...flags], directory, 180000)
+  // Both UIs are static at this point. Only the listener runs on the host.
+  await run('npm', ['ci', '--workspace=@piteser/bot', '--omit=dev', ...flags], directory, 180000)
 }
 
 export function releaseStore(

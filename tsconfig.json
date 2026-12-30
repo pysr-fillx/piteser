@@ -24,6 +24,7 @@
     "e2e/*.spec.ts",
     "e2e/navigation.ts",
     "packages/dashboard",
+    "apps/console",
     "apps/work",
     "apps/intake",
     "apps/agents",

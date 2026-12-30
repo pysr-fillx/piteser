@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict'
 import { execFileSync, spawn, type ChildProcess } from 'node:child_process'
 import { on, once } from 'node:events'
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -118,16 +118,22 @@ console.log('Bring fruit and a picnic blanket.')
     // The release installs production dependencies after building both UIs.
     // A successful chat build alone does not guarantee the console shipped.
     const assets = new Set<string>()
+    let consoleHtml: string | undefined
     for (const domain of domains) {
       const shell = await web(domainPath(domain))
       assert.equal(shell.status, 200)
       assert.equal(shell.headers.get('cache-control'), 'no-store')
       const html = await shell.text()
+      consoleHtml ??= html
+      assert.equal(html, consoleHtml, 'Every console deep link must return the same shell')
       assert.match(html, /<script[^>]+src="\/console\/assets\/[\w.-]+\.js"/)
       assert.match(html, /href="\/console\/assets\/[\w.-]+\.css"/)
       for (const match of html.matchAll(/(?:src|href)="(\/console\/assets\/[\w.-]+)"/g))
         assets.add(match[1]!)
     }
+    // Lazy routes do not appear as script tags in the entry document.
+    for (const file of await readdir(new URL('../apps/web/dist/console/assets/', import.meta.url)))
+      assets.add('/console/assets/' + file)
     for (const path of assets) {
       const asset = await web(path)
       assert.equal(asset.status, 200, path)

@@ -9,6 +9,7 @@ import {
   Input,
   postDomain,
   QueryState,
+  replaceSearch,
   ToolIcon,
   useDomain,
 } from '@piteser/dashboard'
@@ -40,15 +41,6 @@ function matches(tool: Tool, filter: Filter, now: number) {
         status,
       )
   }
-}
-
-function replaceSelection(id?: string, agent?: string) {
-  const url = new URL(location.href)
-  if (id) url.searchParams.set('id', id)
-  else url.searchParams.delete('id')
-  if (agent) url.searchParams.set('agent', agent)
-  else url.searchParams.delete('agent')
-  history.replaceState(history.state, '', url)
 }
 
 export default function Tools() {
@@ -107,7 +99,7 @@ export default function Tools() {
     setSearch('')
     setCategory('')
     setFilter('All')
-    replaceSelection()
+    replaceSearch({})
   }
 
   return (
@@ -147,7 +139,7 @@ export default function Tools() {
             className="h-auto max-w-full wrap-anywhere whitespace-normal"
             onClick={() => {
               setAgent('')
-              replaceSelection(selected)
+              replaceSearch({ id: selected })
             }}
           >
             Clear agent · {inspectedAgent?.name ?? 'Unknown'}
@@ -224,7 +216,7 @@ export default function Tools() {
                       )}
                       onClick={() => {
                         setSelected(tool.id)
-                        replaceSelection(tool.id, agent)
+                        replaceSearch({ id: tool.id, agent })
                         if (window.matchMedia('(max-width: 63.99rem)').matches)
                           document.getElementById('tool-detail')?.scrollIntoView({ block: 'start' })
                       }}
@@ -276,7 +268,7 @@ export default function Tools() {
                   // Keep this result visible even when the check changes its status.
                   if (filter === 'Needs a check' || filter === 'Check issues') setFilter('All')
                   setSelected(id)
-                  replaceSelection(id, agent)
+                  replaceSearch({ id, agent })
                   check.mutate(id)
                 }}
               />
