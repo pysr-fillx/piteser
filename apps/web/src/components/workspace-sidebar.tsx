@@ -3,6 +3,7 @@ import { Link } from '@tanstack/react-router'
 import {
   ChevronRight,
   CircleHelp,
+  ListChecks,
   Inbox,
   Layers,
   Moon,
@@ -61,7 +62,7 @@ export function WorkspaceSidebar({
   active,
   onHelp,
 }: {
-  active: View | 'personal' | 'providers' | Section
+  active: View | 'personal' | 'work' | 'providers' | Section
   onHelp: () => void
 }) {
   const { state, toggleSidebar, setOpenMobile } = useSidebar()
@@ -88,7 +89,9 @@ export function WorkspaceSidebar({
             <SidebarMenuItem>
               <SidebarMenuButton
                 tooltip="Ingestion"
-                isActive={!expanded && active !== 'providers' && !isSection(active)}
+                isActive={
+                  !expanded && active !== 'work' && active !== 'providers' && !isSection(active)
+                }
                 aria-expanded={expanded}
                 aria-controls={expanded ? 'ingestion-sources' : undefined}
                 onClick={() => {
@@ -129,6 +132,23 @@ export function WorkspaceSidebar({
                   ))}
                 </SidebarMenuSub>
               )}
+            </SidebarMenuItem>
+            <SidebarMenuItem>
+              <SidebarMenuButton
+                tooltip="Work"
+                isActive={active === 'work'}
+                render={
+                  <Link
+                    to="/work"
+                    search={{}}
+                    aria-current={active === 'work' ? 'page' : undefined}
+                  />
+                }
+                onClick={() => setOpenMobile(false)}
+              >
+                <ListChecks size={16} />
+                <span>Work</span>
+              </SidebarMenuButton>
             </SidebarMenuItem>
             {section.options.map((tab) => {
               const { title, icon: Icon } = sections[tab]

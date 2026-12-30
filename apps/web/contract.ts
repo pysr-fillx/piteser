@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { textStyles } from '@piteser/core'
+import { sources, textStyles } from '@piteser/core'
 import {
   awsDetails,
   awsKind,
@@ -35,7 +35,7 @@ export function isPhoto(type?: string, name?: string) {
   if (type && type.toLowerCase() !== 'application/octet-stream') return /^image\//i.test(type)
   return /\.(avif|bmp|gif|heic|heif|jpe?g|png|tiff?|webp)$/i.test(name ?? '')
 }
-export const source = z.enum(['slack', 'telegram', 'github', 'aws', 'timer', 'manual'])
+export const source = z.enum(sources)
 export type Source = z.infer<typeof source>
 // All is a read-only view. Stored events must still identify a real source.
 export const view = z.enum(['all', ...source.options])

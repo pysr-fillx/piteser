@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import type { InboxEntry } from '@piteser/telegram/personal'
+import { EventWork } from '../work/forms.tsx'
 import {
   AtSign,
   Check,
@@ -438,6 +439,7 @@ export function Detail({
         </>
       )}
       {github && <GitHubDetails row={message} sample={!!sample} />}
+      <EventWork message={message} sample={sample} onClose={onClose} />
       <h3>Ingestion details</h3>
       <dl>
         {fields.map(([label, value]) => (

@@ -50,6 +50,20 @@ For access from other devices, set `PITESER_PAIRED_WEB=on`, `PITESER_PUBLIC_ORIG
 
 Run `npm run pair` on the host with the same configuration. Enter the one-time code on the device within five minutes. A new code replaces the previous code. Each device stays paired for up to 30 days or until you choose **Sign out**. The [macOS supervisor](ops/README.md) uses a separate private environment file.
 
+## Work and requests
+
+A **request** captures what someone asked for. **Work** tracks one outcome and how to verify it. A request can exist on its own, or belong to one Work item at a time. Several requests can share an outcome, including requests from the same message.
+
+Open **Work → All requests** in the secondary sidebar, or [go straight to Requests](http://127.0.0.1:4173/work?view=requests). On a phone, tap the current view name to switch views and filter by status.
+
+- Choose **New request** on a recorded event in **Ingestion**. Describe the ask and optionally record the expected response. The original event identifies the requester. Starting from the dashboard instead records a manual event.
+- Standalone requests start **Proposed** and **Unassigned**. Accept or decline a proposal, mark an accepted request fulfilled, or withdraw an open request. To correct a decision, return a declined or withdrawn request to Proposed, or a fulfilled request to Accepted.
+- Use **Assign to work** to group a request with an existing outcome or **Create work** to start an outcome from it. Move or unassign the request later. Its ID, status and original event stay the same. Expand any entry in **Request history** to see the details at that point.
+- From an event, **Create work** and **Link to work → Request** create a new accepted request directly. Use **Context** or **Evidence** to link an event without adding a request. Unlinking that source leaves its requests intact.
+- Completing work requires a result and evidence. Cancelling it requires a reason. Reopen either kind of closed item to revise the outcome. **Follow-up** lists closed items with accepted requests still pending. Closing work leaves request statuses unchanged.
+
+These actions never send replies, start agents or modify automations. Run `npm run demo:web` to try the [sample Requests dashboard](http://127.0.0.1:4174/work?view=requests). Accept R-12, assign it to the onboarding review, mark it fulfilled, then move it to another item and inspect its history.
+
 ## Providers
 
 Open [Providers](http://127.0.0.1:4173/providers) at the bottom of the sidebar. Choose Codex or pool.eopay.xyz in the secondary sidebar to see its status and setup instructions. Use the up and down arrow keys to move between providers. The URL keeps your selection when you refresh the page. The [provider icons](https://github.com/lobehub/lobe-icons) are bundled locally.
@@ -175,6 +189,8 @@ Implement the [connector interface](packages/core/src/index.ts) and register the
 The default file is `~/.local/share/piteser/ingest/events.sqlite`. Set `PITESER_DATA_DIR` to choose a private directory. The journal is separate from any legacy `piteser.sqlite`. Device pairing defaults to `pairing.sqlite` in the same directory. To retain paired devices during an upgrade, set `PITESER_PAIRING_DB` to the absolute path of the previous database. Only the pairing and sessions tables are used. Old tasks and messages stay in the old database.
 
 The listener adds a nullable activity metadata column and a separate checkpoints table to existing journals on startup. The [events table](apps/bot/src/store.ts) records source, account, provider event ID, message and thread IDs, sender, original text, attachment metadata and timestamps in Unix milliseconds. `seq` is local insertion order. Pending timers live in the same database. Recording a timer event and removing it from the queue share one transaction. Treat the database and its journals as private message data. Rows are retained until you remove them. Use SQLite-aware backups.
+
+The first Work or Request write adds five tables for [work, sources and work history](apps/bot/src/work.ts) and [requests and request history](apps/bot/src/requests.ts) in the same journal. Each request references its receipt by source, account and provider event ID. Moving a request updates it and both Work histories in a single transaction. Retrying an identical command ID returns its original ID. A stale edit requires a refresh. Older linked requests retain their IDs and recorded status changes during upgrade. Previously unlinked requests appear under Unassigned.
 
 For each accepted Slack or Telegram delivery, `events.raw` stores the Slack event callback or individual Telegram update as JSON. Slack token fields, response URLs and private file URLs are omitted. This JSON can include profiles, blocks, attachment details and other fields beyond those shown in the app. The web API, logs and reply prompts exclude `raw`. Retries preserve the first stored payload.
 

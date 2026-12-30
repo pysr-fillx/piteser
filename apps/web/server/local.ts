@@ -1,10 +1,10 @@
 import { EventStore } from '../../bot/src/store.ts'
 import { hasTimers, readJournal } from './read.ts'
 
-export function writeJournal(directory: string, apply: (store: EventStore) => void) {
+export function writeJournal<T>(directory: string, apply: (store: EventStore) => T) {
   const store = new EventStore(directory)
   try {
-    apply(store)
+    return apply(store)
   } finally {
     store.close()
   }
