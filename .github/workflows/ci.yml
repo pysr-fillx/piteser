@@ -35,10 +35,10 @@ jobs:
         env:
           NODE_COMPILE_CACHE: ${{ runner.temp }}/node-compile-cache
       - run: npm run build
-      - name: Test CLI with production dependencies only
+      - name: Test the CLI and both built UIs with only the bot's runtime dependencies
         if: matrix.node == 24
         run: |
-          npm ci --omit=dev --prefer-offline --ignore-scripts --no-audit --no-fund
+          npm ci --workspace=@piteser/bot --omit=dev --prefer-offline --ignore-scripts --no-audit --no-fund
           node --test integration/cli.ts e2e/combined.ts
       - name: Check production dependencies
         if: matrix.node == 24
