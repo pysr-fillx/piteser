@@ -7,14 +7,20 @@
     ".": "./src/index.ts",
     "./tools": "./src/tools.ts",
     "./errors": "./src/errors.ts",
+    "./cli": "./server/cli.ts",
     "./deadlines": "./server/deadlines.ts",
     "./authorization": "./src/authorization.ts",
     "./executor": "./server/executor.ts",
     "./audit": "./server/audit.ts",
     "./runner": "./server/runner.ts",
-    "./chat": "./server/chat.ts"
+    "./chat": "./server/chat.ts",
+    "./aws": "./src/aws.ts",
+    "./github": "./src/github.ts"
   },
   "scripts": {
     "typecheck": "tsrs --noEmit"
+  },
+  "dependencies": {
+    "zod": "4.6.7"
   }
 }

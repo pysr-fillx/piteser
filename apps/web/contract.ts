@@ -1,5 +1,14 @@
 import { z } from 'zod'
 import { textStyles } from '@piteser/core'
+import {
+  awsDetails,
+  awsKind,
+  awsProfile,
+  awsProgress,
+  awsScope,
+  awsStreams,
+} from '@piteser/core/aws'
+import { githubDetails, githubKind, repositoryName } from '@piteser/core/github'
 
 export const periods = {
   '1h': { label: 'Last hour', minutes: 60 },
@@ -8,7 +17,16 @@ export const periods = {
   '30d': { label: 'Last 30 days', minutes: 43200 },
 } as const
 export const period = z.enum(['1h', '24h', '7d', '30d'])
-export const filter = z.enum(['all', 'dm', 'mention', 'files', 'timer', 'manual'])
+export const filter = z.enum([
+  'all',
+  'dm',
+  'mention',
+  'files',
+  'timer',
+  'manual',
+  ...githubKind.options,
+  ...awsKind.options,
+])
 export const grouping = z.enum(['day', 'content', 'conversation'])
 export type Grouping = z.infer<typeof grouping>
 export const contentType = z.enum(['all', 'messages', 'photos', 'documents'])
@@ -17,7 +35,7 @@ export function isPhoto(type?: string, name?: string) {
   if (type && type.toLowerCase() !== 'application/octet-stream') return /^image\//i.test(type)
   return /\.(avif|bmp|gif|heic|heif|jpe?g|png|tiff?|webp)$/i.test(name ?? '')
 }
-export const source = z.enum(['slack', 'telegram', 'timer', 'manual'])
+export const source = z.enum(['slack', 'telegram', 'github', 'aws', 'timer', 'manual'])
 export type Source = z.infer<typeof source>
 // All is a read-only view. Stored events must still identify a real source.
 export const view = z.enum(['all', ...source.options])
@@ -26,6 +44,8 @@ export const viewNames = {
   all: 'All',
   slack: 'Slack',
   telegram: 'Telegram',
+  github: 'GitHub',
+  aws: 'AWS',
   timer: 'Timer',
   manual: 'Manual',
 } as const
@@ -46,6 +66,8 @@ export const scheduled = z.object({ ...entry, dueAt: z.int().nonnegative() })
 export const request = z
   .object({
     source: view,
+    repo: repositoryName.optional(),
+    target: awsScope.optional(),
     range: period.optional(),
     kind: filter.default('all'),
     q: z.string().max(200).default(''),
@@ -60,6 +82,12 @@ export const request = z
   })
   .refine(
     (p) =>
+      (!p.target || p.source === 'aws') &&
+      (!p.repo || p.source === 'github') &&
+      (p.kind === 'all' ||
+        p.source === 'all' ||
+        ((p.source === 'github') === githubKind.safeParse(p.kind).success &&
+          (p.source === 'aws') === awsKind.safeParse(p.kind).success)) &&
       (!p.group || p.source === 'slack' || p.source === 'telegram') &&
       (!p.content || p.group === 'content') &&
       (!p.room || p.group !== undefined) &&
@@ -87,7 +115,9 @@ const entity = z.object({
 export const receipt = z.object({
   source,
   seq: z.int().positive(),
-  kind: z.enum(['dm', 'mention', 'timer', 'manual']),
+  kind: z.enum(['dm', 'mention', 'timer', 'manual', ...githubKind.options, ...awsKind.options]),
+  aws: awsDetails.optional(),
+  github: githubDetails.optional(),
   eventId: z.string(),
   accountId: z.string(),
   channelId: z.string(),
@@ -105,11 +135,18 @@ export const receipt = z.object({
   replyCount: count.optional(),
 })
 export type Receipt = z.infer<typeof receipt>
+export const awsFeed = awsProgress.omit({ at: true }).extend({
+  target: awsScope,
+  profile: awsProfile,
+  stream: z.enum(Object.keys(awsStreams) as (keyof typeof awsStreams)[]),
+})
 export const snapshot = z.object({
   sample: z.record(z.string(), z.string()).nullable(),
   ready: z.boolean(),
   now: count,
   messages: z.array(receipt),
+  repositories: z.array(repositoryName).optional(),
+  awsFeeds: z.array(awsFeed).optional(),
   totals: z.record(contentType, count).optional(),
   timers: z.array(scheduled),
   next: z.int().positive().nullable(),

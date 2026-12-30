@@ -2,6 +2,8 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 import type { Connector } from '@piteser/core'
 import { SetupError } from '@piteser/core/errors'
+import { checkAws, createAwsConnector, readAwsSettings } from '@piteser/aws'
+import { checkGitHub, createGitHubConnector, readGitHubSettings } from '@piteser/github'
 import { checkInstallation, readSettings } from '@piteser/slack/installation'
 import { checkTelegram, createTelegramConnector, readTelegramSettings } from '@piteser/telegram'
 
@@ -57,13 +59,15 @@ try {
   const personal = env.PITESER_TDLIB === '1'
   if (personal && env.PITESER_PAIRED_WEB !== 'on')
     throw new SetupError('Telegram Personal requires the paired HTTPS workspace.')
+  const aws = readAwsSettings(env)
+  const github = readGitHubSettings(env)
   const telegram = readTelegramSettings(env)
   const hasSlack =
     ['SLACK_TEAM_ID', 'SLACK_APP_ID', 'SLACK_APP_TOKEN', 'SLACK_BOT_TOKEN', 'SLACK_OWNER_ID'].some(
       (key) => env[key]?.trim(),
     ) || env.PITESER_SLACK_REPLIES?.trim() === 'on'
-  if (!hasSlack && !telegram && !personal)
-    throw new SetupError('Configure Slack or Telegram in .env.')
+  if (!hasSlack && !telegram && !personal && !github && !aws)
+    throw new SetupError('Configure Slack, Telegram, GitHub or AWS in .env.')
   const slack = hasSlack ? readSettings(env) : undefined
   const directory = env.PITESER_DATA_DIR?.trim() || join(homedir(), '.local/share/piteser/ingest')
   const investigateOwner = await ownerInvestigation(directory, slack)
@@ -99,6 +103,29 @@ try {
           '). Sign-in is checked separately in the paired app.',
       )
     }
+    if (github) {
+      const count = await checkGitHub(github)
+      console.log('GitHub CLI verified access to ' + count + ' configured repositories.')
+    }
+    if (aws) {
+      const { profiles, pairs, unavailable } = await checkAws(aws)
+      const coverage =
+        profiles === 1
+          ? '1 profile covering ' + pairs + (pairs === 1 ? ' region' : ' regions')
+          : profiles + ' profiles covering ' + pairs + ' profile and region pairs'
+      console.log(
+        'AWS CLI profile identities verified for ' +
+          coverage +
+          '. Activity permissions are checked independently while polling.',
+      )
+      if (unavailable)
+        console.warn(
+          'AWS discovery could not verify ' +
+            unavailable +
+            (unavailable === 1 ? ' selection.' : ' selections.') +
+            ' Check sign-ins and region access. The listener retries each cycle.',
+        )
+    }
     console.log('No message sent. Start the listener to receive events.')
   } else {
     const { startListener } = await import('./listener.ts')
@@ -108,6 +135,8 @@ try {
       connectors.push(createSlackConnector(slack, { investigateOwner }))
     }
     if (telegram) connectors.push(createTelegramConnector(telegram))
+    if (github) connectors.push(createGitHubConnector(github))
+    if (aws) connectors.push(createAwsConnector(aws))
     await startListener(directory, connectors, startWeb)
   }
 } catch (error) {

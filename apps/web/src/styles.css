@@ -503,6 +503,8 @@ footer span {
 }
 .popover {
   min-width: 175px;
+  max-height: var(--available-height, 80dvh);
+  overflow-y: auto;
   border-radius: 11px;
   font-size: 13px;
   padding: 5px;

@@ -81,7 +81,7 @@ export async function checkTelegram(settings: TelegramSettings) {
 export function createTelegramConnector(
   settings: TelegramSettings,
   { fetchImpl = globalThis.fetch, report = console.error }: Options = {},
-): Connector {
+) {
   const controller = new AbortController()
   const { signal } = controller
   const api = client(settings, fetchImpl, signal)
@@ -132,5 +132,5 @@ export function createTelegramConnector(
       await startup?.catch(() => {})
       await polling
     },
-  }
+  } satisfies Connector
 }

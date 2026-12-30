@@ -1,3 +1,5 @@
+import type { AwsDetails, AwsKind } from './aws.ts'
+import type { GitHubDetails, GitHubKind } from './github.ts'
 export { SetupError } from './errors.ts'
 
 // The web app and downstream consumers use these normalized file fields.
@@ -23,7 +25,7 @@ export function attachment(
   }
 }
 
-export type Source = 'slack' | 'telegram' | 'timer' | 'manual'
+export type Source = 'slack' | 'telegram' | 'github' | 'aws' | 'timer' | 'manual'
 
 // Display metadata never participates in routing or authorization.
 export type Profile = Readonly<{
@@ -69,7 +71,9 @@ export type InboundEvent = Readonly<{
   raw?: Readonly<Record<string, unknown>>
   accountId: string
   eventId: string
-  kind: 'dm' | 'mention' | 'timer' | 'manual'
+  kind: 'dm' | 'mention' | 'timer' | 'manual' | GitHubKind | AwsKind
+  aws?: AwsDetails | undefined
+  github?: GitHubDetails | undefined
   channelId: string
   threadId: string
   messageId: string
@@ -106,8 +110,15 @@ export function createIngestor(append: Append) {
   }
 }
 
+// Each connector gets its own namespace. Advance the stream after ingest
+// has returned for all its deliveries, including all pages.
+export interface Checkpoints {
+  read(account: string, channel: string, stream: string): unknown
+  write(account: string, channel: string, stream: string, value: unknown): void
+}
+
 export interface Connector {
   readonly source: Source
-  start(ingest: Ingest): Promise<void>
+  start(ingest: Ingest, checkpoints: Checkpoints): Promise<void>
   stop(): Promise<void>
 }

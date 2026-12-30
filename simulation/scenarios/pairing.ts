@@ -54,7 +54,16 @@ export default scenario('pairing', async (sim) => {
       ).status,
       403,
     )
-    for (const path of ['all', 'slack', 'timer', 'telegram', 'manual', 'providers']) {
+    for (const path of [
+      'all',
+      'slack',
+      'timer',
+      'telegram',
+      'github',
+      'aws',
+      'manual',
+      'providers',
+    ]) {
       assert.equal((await request(path)).status, 401)
     }
     assert.equal(launches, 0)

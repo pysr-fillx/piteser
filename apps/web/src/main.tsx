@@ -11,7 +11,9 @@ import {
   useNavigate,
 } from '@tanstack/react-router'
 import {
+  BookMarked,
   CalendarDays,
+  Cloud,
   ChevronDown,
   Database,
   ListFilter,
@@ -21,6 +23,8 @@ import {
   X,
 } from 'lucide-react'
 import { z } from 'zod'
+import { awsScope } from '@piteser/core/aws'
+import { repositoryName } from '@piteser/core/github'
 import {
   contentType,
   filter,
@@ -51,11 +55,16 @@ import { isSection, section, type Section } from './sections.ts'
 import { agent } from '../agents.ts'
 import { Operations } from './components/operations.tsx'
 import { TelegramPersonal } from './personal/workspace.tsx'
+import { ActivitySidebar } from './components/activity.tsx'
+import { awsFilters, AwsCoverage } from './components/aws.tsx'
+import { githubFilters } from './components/github.tsx'
 import './styles.css'
 import './messages.css'
 
 const searchSchema = z.object({
   source: view.optional().catch(undefined),
+  target: awsScope.optional().catch(undefined),
+  repo: repositoryName.optional().catch(undefined),
   range: period.optional().catch(undefined),
   kind: filter.optional().catch(undefined),
   group: grouping.optional().catch(undefined),
@@ -123,9 +132,13 @@ const filters = {
     files,
     { value: 'timer', label: 'Timer events' },
     { value: 'manual', label: 'Manual events' },
+    ...githubFilters,
+    ...awsFilters,
   ],
   slack: [allMessages, ...messageKinds, files],
   telegram: [allMessages, files],
+  aws: [{ value: 'all', label: 'All activity' }, ...awsFilters],
+  github: [{ value: 'all', label: 'Timeline' }, ...githubFilters],
   timer: [],
   manual: [],
 } as const
@@ -162,7 +175,9 @@ function Workspace({ active }: { active: View | 'personal' | 'providers' | Secti
           <div className="prose">
             <p>
               Slack shows owner direct messages and app mentions. Telegram shows private bot
-              messages from the owner. Set up the relevant connection in <code>.env</code>, run{' '}
+              messages from the owner. GitHub polls repositories and organizations using the
+              signed-in gh CLI. AWS reads activity for configured profiles and regions using the AWS
+              CLI. Set up the relevant connection in <code>.env</code>, run{' '}
               <code>npm run doctor</code> and start the listener with <code>npm start</code>.
             </p>
             <p>
@@ -189,17 +204,23 @@ function SourceFeed({ active, onHelp }: { active: View; onHelp: () => void }) {
   const navigate = useNavigate()
   const { isMobile } = useSidebar()
   const messagesOnly = active === 'slack' || active === 'telegram'
-  const secondary = (messagesOnly || active === 'timer') && !isMobile
+  const github = active === 'github'
+  const aws = active === 'aws'
+  const secondary = (messagesOnly || github || aws || active === 'timer') && !isMobile
   const [picker, setPicker] = useState(false)
   const [scope, setScope] = useState<Receipt | null>(null)
   const [initialRoom, setInitialRoom] = useState<Receipt | null>(null)
   const [timerSelection, setTimerSelection] = useState<TimerSelection>({ view: 'all' })
   const {
     range,
+    repo: requestedRepo,
+    target: requestedTarget,
     kind: requested,
     group: requestedGroup,
     content: requestedContent,
   } = messages.useSearch()
+  const target = aws ? requestedTarget : undefined
+  const repo = github ? requestedRepo : undefined
   const local = active === 'manual' || active === 'timer'
   const choices = filters[active]
   const kind = choices.find((choice) => choice.value === requested)?.value ?? 'all'
@@ -216,6 +237,8 @@ function SourceFeed({ active, onHelp }: { active: View; onHelp: () => void }) {
   }, [text])
   const params = {
     source: active,
+    repo,
+    target,
     range,
     kind,
     q: query,
@@ -252,6 +275,8 @@ function SourceFeed({ active, onHelp }: { active: View; onHelp: () => void }) {
       to: '/',
       search: {
         source: active,
+        repo,
+        target,
         group,
         content: content === 'all' ? undefined : content,
         range,
@@ -285,6 +310,19 @@ function SourceFeed({ active, onHelp }: { active: View; onHelp: () => void }) {
         if (!room && group === 'conversation') change({ group: 'day' })
       }}
     />
+  ) : github || aws ? (
+    <ActivitySidebar
+      title={aws ? 'Accounts & regions' : 'Repositories'}
+      label={aws ? 'AWS accounts and regions' : 'GitHub repositories'}
+      all={aws ? 'All accounts' : 'All repositories'}
+      icon={aws ? Cloud : BookMarked}
+      choices={aws ? [...new Set(data?.awsFeeds?.map((feed) => feed.target))] : data?.repositories}
+      selected={repo ?? target}
+      onChoose={(name) => {
+        change(aws ? { target: name } : { repo: name })
+        setPicker(false)
+      }}
+    />
   ) : active === 'timer' ? (
     <TimerSidebar
       timers={data?.timers}
@@ -295,12 +333,15 @@ function SourceFeed({ active, onHelp }: { active: View; onHelp: () => void }) {
       }}
     />
   ) : null
-  const pickerLabel =
-    active === 'timer'
-      ? (focusedTimer?.text ?? timerViews[timerView].label)
-      : scope
-        ? roomName(scope, sample)
-        : 'All ' + title
+  const pickerLabel = aws
+    ? (target ?? 'All accounts')
+    : github
+      ? (repo ?? 'All repositories')
+      : active === 'timer'
+        ? (focusedTimer?.text ?? timerViews[timerView].label)
+        : scope
+          ? roomName(scope, sample)
+          : 'All ' + title
   const heading =
     active === 'timer' && timerView !== 'all'
       ? focusedTimer
@@ -308,13 +349,23 @@ function SourceFeed({ active, onHelp }: { active: View; onHelp: () => void }) {
         : timerViews[timerView].label + ' timers'
       : secondary && group !== 'conversation' && scope
         ? roomName(scope, sample)
-        : title
+        : isMobile
+          ? title
+          : (repo ?? target ?? title)
   return (
     <div className={secondary ? 'source-layout' : undefined}>
       {secondary && sidebar}
       {isMobile && picker && (
         <Panel
-          title={active === 'timer' ? 'Timers' : title + ' conversations'}
+          title={
+            aws
+              ? 'Accounts & regions'
+              : github
+                ? 'Repositories'
+                : active === 'timer'
+                  ? 'Timers'
+                  : title + ' conversations'
+          }
           onClose={() => setPicker(false)}
         >
           {sidebar}
@@ -413,13 +464,17 @@ function SourceFeed({ active, onHelp }: { active: View; onHelp: () => void }) {
                       maxLength={200}
                       aria-label={messagesOnly ? 'Search messages' : 'Search events'}
                       placeholder={
-                        local
-                          ? 'Search events'
-                          : chat
-                            ? 'Search this conversation'
-                            : messagesOnly
-                              ? 'Search messages, IDs or files'
-                              : 'Search events, IDs or files'
+                        aws
+                          ? 'Search AWS activity'
+                          : github
+                            ? 'Search GitHub activity'
+                            : local
+                              ? 'Search events'
+                              : chat
+                                ? 'Search this conversation'
+                                : messagesOnly
+                                  ? 'Search messages, IDs or files'
+                                  : 'Search events, IDs or files'
                       }
                       onChange={(e) => setText(e.target.value)}
                     />
@@ -436,7 +491,15 @@ function SourceFeed({ active, onHelp }: { active: View; onHelp: () => void }) {
                   </label>
                   {choices.length > 0 && (
                     <Choice<z.infer<typeof filter>>
-                      label={messagesOnly ? 'Message type' : 'Event type'}
+                      label={
+                        aws
+                          ? 'AWS view'
+                          : github
+                            ? 'GitHub view'
+                            : messagesOnly
+                              ? 'Message type'
+                              : 'Event type'
+                      }
                       value={kind}
                       choices={choices}
                       icon={<ListFilter size={15} />}
@@ -452,6 +515,7 @@ function SourceFeed({ active, onHelp }: { active: View; onHelp: () => void }) {
                   />
                 </div>
               </div>
+              {aws && data && <AwsCoverage data={data} target={target} />}
               <div className="messages-panel">
                 {content && (
                   <ContentPicker
@@ -460,7 +524,7 @@ function SourceFeed({ active, onHelp }: { active: View; onHelp: () => void }) {
                     onChange={(next) => change({ content: next === 'all' ? undefined : next })}
                   />
                 )}
-                {messagesOnly && data && !data.ready && !feed.isError ? (
+                {(messagesOnly || github || aws) && data && !data.ready && !feed.isError ? (
                   <div className="empty-list">
                     <span className="empty-icon">
                       <Database size={23} />

@@ -1,4 +1,6 @@
 import { createIngestor } from '@piteser/core'
+import { awsStreams, type AwsDetails, type AwsKind } from '@piteser/core/aws'
+import type { GitHubDetails, GitHubKind } from '@piteser/core/github'
 import { receiver } from '@piteser/slack'
 import { normalize as telegram } from '@piteser/telegram'
 import { EventStore } from '../apps/bot/src/store.ts'
@@ -120,6 +122,113 @@ const localEvents = [
   ['timer', 2880, 'Collect weekly support themes'],
 ] as const
 
+const sha = 'a731fe89cb8f2862b592644c45d8d4bd28bc7890'
+const activity: [number, string, GitHubKind, string, string, GitHubDetails][] = [
+  [
+    6,
+    'web',
+    'deployment',
+    'ship[bot]',
+    'Production rollout completed',
+    { action: 'success', environment: 'production', ref: 'main', sha },
+  ],
+  [9, 'web', 'release', 'maya', 'Faster project search', { action: 'published', ref: 'v2.8.0' }],
+  [
+    10,
+    'web',
+    'workflow',
+    'noah',
+    'Build and test',
+    { action: 'success', ref: 'main', sha, attempt: 1 },
+  ],
+  [
+    12,
+    'web',
+    'pull_request',
+    'noah',
+    'Keep search filters across page reloads\n\nRestores the active project and search terms on refresh.',
+    { action: 'merged', number: 42, ref: 'save-filters', base: 'main', labels: ['search'], sha },
+  ],
+  [
+    15,
+    'web',
+    'review',
+    'maya',
+    'Verified on desktop and mobile.',
+    { action: 'approved', number: 42, sha },
+  ],
+  [
+    24,
+    'services',
+    'issue',
+    'june',
+    'Retry interrupted imports',
+    { action: 'opened', number: 17, assignees: ['sam'], labels: ['reliability'] },
+  ],
+  [
+    37,
+    'web',
+    'commit',
+    'noah',
+    'Persist the project filter in the URL',
+    { action: 'committed', ref: 'save-filters', sha },
+  ],
+  [
+    48,
+    'services',
+    'comment',
+    'sam',
+    'The import worker can resume from the last batch.',
+    { action: 'commented', number: 16 },
+  ],
+  [
+    126,
+    'services',
+    'workflow',
+    'sam',
+    'Integration tests',
+    { action: 'failure', ref: 'retry-imports', attempt: 1 },
+  ],
+  [180, 'web', 'branch', 'GitHub', 'save-filters', { action: 'created', ref: 'save-filters', sha }],
+  [1490, 'web', 'tag', 'GitHub', 'v2.7.0', { action: 'created', ref: 'v2.7.0' }],
+]
+
+const cloud: [number, AwsKind, string, string, AwsDetails][] = [
+  [
+    12,
+    'aws_session',
+    'Morgan',
+    'StartSession',
+    { service: 'ssm.amazonaws.com', action: 'StartSession', resources: ['i-demo-worker'] },
+  ],
+  [
+    15,
+    'aws_ecs',
+    'ecs.amazonaws.com',
+    'Service api reached a steady state',
+    { service: 'ecs.amazonaws.com', action: 'Service event', resources: ['demo', 'api'] },
+  ],
+  [
+    22,
+    'aws_alarm',
+    'cloudwatch.amazonaws.com',
+    'Worker queue depth',
+    {
+      service: 'cloudwatch.amazonaws.com',
+      action: 'StateUpdate',
+      status: 'ALARM',
+      resources: ['Worker queue depth'],
+    },
+  ],
+  [
+    32,
+    'aws_api',
+    'Release bot',
+    'UpdateService',
+    { service: 'ecs.amazonaws.com', action: 'UpdateService', readOnly: false, resources: ['api'] },
+  ],
+]
+
 // Synthetic receipts use the real routers and writer in a temporary directory.
 // Timestamps are supplied by the scenario so identical inputs yield identical rows.
 export async function seedJournal(directory: string, now: number) {
@@ -130,6 +239,51 @@ export async function seedJournal(directory: string, now: number) {
     throw new Error('Sample delivery failed')
   })
   try {
+    const accountId = '123456789012'
+    const channelId = 'us-east-1'
+    for (const stream of Object.keys(awsStreams)) {
+      store.checkpoints('aws').write(accountId, channelId, 'demo/' + stream, {
+        at: now - 60_000,
+        checked: now - 60_000,
+        status: stream === 'insight' ? 'denied' : 'ok',
+      })
+    }
+    for (const [minutes, kind, senderId, text, aws] of cloud) {
+      received = now - minutes * 60_000
+      sink.ingest({
+        source: 'aws',
+        accountId,
+        channelId,
+        kind,
+        senderId,
+        text,
+        aws,
+        eventId: 'sample-' + minutes,
+        messageId: String(minutes),
+        threadId: aws.service,
+        senderKind: 'system',
+        occurredAt: received,
+        attachments: [],
+      })
+    }
+    for (const [minutes, repo, kind, senderId, text, github] of activity) {
+      received = now - minutes * 60_000
+      sink.ingest({
+        source: 'github',
+        accountId: 'github.com',
+        channelId: 'studio/' + repo,
+        kind,
+        eventId: 'sample-' + minutes,
+        messageId: String(minutes),
+        threadId: github.number ? '#' + github.number : kind + ':' + minutes,
+        senderId,
+        senderKind: senderId === 'GitHub' ? 'system' : senderId.endsWith('[bot]') ? 'bot' : 'human',
+        occurredAt: received,
+        text,
+        github,
+        attachments: [],
+      })
+    }
     for (const [index, [source, minutes, text]] of localEvents.entries()) {
       received = now - minutes * 60_000
       store.appendLocal(source, 'sample-' + source + '-' + index, text)
