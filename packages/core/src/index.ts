@@ -1,56 +1,71 @@
-import { z } from 'zod'
-import { slackCommand } from './mentions.ts'
-import { inboxCommand } from './inbox.ts'
-import { discussionCommand } from './board.ts'
-import { workflowCommand } from './workflows.ts'
-import { scheduleCommand } from './schedules.ts'
-import { agentCommand, id } from './contracts.ts'
-import { resultSeen } from './continuity.ts'
-import { followUpCommand } from './follow-up.ts'
+export { SetupError } from './errors.ts'
 
-// Only command text is needed here. Adapters own credentials and delivery.
-export function onMessage({ text }: { readonly text: string }): string | null {
-  switch (text.toLowerCase()) {
-    case 'ping':
-      return 'Pong! Slack is connected.'
-    case 'help':
-      return 'Send ping to test the Slack connection.'
-    default:
-      return null
+// Connectors project provider payloads onto this allowlist. An event never
+// carries an API token, download URL, raw envelope or executable command.
+export type Attachment = Readonly<{
+  ref: string
+  name?: string
+  type?: string
+  size?: number
+}>
+
+// A provider may supply only a reference. Omit unknown metadata, preserving zero bytes.
+export function attachment(
+  ref: string,
+  name?: string | null,
+  type?: string,
+  size?: number,
+): Attachment {
+  return {
+    ref,
+    ...(name && { name }),
+    ...(type && { type }),
+    ...(size !== undefined && { size }),
   }
 }
 
-export * from './contracts.ts'
-export * from './continuity.ts'
-export * from './follow-up.ts'
-export * from './attachments.ts'
-export * from './file-info.ts'
-export * from './board.ts'
-export * from './board-evidence.ts'
-export * from './patch-notes.ts'
-export * from './workflows.ts'
-export * from './schedules.ts'
-export * from './notifications.ts'
-export * from './mentions.ts'
-export * from './inbox.ts'
-export * from './timeline.ts'
-export * from './task-graph.ts'
-export * from './slack-verification.ts'
-export { SetupError } from './errors.ts'
-export { EventBus } from './events.ts'
-export { writingStats } from './writing.ts'
+export type Source = 'slack' | 'telegram'
 
-export const command = z.discriminatedUnion('type', [
-  resultSeen,
-  ...followUpCommand.options,
-  ...agentCommand.options,
-  ...discussionCommand.options,
-  ...workflowCommand.options,
-  ...scheduleCommand.options,
-  ...slackCommand.options,
-  ...inboxCommand.options,
-])
-export const request = z.object({ requestId: id, command })
-export type Command = z.infer<typeof command>
-export * from './specialists.ts'
-export * from './projects.ts'
+export type InboundEvent = Readonly<{
+  source: Source
+  accountId: string
+  eventId: string
+  kind: 'dm' | 'mention'
+  channelId: string
+  threadId: string
+  messageId: string
+  senderId: string
+  senderKind: 'owner' | 'human' | 'bot'
+  occurredAt: number | null
+  text: string
+  attachments: readonly Attachment[]
+}>
+
+export type Append = (event: InboundEvent) => 'stored' | 'duplicate'
+type Rejection = 'ignored' | 'invalid'
+export type Delivery = InboundEvent | Rejection
+export type Outcome = ReturnType<Append> | Rejection
+export type Ingest = (delivery: Delivery) => Outcome
+
+// A failed write must reach the transport before it confirms delivery. Count
+// only completed decisions and keep message content out of diagnostics.
+export function createIngestor(append: Append) {
+  const counts: Record<Outcome, number> = { stored: 0, duplicate: 0, ignored: 0, invalid: 0 }
+  const ingest: Ingest = (delivery) => {
+    const outcome = typeof delivery === 'string' ? delivery : append(delivery)
+    counts[outcome]++
+    return outcome
+  }
+  return {
+    ingest,
+    get counts() {
+      return { ...counts }
+    },
+  }
+}
+
+export interface Connector {
+  readonly source: Source
+  start(ingest: Ingest): Promise<void>
+  stop(): Promise<void>
+}

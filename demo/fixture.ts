@@ -14,7 +14,14 @@ export const env = {
   SLACK_BOT_TOKEN: settings.botToken,
 }
 export const auth = { ok: true, user_id: 'UBOT', bot_id: 'BBOT', team_id: 'TTEST' }
-export const identity = { teamId: 'TTEST', ownerId: 'UOWNER', appId: 'ATEST', botUserId: 'UBOT' }
+export const identity = {
+  appVerified: false,
+  botId: 'BBOT',
+  teamId: 'TTEST',
+  ownerId: 'UOWNER',
+  appId: 'ATEST',
+  botUserId: 'UBOT',
+}
 export function message(
   event: Record<string, unknown> & { thread_ts?: string } = {},
   overrides: Record<string, unknown> = {},

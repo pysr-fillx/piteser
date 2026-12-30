@@ -106,13 +106,12 @@ export default scenario('release', async (sim) => {
   assert.equal(live, tip)
   assert.equal(checked, 51)
 
-  // Hold one install open while the other fails or finishes. The paired app
-  // and its lazy dashboard assets must reach production together.
+  // The test copy and runtime install must both settle before cleanup.
   for (const failure of ['build', 'runtime', 'checks', 'none']) {
     const root = await mkdtemp(join(tmpdir(), 'release-'))
     try {
       const target = join(root, 'target')
-      await mkdir(join(target, 'apps/web'), { recursive: true })
+      await mkdir(target)
       await writeFile(join(target, 'package-lock.json'), tip)
       const installing = Promise.withResolvers<void>()
       const checking = Promise.withResolvers<void>()
@@ -138,22 +137,15 @@ export default scenario('release', async (sim) => {
         }
         assert.deepEqual(args, ['ops/check-macos.sh'])
         checking.resolve()
-        await mkdir(join(cwd, 'apps/web/dist/assets'), { recursive: true })
-        await writeFile(join(cwd, 'apps/web/dist/index.html'), 'shell')
-        await writeFile(join(cwd, 'apps/web/dist/assets/work.js'), 'work')
-        await writeFile(join(cwd, 'apps/web/dist/sw.js'), 'worker')
+        assert.equal(await readFile(join(cwd, 'dev'), 'utf8'), 'compiler')
         if (failure === 'checks') throw new Error('checks')
       }, target)
       if (failure === 'none') {
         await staged
         assert.equal(await readFile(join(target, 'runtime'), 'utf8'), 'bot')
-        const dist = join(target, 'apps/web/dist')
-        assert.equal(await readFile(join(dist, 'index.html'), 'utf8'), 'shell')
-        assert.equal(await readFile(join(dist, 'assets/work.js'), 'utf8'), 'work')
-        assert.equal(await readFile(join(dist, 'sw.js'), 'utf8'), 'worker')
+        assert.deepEqual((await readdir(target)).sort(), ['package-lock.json', 'runtime'])
       } else {
         await assert.rejects(staged, { message: failure })
-        assert.deepEqual(await readdir(join(target, 'apps/web')), [])
       }
       assert.ok(!(await readdir(target)).includes('dev'))
       assert.deepEqual(await readdir(root), ['target'])

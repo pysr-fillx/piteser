@@ -51,14 +51,5 @@ export async function checkInstallation(
     botUserId: auth.user_id,
     appVerified: auth.app_id === appId,
     scopesVerified: Array.isArray(scopes),
-    directory: {
-      people: scopes?.includes('users:read') === true,
-      channels:
-        scopes?.includes('channels:read') === true || scopes?.includes('groups:read') === true,
-    },
-    files: {
-      read: scopes?.includes('files:read') === true,
-      send: scopes?.includes('files:write') === true,
-    },
   })
 }

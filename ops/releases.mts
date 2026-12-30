@@ -61,20 +61,20 @@ type StageCommand = (
   timeout: number,
 ) => Promise<unknown>
 
-// Only a verified main push reaches this step. Build in a disposable copy so
+// Only a verified main push reaches this step. Test in a disposable copy so
 // npm can install the runtime in the original clean checkout at the same time.
 export async function checkCandidate(stage: StageCommand, directory: string) {
   const flags = ['--prefer-offline', '--ignore-scripts', '--no-fund', '--no-audit']
   const build = await mkdtemp(join(dirname(directory), '.build-'))
   try {
     await cp(directory, build, { recursive: true, verbatimSymlinks: true })
-    async function compile() {
-      await stage('Build install', 'npm', ['ci', '--include=dev', ...flags], build, 180000)
+    async function check() {
+      await stage('Test install', 'npm', ['ci', '--include=dev', ...flags], build, 180000)
       await stage('Native checks', '/bin/bash', ['ops/check-macos.sh'], build, 120000)
     }
     // Both installs must stop writing before either directory can be removed.
     const results = await Promise.allSettled([
-      compile(),
+      check(),
       stage(
         'Runtime install',
         'npm',
@@ -86,8 +86,6 @@ export async function checkCandidate(stage: StageCommand, directory: string) {
     for (const result of results) {
       if (result.status === 'rejected') throw result.reason
     }
-    // The listener serves one static PWA for chat and the dashboard routes.
-    await rename(join(build, 'apps/web/dist'), join(directory, 'apps/web/dist'))
   } finally {
     await rm(build, { recursive: true, force: true })
   }
@@ -165,7 +163,7 @@ export function releaseStore(
             // Never forward arbitrary child output into the service log.
             report(label + ' failed for ' + sha)
             if (isRecord(error) && typeof error.stderr === 'string') {
-              const groups = /^Failed group: (build|simulation [123]\/3|integrations)$/gm
+              const groups = /^Failed group: (simulations|integrations)$/gm
               for (const [group] of error.stderr.matchAll(groups)) report(group)
             }
             throw error
@@ -179,7 +177,7 @@ export function releaseStore(
         await rm(tmp, { recursive: true, force: true })
       }
     }
-    // This command calls auth.test only, so the existing listener stays active.
+    // Verify the configured accounts without taking over either event stream.
     await run(process.execPath, ['--env-file=' + secrets, 'src/main.js', '--doctor'], target, 30000)
     return (await latest()) === sha
   }
