@@ -3,12 +3,19 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "exports": "./src/index.ts",
+  "exports": {
+    ".": "./src/index.ts",
+    "./personal": "./src/personal/index.ts"
+  },
   "dependencies": {
     "@piteser/core": "0.1.0",
+    "debug": "4.4.3",
+    "prebuilt-tdlib": "0.1008072.0",
+    "tdl": "8.1.0",
     "zod": "4.6.7"
   },
   "devDependencies": {
-    "@grammyjs/types": "5.2.0"
+    "@grammyjs/types": "5.2.0",
+    "@types/debug": "4.1.13"
   }
 }
