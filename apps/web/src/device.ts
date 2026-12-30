@@ -1,17 +1,7 @@
-import { useEffect, useState } from 'react'
+import { useEffect } from 'react'
 import { api, type PushSettings } from './api.ts'
 
-export function useMedia(query: string) {
-  const [value, set] = useState(() => matchMedia(query).matches)
-  useEffect(() => {
-    const media = matchMedia(query)
-    const update = () => set(media.matches)
-    update()
-    media.addEventListener('change', update)
-    return () => media.removeEventListener('change', update)
-  }, [query])
-  return value
-}
+export { useMedia, useTheme } from '@piteser/ui'
 
 export const ios =
   /iPad|iPhone|iPod/.test(navigator.userAgent) ||
@@ -67,20 +57,6 @@ export async function disablePush() {
   await api.unsubscribe()
   const registration = await navigator.serviceWorker.getRegistration()
   await (await registration?.pushManager.getSubscription())?.unsubscribe()
-}
-
-export function useTheme() {
-  const [theme, setTheme] = useState(() => localStorage.getItem('appearance') ?? 'system')
-  const systemDark = useMedia('(prefers-color-scheme: dark)')
-  useEffect(() => {
-    localStorage.setItem('appearance', theme)
-    const dark = theme === 'dark' || (theme === 'system' && systemDark)
-    document.documentElement.classList.toggle('dark', dark)
-    document
-      .querySelector('meta[name="theme-color"]')
-      ?.setAttribute('content', dark ? '#141416' : '#ffffff')
-  }, [theme, systemDark])
-  return { theme, setTheme }
 }
 
 // The visual viewport can move when the keyboard opens or the Duo unfolds.

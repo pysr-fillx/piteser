@@ -32,6 +32,8 @@ import {
   type InboxRecord,
   type Workspace,
 } from '@piteser/core'
+import { decisionWork } from '@piteser/core/operations/work'
+import { OperationsLink } from './operations-link.tsx'
 import { Button, Menu, Panel } from '@piteser/ui'
 import { brief, itemTime, type BriefItem } from './brief.ts'
 import { BotAvatar } from './bots.tsx'
@@ -288,6 +290,7 @@ function Decision({
   const openBoard = useContext(OpenBoard)
   const bot = item.kind === 'task' && item.value.work?.bot
   const followup = item.kind === 'mention' && followupLabel(item.value)
+  const work = featured && decisionWork(item)
   const snippet = detail?.slice(0, 480).toWellFormed()
   if (compact) {
     return (
@@ -373,11 +376,15 @@ function Decision({
         </button>
         {item.kind === 'mention' && item.value.delegated && openBoard && (
           <Button
+            aria-label="Open on Board"
             className="min-h-11 rounded-full px-3 text-[.8125rem]"
             variant="ghost"
             onClick={() => openBoard('brief-' + item.value.id)}
           >
-            Open on Board <ArrowUpRight />
+            <span>
+              <span className="board-verb">Open on </span>Board
+            </span>
+            <ArrowUpRight />
           </Button>
         )}
         {prompt && item.kind !== 'mention' && !item.value.project && (
@@ -388,6 +395,11 @@ function Decision({
           >
             Discuss
           </Button>
+        )}
+        {work && (
+          <OperationsLink domain="work" target={work}>
+            Inspect work
+          </OperationsLink>
         )}
         {enabled && <Snooze item={item} dispatch={dispatch} record={record} />}
       </div>
@@ -559,15 +571,17 @@ export function Briefing(props: Props) {
       {(home ? actionable > 0 : cards.length > 0) && (
         <div className="brief-decisions">
           {home && (
-            <div className="flex min-h-11 items-center gap-2 text-sm">
-              <h2 className="text-xl font-semibold tracking-tight">Needs you</h2>
+            <div className="brief-heading">
+              <h2>Needs you</h2>
+              <span className="brief-count">{actionable}</span>
               {actionable > 1 && (
                 <button
                   type="button"
                   className="ml-auto inline-flex min-h-11 items-center gap-1 px-2 text-sm font-medium text-[var(--brand)]"
+                  aria-label={'View all ' + actionable}
                   onClick={props.showAll}
                 >
-                  View all {actionable} <ArrowUpRight className="size-4" />
+                  View all <ArrowUpRight className="size-4" />
                 </button>
               )}
             </div>
@@ -613,7 +627,7 @@ export function Briefing(props: Props) {
                   {following.length}
                 </span>
               </h3>
-              {(more ? following : following.slice(0, 5)).map((item) => (
+              {(more ? following : following.slice(0, 3)).map((item) => (
                 <WorkRow
                   key={inboxKey(item)}
                   item={item}
@@ -623,7 +637,7 @@ export function Briefing(props: Props) {
                   show={() => choose(item)}
                 />
               ))}
-              {following.length > 5 && (
+              {following.length > 3 && (
                 <Button
                   variant="ghost"
                   className="min-h-11 px-2 text-sm"

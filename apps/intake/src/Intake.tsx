@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import {
   intakeQuery,
   intakeResult,
@@ -40,12 +40,6 @@ import {
   sources,
 } from './Source.tsx'
 
-const wide = window.matchMedia('(min-width: 48rem)')
-function subscribe(onChange: () => void) {
-  wide.addEventListener('change', onChange)
-  return () => wide.removeEventListener('change', onChange)
-}
-
 function initialTarget() {
   const params = new URLSearchParams(location.search)
   const result = intakeQuery.safeParse({
@@ -72,7 +66,7 @@ function Arrivals({
   return (
     <nav
       aria-label="Arrivals"
-      className="@container min-w-0 divide-y md:max-h-[min(70dvh,58rem)] md:overflow-y-auto"
+      className="@container min-w-0 divide-y @min-[720px]/dashboard:max-h-[min(70dvh,58rem)] @min-[720px]/dashboard:overflow-y-auto"
     >
       {entries.map((item) => {
         const selected = sameArrival(item.ref, active)
@@ -127,7 +121,16 @@ function Arrivals({
 }
 
 export default function Intake() {
-  const desktop = useSyncExternalStore(subscribe, () => wide.matches)
+  const root = useRef<HTMLDivElement>(null)
+  const [desktop, setDesktop] = useState(false)
+  useEffect(() => {
+    // Only auto-select the first arrival when both panes actually fit.
+    const layout = new ResizeObserver(([size]) => {
+      if (size) setDesktop(size.contentRect.width >= 720)
+    })
+    layout.observe(root.current!)
+    return () => layout.disconnect()
+  }, [])
   const [focus, setFocus] = useState<IntakeRef | undefined>(initialTarget)
   const [source, setSource] = useState<IntakeSource>()
   const [role, setRole] = useState<Arrival['role']>()
@@ -176,11 +179,11 @@ export default function Intake() {
   }
 
   return (
-    <div className="space-y-3">
+    <div ref={root} className="space-y-3">
       <div
         className={cn(
-          'grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2 sm:flex sm:flex-wrap',
-          focus && 'max-md:hidden',
+          'grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2 @min-[30rem]/dashboard:flex @min-[30rem]/dashboard:flex-wrap',
+          focus && '@max-[720px]/dashboard:hidden',
         )}
       >
         <div className="relative min-w-0 flex-1 basis-56">
@@ -227,7 +230,7 @@ export default function Intake() {
                 size="sm"
                 variant={source === key ? 'default' : 'outline'}
                 className={cn(
-                  'grow gap-1.5 rounded-lg text-xs has-[>svg]:px-2 sm:grow-0',
+                  'grow gap-1.5 rounded-lg text-xs has-[>svg]:px-2 @min-[30rem]/dashboard:grow-0',
                   source !== key && 'bg-card',
                 )}
                 aria-pressed={source === key}
@@ -255,13 +258,13 @@ export default function Intake() {
           })}
         </div>
       </div>
-      <div className="grid min-w-0 items-start gap-3 md:grid-cols-[minmax(18rem,0.83fr)_minmax(0,1.3fr)]">
+      <div className="grid min-w-0 items-start gap-3 @min-[720px]/dashboard:grid-cols-[minmax(18rem,0.83fr)_minmax(0,1.3fr)]">
         <div
           ref={list}
           className={cn(
-            'min-w-0 scroll-mt-3 space-y-2 md:sticky md:top-3',
-            focus && 'max-md:hidden',
-            !target && 'md:col-span-2',
+            'min-w-0 scroll-mt-3 space-y-2 @min-[720px]/dashboard:sticky @min-[720px]/dashboard:top-3',
+            focus && '@max-[720px]/dashboard:hidden',
+            !target && '@min-[720px]/dashboard:col-span-2',
           )}
         >
           {!feed || query.error ? (
@@ -353,7 +356,12 @@ export default function Intake() {
             aria-label="Selected arrival"
             className="min-w-0 scroll-mt-4 space-y-3"
           >
-            <Button variant="outline" size="sm" className="md:hidden" onClick={() => select()}>
+            <Button
+              variant="outline"
+              size="sm"
+              className="@min-[720px]/dashboard:hidden"
+              onClick={() => select()}
+            >
               <ArrowLeft />
               Back to arrivals
             </Button>

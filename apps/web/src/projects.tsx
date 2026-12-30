@@ -45,7 +45,7 @@ type Props = {
   state: Workspace
   dispatch: Dispatch
   project: ProjectKey | undefined
-  navigate: (view: Section, project?: ProjectKey, workflowId?: string) => void
+  navigate: (view: Section | 'board', project?: ProjectKey, workflowId?: string) => void
   begin: (id: string, project: ProjectKey) => void
   select: (id: string) => void
   openBoard: (id: string, entryId?: string) => void

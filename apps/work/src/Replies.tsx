@@ -78,9 +78,10 @@ export function Replies({ page, changePage }: ReplyProps) {
   return (
     <Card
       id="outgoing-replies"
+      tabIndex={-1}
       role="region"
       aria-label="Outgoing replies"
-      className="order-last min-w-0 scroll-mt-3 self-start sm:col-span-2 lg:order-none"
+      className="order-last min-w-0 scroll-mt-3 self-start @min-[30rem]/dashboard:col-span-2 @min-[56rem]/dashboard:order-none"
     >
       <header className="flex flex-wrap items-center gap-2 px-3 pt-2.5">
         <h2 className="flex items-center gap-1.5 text-sm font-semibold">

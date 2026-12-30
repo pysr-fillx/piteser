@@ -27,7 +27,7 @@ async function fromWork(page: Page, app: Fixture, { kind, id }: WorkRef, panel: 
   const href = await link.getAttribute('href')
   expect(href).toMatch(/^\/#review\//)
   await link.click()
-  await expect(page).toHaveURL(app.origin + '/')
+  await expect(page).toHaveURL(app.origin + (panel === 'Open Board' ? '/console?view=board' : '/'))
   return app.origin + href
 }
 
@@ -63,6 +63,11 @@ operations(
     expect(commands).toEqual([])
     const run = before.discussions.find((p) => p.scheduleOrigin && p.assignment)!
     await fromWork(page, app, { kind: 'discussion', id: run.id }, 'Open Board')
+    await expect(page.getByRole('heading', { name: 'Work', exact: true })).toBeVisible()
+    await expect(page.getByRole('button', { name: 'Board', exact: true })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    )
     await expect(page.getByRole('button', { name: 'View summary' })).toBeVisible()
     await expect.poll(() => page.evaluate(() => sessionStorage.getItem('discussion'))).toBe(run.id)
     // Viewing a completed Board can acknowledge its read position.

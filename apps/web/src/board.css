@@ -1,27 +1,47 @@
+.board-page .dashboard-content {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  padding-bottom: 16px;
+}
 .board {
   container-type: inline-size;
+  margin-top: 16px;
+  min-height: 240px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface);
+  box-shadow: var(--panel-shadow);
+  overflow: hidden;
 }
 .board-column {
-  width: calc(min(100%, var(--workspace-width)) - 2 * var(--workspace-gutter));
+  width: calc(100% - 40px);
   margin-inline: auto;
 }
+.board-discussion {
+  max-width: 1020px;
+}
 @media (max-width: 759px) {
-  .board-page {
-    --workspace-gutter: 12px;
+  .board-page .dashboard-content {
+    padding-bottom: 0;
   }
-  .board-page .workspace-bar {
-    min-height: 44px;
+  .board {
+    margin: 10px -12px 0;
+    border-radius: 0;
+    border-width: 1px 0 0;
+    box-shadow: none;
+  }
+  .board-column {
+    width: calc(100% - 24px);
   }
 }
 .board-header {
-  flex-wrap: wrap;
-}
-.board-header h1 {
-  font-size: clamp(23px, 4cqw, 28px);
-  letter-spacing: -0.04em;
+  margin-left: auto;
+  padding-block: 8px;
 }
 .board-header > button {
-  border-radius: 9px;
+  border-radius: 8px;
+  min-height: 36px;
 }
 .board-header > button:last-child,
 .board-delegate {
@@ -38,14 +58,20 @@
   border-bottom: 1px solid var(--line);
 }
 .board-sort {
-  margin-right: auto;
+  align-self: stretch;
   margin-bottom: -1px;
+}
+.board-sort button {
+  height: auto;
+  min-height: 44px;
 }
 .board-sort button[aria-pressed='true'] {
   color: var(--brand);
   border-bottom-color: var(--brand);
 }
 .board-scope > span {
+  flex-basis: 100%;
+  padding-bottom: 8px;
   font-size: 12px;
 }
 .board-row {
@@ -132,10 +158,21 @@
     padding-left: 9px;
   }
 }
-@container (max-width: 450px) {
-  .board-header h1 {
-    gap: 5px;
+@container (max-width: 690px) {
+  .board-header {
+    flex-basis: 100%;
+    order: -1;
+    padding-bottom: 0;
   }
+  .board-header > button {
+    flex: 1;
+    min-height: 40px;
+  }
+  .board-sort {
+    margin-right: auto;
+  }
+}
+@container (max-width: 450px) {
   .board-sort button {
     min-width: 44px;
     padding-inline: 6px;
@@ -146,10 +183,6 @@
   }
   .board-scope {
     column-gap: 6px;
-  }
-  .board-scope > span {
-    flex-basis: 100%;
-    padding-block: 4px;
   }
   .board-branch .board-branch .board-branch .board-branch {
     margin: 0;

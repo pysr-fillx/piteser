@@ -6,7 +6,7 @@ import { z, ZodError } from 'zod'
 import { parseInput, replyStream } from '@piteser/ag-ui'
 import { AgentError, type Agent } from '@piteser/agent'
 import { historySearch, id, request, SetupError, timelineRequest } from '@piteser/core'
-import { consoleRoot, domainForPath } from '@piteser/core/operations'
+import { domainForPath } from '@piteser/core/operations'
 import { ScribeError, type ScribeService } from '@piteser/telegram'
 import { Notifications } from '../push.ts'
 import { Sessions } from './sessions.ts'
@@ -157,11 +157,8 @@ export async function listen(agent: Agent, options: Options) {
     }
     if (!path.startsWith('/api/')) {
       if (req.method !== 'GET') throw new AgentError('Not found.', 404)
-      // Serve the shared shell only for known routes. Missing chunks must stay 404s.
-      if (domainForPath(pathname)) return asset(res, '/', join(directory, 'console'))
-      if (pathname.startsWith(consoleRoot + '/assets/'))
-        return asset(res, pathname.slice(consoleRoot.length), join(directory, 'console'))
-      return asset(res, path, directory)
+      // All allowlisted page links resolve to the paired app, never a filename from the URL.
+      return asset(res, domainForPath(pathname) ? '/' : path, directory)
     }
 
     const route = req.method + ' ' + path

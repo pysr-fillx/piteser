@@ -12,7 +12,7 @@ import {
   WifiOff,
 } from 'lucide-react'
 import { RunRejected } from '@piteser/ag-ui'
-import { domainPath, isDomain } from '@piteser/core/operations'
+import { domainForPath, domainPath, isDomain } from '@piteser/core/operations'
 import {
   id as chatId,
   botLabel,
@@ -29,12 +29,23 @@ import {
 } from '@piteser/core'
 import { z } from 'zod'
 import { Button, cn, Panel } from '@piteser/ui'
-import { api, queries, refresh, clearWorkspace } from './api.ts'
+import { boardPath, useNavigation } from './navigation.ts'
+import { Dashboard, type Connection } from './dashboard.tsx'
+import { RailSlot } from '@piteser/dashboard'
+import { api, queries, refresh, clearWorkspace, setPaired } from './api.ts'
 import { useMedia, useTheme, useViewport } from './device.ts'
 import { Pair, Loading, Notifications, type Appearance } from './welcome.tsx'
 import { BotAvatar, botDraft, coordinator, projectAccess } from './bots.tsx'
 import { ToolPanel, type Tool } from './tools.tsx'
-import { Sidebar, RoomMenu, EditRoom, sections, type Edit, type Section } from './sidebar.tsx'
+import {
+  Sidebar,
+  SectionLinks,
+  RoomMenu,
+  EditRoom,
+  sections,
+  type Edit,
+  type Section,
+} from './sidebar.tsx'
 import { Home } from './home.tsx'
 import { Inbox } from './activity.tsx'
 import { useBrief } from './briefing.tsx'
@@ -75,21 +86,13 @@ function App() {
   useViewport()
   const session = useQuery({ queryKey: ['session'], queryFn: api.session })
   const [onboarding, setOnboarding] = useState(false)
-  // Only a known dashboard can be a pairing destination. Keep its filters in
-  // the fragment until pairing finishes, never accept a return URL.
-  const resume = /^#console\/([a-z]+)(\?[^#]*)?$/.exec(location.hash)
-  const destination =
-    session.data?.paired && resume?.[1] && isDomain(resume[1])
-      ? domainPath(resume[1]) + (resume[2] ?? '')
-      : undefined
   useEffect(() => {
     if (session.data?.paired === false) clearWorkspace()
-    if (destination) location.replace(destination)
-  }, [session.data?.paired, destination])
-  if (destination) return <Loading />
+  }, [session.data?.paired])
   if (!session.data)
     return <Loading {...(session.isError ? { retry: () => void session.refetch() } : {})} />
-  if (!session.data.paired) return <Pair onPaired={() => setOnboarding(true)} />
+  if (!session.data.paired)
+    return <Pair onPaired={() => setOnboarding(!domainForPath(location.pathname))} />
   if (onboarding) return <Notifications done={() => setOnboarding(false)} />
   return <Connected appearance={appearance} />
 }
@@ -113,21 +116,34 @@ function Connected({ appearance }: { appearance: Appearance }) {
       return next
     },
   })
-  const [offline, setOffline] = useState(!navigator.onLine)
+  const [stream, setStream] = useState<Connection>(navigator.onLine ? 'connecting' : 'offline')
   useEffect(() => {
     const events = new EventSource('/api/events')
+    // One feed serves chat, the Inbox and the currently visible dashboard.
+    let timer: number | undefined
+    function invalidateDashboard() {
+      if (timer !== undefined || document.hidden) return
+      timer = window.setTimeout(() => {
+        timer = undefined
+        void queries.invalidateQueries({ queryKey: ['operations'] })
+      }, 250)
+    }
+    const unpair = () => setPaired(false)
+    window.addEventListener('piteser-session-ended', unpair)
     let reconnecting = false
     events.onopen = () => {
-      setOffline(false)
+      setStream('live')
       // Channel availability belongs to this server process, not the stored revision.
       if (reconnecting) void queries.invalidateQueries({ queryKey: ['workspace'] })
       reconnecting = false
     }
     events.onerror = () => {
       reconnecting = true
-      setOffline(true)
+      setStream('offline')
       void queries.invalidateQueries({ queryKey: ['session'] })
     }
+    for (const name of ['revision', 'models', 'schedule'])
+      events.addEventListener(name, invalidateDashboard)
     events.addEventListener('revision', (event) => {
       if (queries.getQueryData<Workspace>(['workspace'])?.revision !== Number(event.data))
         void refresh()
@@ -140,6 +156,8 @@ function Connected({ appearance }: { appearance: Appearance }) {
     document.addEventListener('visibilitychange', foreground)
     return () => {
       events.close()
+      window.clearTimeout(timer)
+      window.removeEventListener('piteser-session-ended', unpair)
       document.removeEventListener('visibilitychange', foreground)
     }
   }, [])
@@ -152,7 +170,7 @@ function Connected({ appearance }: { appearance: Appearance }) {
         <Desk
           appearance={appearance}
           state={workspace.data}
-          offline={offline}
+          stream={stream}
           paused={incompatible}
         />
       )}
@@ -315,38 +333,26 @@ function restore(state: Workspace) {
 function Desk({
   appearance,
   state,
-  offline,
+  stream,
   paused,
 }: {
   appearance: Appearance
   state: Workspace
-  offline: boolean
+  stream: Connection
   paused: boolean
 }) {
   const compact = useMedia('(max-width: 759px)')
   const [collapsed, collapse] = useState(false)
   const [initial] = useState(() => restore(state))
-  const [view, setView] = useState<View>(initial.view)
-  const [privateView, setPrivateView] = useState(initial.privateView)
+  const [slot, setSlot] = useState<HTMLDivElement | null>(null)
+  const wide = useMedia('(min-width: 1200px)')
   const [drawer, showDrawer] = useState(initial.drawer)
   const [inboxKey, resetInbox] = useState(0)
-  const inbox = view === 'activity'
-  const split = inbox && !compact
-  const briefing = privateView === 'brief'
-  const sidebar = compact ? drawer : !collapsed && !inbox
-  const showMain = !compact || (!drawer && !inbox)
-  const chat = showMain && (view === privateView || split)
   const { following, actionable } = useBrief(state)
   const unread = unreadResults(state)
   const [focus, setFocus] = useState<InboxFocus>()
   const [reviewPanel, setReviewPanel] = useState<WorkPanel>()
   const [inboxProject, filterInbox] = useState<ProjectKey>()
-  const inboxState = inbox && inboxProject ? projectWork(state, inboxProject) : state
-  const hasExtras = !!(
-    inboxState.questions?.length ||
-    inboxState.memoryConflicts?.length ||
-    unreadResults(inboxState).length
-  )
   const [taskId, selectTask] = useState<string>()
   const [jump, setJump] = useState<TurnTarget>()
   const [boardResult, setBoardResult] = useState<BoardTarget>()
@@ -363,9 +369,30 @@ function Desk({
   const [discussion, confirmDiscussion] = useState('')
   const [tool, open] = useState<Tool | null>(null)
   const [edit, setEdit] = useState<Edit | null>(null)
-  const [boardKey, resetBoard] = useState(0)
   const [notice, notify] = useState('')
   const [selected, setActive] = useState(initial.chat)
+  const closePanels = useCallback(() => {
+    setJump(undefined)
+    setBoardResult(undefined)
+    setReviewPanel(undefined)
+    chooseResult(undefined)
+    showDrawer(false)
+    open(null)
+  }, [])
+  const { page, view, privateView, navigate, changeWorkView } = useNavigation(initial, closePanels)
+  const onBoard = page.domain === 'work' && page.workView === 'board'
+  const inbox = view === 'activity'
+  const split = inbox && !compact
+  const briefing = privateView === 'brief'
+  const sidebar = compact ? drawer : !collapsed && !inbox
+  const showMain = !compact || (!drawer && !inbox)
+  const chat = showMain && (view === privateView || split)
+  const inboxState = inbox && inboxProject ? projectWork(state, inboxProject) : state
+  const hasExtras = !!(
+    inboxState.questions?.length ||
+    inboxState.memoryConflicts?.length ||
+    unreadResults(inboxState).length
+  )
   useEffect(() => {
     // Migrate sessions that used the same slot for web and channel threads.
     if (!initial.chat && initial.activity) {
@@ -452,35 +479,19 @@ function Desk({
     if (items.length && !previews[id]?.trim())
       previews[id] = items.map((item) => item.name).join(', ')
   }
-  const navigate = useCallback((next: View) => {
-    if (next === 'brief' || next === 'chat') {
-      setPrivateView(next)
-      sessionStorage.setItem('private-view', next)
-    }
-    if (next !== 'activity') sessionStorage.removeItem('inbox-history')
-    setJump(undefined)
-    setBoardResult(undefined)
-    setReviewPanel(undefined)
-    chooseResult(undefined)
-    showDrawer(false)
-    setView(next)
-    sessionStorage.setItem('view', next)
-    open(null)
-  }, [])
   const setWorkspaceProject = useCallback((scope?: ProjectKey) => {
     showProject(scope)
     if (scope) sessionStorage.setItem('workspace-project', scope)
     else sessionStorage.removeItem('workspace-project')
   }, [])
   const openBoard = useCallback(
-    (id: string, entryId?: string) => {
+    (id: string, entryId?: string, replace = false) => {
       const post = queries
         .getQueryData<Workspace>(['workspace'])
         ?.discussions.find((item) => item.id === id)
       setWorkspaceProject(post ? discussionProject(post) : undefined)
       sessionStorage.setItem('discussion', id)
-      resetBoard((value) => value + 1)
-      navigate('board')
+      navigate('board', replace)
       if (entryId) setBoardResult({ id, entryId })
     },
     [navigate, setWorkspaceProject],
@@ -577,13 +588,10 @@ function Desk({
     else startDiscussion(text)
   }
   const combined = [drafts[botDraft(coordinator)], discussion].filter(Boolean).join('\n\n')
-  function section(next: Section, scope?: ProjectKey, workflow?: string) {
+  function section(next: Section | 'board', scope?: ProjectKey, workflow?: string) {
     setWorkspaceProject(scope)
     showWorkflow(workflow)
-    if (next === 'board' && scope) {
-      sessionStorage.removeItem('discussion')
-      resetBoard((value) => value + 1)
-    }
+    if (next === 'board' && scope) sessionStorage.removeItem('discussion')
     if (next === 'activity') activity('', undefined, scope)
     else navigate(next)
   }
@@ -613,6 +621,7 @@ function Desk({
     return () => clearTimeout(timeout)
   }, [notice])
   useEffect(() => {
+    let cancelled = false
     const activate = async (target: string) => {
       if (target === 'approvals') {
         if (document.querySelector('[role="dialog"]')) notify('A request needs your review.')
@@ -649,18 +658,18 @@ function Desk({
         else {
           setWorkspaceProject()
           sessionStorage.removeItem('discussion')
-          resetBoard((value) => value + 1)
           navigate('board')
         }
       }
     }
-    if (location.hash) {
+    if (!page.domain && location.hash) {
       const target = location.hash.slice(1)
       history.replaceState(null, '', location.pathname)
       if (target.startsWith('review/')) {
         void resolveReview(target)
           .catch(() => undefined)
           .then((destination) => {
+            if (cancelled) return
             if (!destination)
               return notify(
                 'This review changed or is unavailable. Open Work for the latest status.',
@@ -671,7 +680,7 @@ function Desk({
               )
             )
               return notify('Finish your current edit before opening a review.')
-            if (destination.kind === 'board') openBoard(destination.id)
+            if (destination.kind === 'board') openBoard(destination.id, undefined, true)
             else if (destination.kind === 'inbox') activity('', destination.focus)
             else {
               activity('')
@@ -682,8 +691,11 @@ function Desk({
     }
     const listener = (event: MessageEvent) => void activate(event.data?.open)
     navigator.serviceWorker?.addEventListener('message', listener)
-    return () => navigator.serviceWorker?.removeEventListener('message', listener)
-  }, [navigate, openResult, activity, setWorkspaceProject, openBoard])
+    return () => {
+      cancelled = true
+      navigator.serviceWorker?.removeEventListener('message', listener)
+    }
+  }, [navigate, openResult, activity, setWorkspaceProject, openBoard, page])
   async function dispatch(command: Command) {
     if (paused) return false
     try {
@@ -879,7 +891,7 @@ function Desk({
   const notices = (
     <>
       {!tool && !edit && <UpdateBanner />}
-      {offline && (
+      {stream === 'offline' && (
         <div
           role="status"
           className="flex items-center justify-center gap-2 bg-secondary px-4 py-2 text-center text-sm"
@@ -906,17 +918,26 @@ function Desk({
           compact={compact}
           drafts={previews}
           section={view}
+          domain={page.domain}
+          insights={
+            page.domain === 'work' && !onBoard && wide ? (
+              <div className="work-insights" ref={setSlot} />
+            ) : null
+          }
           navigate={section}
           notices={compact && notices}
         />
       )}
-      {showMain && (
+      {(showMain || page.domain) && (
         <main
+          hidden={!showMain}
           className={cn(
             'flex h-full min-h-0 min-w-0 flex-1 flex-col',
             chat && 'desk',
             briefing && chat && 'home',
-            view === 'board' && 'board-page',
+            page.domain === 'work' && 'work-page',
+            onBoard && 'board-page',
+            page.domain && 'dashboard',
           )}
         >
           {chat ? (
@@ -998,7 +1019,7 @@ function Desk({
                 Back to chat
               </Button>
               {workspaceProject &&
-                ['workflows', 'schedules', 'projects', 'board'].includes(view) && (
+                (onBoard || ['workflows', 'schedules', 'projects'].includes(view)) && (
                   <Button
                     variant="ghost"
                     className="h-11 min-w-0 truncate text-[var(--brand)]"
@@ -1012,6 +1033,18 @@ function Desk({
                     {view === 'projects' ? 'All projects' : projectNames[workspaceProject]}
                   </Button>
                 )}
+              <SectionLinks
+                section={view}
+                domain={page.domain}
+                navigate={(next) =>
+                  section(
+                    next,
+                    !page.domain && (next === 'workflows' || next === 'schedules')
+                      ? workspaceProject
+                      : undefined,
+                  )
+                }
+              />
               <Button
                 aria-label="Inbox"
                 variant="ghost"
@@ -1059,7 +1092,30 @@ function Desk({
               </p>
             }
           >
-            {view === 'projects' ? (
+            {page.domain ? (
+              <RailSlot value={slot}>
+                <Dashboard
+                  key={page.key}
+                  visit={page.key}
+                  domain={page.domain}
+                  connection={stream}
+                  manage={() => open('bots')}
+                  work={{
+                    view: page.workView,
+                    changeView: changeWorkView,
+                    board: (
+                      <Board
+                        project={workspaceProject}
+                        changeProject={setWorkspaceProject}
+                        jump={boardResult}
+                        state={state}
+                        dispatch={dispatch}
+                      />
+                    ),
+                  }}
+                />
+              </RailSlot>
+            ) : view === 'projects' ? (
               <Projects
                 key={workspaceProject}
                 state={state}
@@ -1104,15 +1160,6 @@ function Desk({
                 dispatch={dispatch}
                 project={workspaceProject}
                 workflowId={workflowId}
-              />
-            ) : view === 'board' ? (
-              <Board
-                key={boardKey}
-                project={workspaceProject}
-                changeProject={setWorkspaceProject}
-                jump={boardResult}
-                state={state}
-                dispatch={dispatch}
               />
             ) : view === 'tools' ? (
               <WorkspaceTools
@@ -1332,6 +1379,13 @@ function Desk({
     </OpenBoard>
   )
 }
+
+// Accept bookmarks made by the old pairing flow only for known pages.
+const resume = /^#console\/([a-z]+)(\?[^#]*)?$/.exec(location.hash)
+if (resume?.[1] && isDomain(resume[1]))
+  history.replaceState(null, '', domainPath(resume[1]) + (resume[2] ?? ''))
+else if (location.pathname === '/' && !location.hash && sessionStorage.getItem('view') === 'board')
+  history.replaceState(null, '', boardPath)
 
 createRoot(document.getElementById('root')!).render(
   <QueryClientProvider client={queries}>

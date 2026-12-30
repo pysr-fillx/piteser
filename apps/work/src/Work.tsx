@@ -1,6 +1,7 @@
 import { id } from '@piteser/core'
 import {
   matchesWork,
+  workBoard,
   workPageSize,
   workRef,
   workResult,
@@ -14,24 +15,50 @@ import {
   Input,
   QueryState,
   replaceSearch,
+  RailContent,
   useDomain,
   statusLabels,
   sourceLabels,
 } from '@piteser/dashboard'
 import { Button, Panel } from '@piteser/ui'
-import { ChevronLeft, ChevronRight, Columns3, ListTree, Search, X } from 'lucide-react'
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import {
+  ChevronLeft,
+  ChevronRight,
+  Columns3,
+  ListTree,
+  LockKeyhole,
+  MessageSquareReply,
+  MessagesSquare,
+  Search,
+  X,
+} from 'lucide-react'
+import { Suspense, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { Insights } from './Insights.tsx'
 import { Kanban, Timeline, WorkDetail } from './items.tsx'
 import { Replies } from './Replies.tsx'
 
 const selectClass = 'h-9 min-w-0 rounded-lg border border-input bg-background px-2 text-sm'
 
-export default function Work() {
+const views = [
+  ['kanban', 'Kanban', Columns3],
+  ['board', 'Board', MessagesSquare],
+  ['timeline', 'Timeline', ListTree],
+] as const
+export type WorkView = (typeof views)[number][0]
+export type WorkProps = {
+  view: WorkView
+  changeView: (view: WorkView) => void
+  board: ReactNode
+}
+
+export default function Work({ view, changeView, board: discussions }: WorkProps) {
   const params = new URLSearchParams(location.search)
-  const [timeline, setTimeline] = useState(() => params.get('view') === 'timeline')
-  const [selection, setSelection] = useState<WorkRef | undefined>(
-    () => workRef.safeParse({ kind: params.get('kind'), id: params.get('id') }).data,
+  const timeline = view === 'timeline'
+  const onBoard = view === 'board'
+  const [selection, setSelection] = useState<WorkRef | undefined>(() =>
+    onBoard
+      ? undefined
+      : workRef.safeParse({ kind: params.get('kind'), id: params.get('id') }).data,
   )
   const [search, setSearch] = useState('')
   const [input, setInput] = useState<WorkQuery>(() => ({
@@ -43,14 +70,14 @@ export default function Work() {
   // message text, so never include it in the URL.
   useLayoutEffect(() => {
     replaceSearch({
-      view: timeline ? 'timeline' : undefined,
+      view: view === 'kanban' ? undefined : view,
       kind: selection?.kind,
       id: selection?.id,
       agent: input.agent,
       source: input.source,
       status: input.status,
     })
-  }, [timeline, selection, input.agent, input.source, input.status])
+  }, [view, selection, input.agent, input.source, input.status])
   useEffect(() => {
     if ((input.search ?? '') === search.trim()) return
     const timer = setTimeout(
@@ -66,11 +93,16 @@ export default function Work() {
     return () => clearTimeout(timer)
   }, [search, input.search])
 
-  const query = useDomain('work', workResult, {
-    ...input,
-    replyOffset: timeline ? undefined : (input.replyOffset ?? 0),
-    timeline,
-  })
+  const query = useDomain(
+    'work',
+    workResult,
+    {
+      ...input,
+      replyOffset: timeline ? undefined : (input.replyOffset ?? 0),
+      timeline,
+    },
+    { enabled: !onBoard },
+  )
   const { data } = query
   const pagingReplies = useRef(false)
   const replies = {
@@ -96,7 +128,7 @@ export default function Work() {
     'work',
     workResult,
     { lookup: selection, timeline: true },
-    { enabled: !!selection && !picked?.events && !!data },
+    { enabled: !onBoard && !!selection && !picked?.events && !!data },
   )
   const inspected = lookup.data?.items[0]
   const preferPage = picked?.events || (picked && lookup.data?.revision !== data?.revision)
@@ -110,41 +142,65 @@ export default function Work() {
     setSearch('')
   }
   const visible = data?.items.length ?? 0
-  return (
-    <div className="grid min-w-0 gap-3">
-      <div className="flex flex-wrap items-center gap-2">
-        <div
-          role="group"
-          aria-label="Work views"
-          className="inline-flex gap-1 rounded-xl border bg-card p-1"
+  const board = workBoard(data?.items ?? [])
+  const switcher = (
+    <div
+      role="group"
+      aria-label="Work views"
+      className="inline-flex max-w-full gap-1 rounded-[10px] bg-secondary p-1 @max-[26rem]/dashboard:flex-1 [&_button[aria-pressed=true]]:bg-card [&_button[aria-pressed=true]]:text-primary [&_button[aria-pressed=true]]:shadow-xs"
+    >
+      {views.map(([key, label, Icon]) => (
+        <Button
+          key={key}
+          size="sm"
+          variant={view === key ? 'secondary' : 'ghost'}
+          aria-pressed={view === key}
+          onClick={() => changeView(key)}
+          className="pointer-coarse:min-h-10 @max-[26rem]/dashboard:flex-1 @max-[26rem]/dashboard:px-1.5"
         >
-          <Button
-            size="sm"
-            variant={timeline ? 'ghost' : 'secondary'}
-            aria-pressed={!timeline}
-            onClick={() => setTimeline(false)}
-          >
-            <Columns3 aria-hidden />
-            Kanban
-          </Button>
-          <Button
-            size="sm"
-            variant={timeline ? 'secondary' : 'ghost'}
-            aria-pressed={timeline}
-            onClick={() => setTimeline(true)}
-          >
-            <ListTree aria-hidden />
-            Timeline
-          </Button>
+          <Icon aria-hidden className="@max-[22rem]/dashboard:hidden" />
+          {label}
+        </Button>
+      ))}
+    </div>
+  )
+  if (onBoard)
+    return (
+      <div className="flex min-h-0 flex-1 flex-col">
+        <div className="flex shrink-0 items-center gap-2">
+          {switcher}
+          <span className="inline-flex items-center gap-1 text-xs text-muted-foreground @min-[30rem]/dashboard:ml-1">
+            <LockKeyhole aria-hidden className="size-3.5" /> Private
+            <span className="@max-[30rem]/dashboard:sr-only"> discussions</span>
+          </span>
         </div>
+        <Suspense
+          fallback={
+            <p role="status" className="m-auto text-muted-foreground">
+              Loading discussions…
+            </p>
+          }
+        >
+          {discussions}
+        </Suspense>
+      </div>
+    )
+  return (
+    <div className="grid min-w-0 gap-4">
+      <div className="flex flex-wrap items-center gap-2">
+        {switcher}
         {data && (
-          <p className="ml-auto text-xs text-muted-foreground tabular-nums sm:ml-1" role="status">
+          <p
+            className="ml-auto text-xs text-muted-foreground tabular-nums @min-[30rem]/dashboard:ml-1"
+            role="status"
+          >
             {data.matching !== data.total ? data.matching + ' of ' : ''}
-            {data.total} work {data.total === 1 ? 'item' : 'items'}
+            {data.total} <span className="@max-[26rem]/dashboard:sr-only">work </span>
+            {data.total === 1 ? 'item' : 'items'}
           </p>
         )}
-        <div className="grid w-full min-w-0 grid-cols-3 gap-1.5 sm:gap-2 md:flex lg:w-auto lg:flex-1">
-          <div className="relative col-span-full min-w-0 md:flex-1">
+        <div className="grid w-full min-w-0 grid-cols-3 gap-1.5 @min-[30rem]/dashboard:gap-2 @min-[720px]/dashboard:flex @min-[60rem]/dashboard:w-auto @min-[60rem]/dashboard:flex-1">
+          <div className="relative col-span-full min-w-0 @min-[720px]/dashboard:min-w-40 @min-[720px]/dashboard:flex-1">
             <Search
               aria-hidden
               className="pointer-events-none absolute top-2.5 left-3 size-4 text-muted-foreground"
@@ -165,7 +221,7 @@ export default function Work() {
             value={input.source ?? ''}
             onChange={(e) => filter({ source: workSource.safeParse(e.target.value).data })}
           >
-            <option value="">All sources</option>
+            <option value="">Source</option>
             {workSource.options.map((source) => (
               <option key={source} value={source}>
                 {sourceLabels[source]}
@@ -178,7 +234,7 @@ export default function Work() {
             value={input.status ?? ''}
             onChange={(e) => filter({ status: workStatus.safeParse(e.target.value).data })}
           >
-            <option value="">All statuses</option>
+            <option value="">Status</option>
             {workStatus.options.map((status) => (
               <option key={status} value={status}>
                 {statusLabels[status]}
@@ -186,12 +242,12 @@ export default function Work() {
             ))}
           </select>
           <select
-            className={selectClass + ' lg:max-w-48'}
+            className={selectClass + ' @min-[60rem]/dashboard:max-w-40'}
             aria-label="Agent"
             value={input.agent ?? ''}
             onChange={(e) => filter({ agent: e.target.value || undefined })}
           >
-            <option value="">All agents</option>
+            <option value="">Agent</option>
             {input.agent && !data?.people.some((person) => person.id === input.agent) && (
               <option value={input.agent}>{input.agent}</option>
             )}
@@ -209,31 +265,53 @@ export default function Work() {
           )}
         </div>
       </div>
-      {data && visible > 0 && data.matching > visible && (
-        <p className="text-xs text-muted-foreground">
-          Showing items {offset + 1}–{offset + visible} of {data.matching} by latest update. Lane
-          counts reflect this page.{' '}
+      {data && (data.matching > visible || !!data.replies?.total) && (
+        <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
+          {visible > 0 && data.matching > visible && (
+            <p>
+              Showing items {offset + 1}–{offset + visible} of {data.matching} by latest update.
+              Lane counts reflect this page.
+            </p>
+          )}
           {!!data.replies?.total && (
-            <a href="#outgoing-replies" className="font-medium text-primary hover:underline">
-              Outgoing replies across all matching work
+            <a
+              href="#outgoing-replies"
+              aria-label="Outgoing replies across all matching work"
+              className="inline-flex min-h-7 items-center gap-2 font-medium text-primary hover:underline"
+            >
+              <MessageSquareReply aria-hidden className="size-4" />
+              Outgoing replies
+              {data.replies.counts.unknown > 0 && (
+                <span className="text-amber-700 dark:text-amber-300">
+                  {data.replies.counts.unknown} unconfirmed
+                </span>
+              )}
+              {data.replies.counts.failed > 0 && (
+                <span className="text-destructive">{data.replies.counts.failed} failed</span>
+              )}
             </a>
           )}
-        </p>
+        </div>
       )}
       {!data ? (
         <QueryState query={query} />
       ) : visible ? (
-        <div className="grid min-w-0 items-start gap-3 xl:grid-cols-[minmax(0,1fr)_224px] 2xl:grid-cols-[minmax(0,1fr)_244px]">
+        <div className="grid min-w-0 items-start gap-5">
           {timeline ? (
             <Timeline items={data.items} open={open} />
           ) : (
-            <Kanban items={data.items} open={open} replies={replies} />
+            <Kanban board={board} open={open} replies={replies} />
           )}
-          <Insights
-            items={data.items}
-            selectSource={(value) => filter({ source: input.source === value ? undefined : value })}
-            selectAgent={(value) => filter({ agent: input.agent === value ? undefined : value })}
-          />
+          <RailContent>
+            <Insights
+              board={board}
+              items={data.items}
+              selectSource={(value) =>
+                filter({ source: input.source === value ? undefined : value })
+              }
+              selectAgent={(value) => filter({ agent: input.agent === value ? undefined : value })}
+            />
+          </RailContent>
         </div>
       ) : (
         <EmptyState

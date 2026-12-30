@@ -122,7 +122,7 @@ export function Receipt({
               <Columns3 aria-hidden /> Work
             </a>
             <a href={href('activity', work)}>
-              <Activity aria-hidden /> Activity
+              <Activity aria-hidden /> Event log
             </a>
           </>
         )}

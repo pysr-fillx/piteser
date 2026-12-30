@@ -14,7 +14,7 @@ try {
     try {
       const sessions = new Sessions(demo.agent.store)
       console.log('Simulated messages, execution and delivery. No live services.')
-      console.log('Pair at ' + server.origin + ' and choose Operations.')
+      console.log('Pair at ' + server.origin + ' and choose Work in the sidebar.')
       const issue = () => console.log('Local demo pairing code', sessions.issue())
       issue()
       if (process.stdin.isTTY) {

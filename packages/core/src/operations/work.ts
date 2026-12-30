@@ -2,6 +2,7 @@ import { z } from 'zod'
 import { deliveryCounts, deliverySummary, queuedReply } from './delivery.ts'
 import { recentEvents } from './events.ts'
 import { reviewTarget } from './review.ts'
+import type { BriefItem } from '../inbox.ts'
 import { id } from '../contracts.ts'
 import { projectKey } from '../projects.ts'
 
@@ -119,3 +120,42 @@ export function matchesWork(item: WorkItem, ref: WorkRef) {
   const matches = (other: WorkRef) => other.kind === ref.kind && other.id === ref.id
   return matches(item) || item.aliases.some(matches)
 }
+
+// Resolve the actual source, including a Slack follow-up or the conversation
+// that proposed a command. A standalone approval has no owning work item.
+export function decisionWork(item: BriefItem): WorkRef | undefined {
+  if (item.kind === 'mention') return { kind: 'slack', id: item.value.id }
+  if (item.kind === 'task') return { kind: 'task', id: item.value.id }
+  if (item.value.threadId) return { kind: 'thread', id: item.value.threadId }
+}
+
+const lanes = {
+  ready: 'ready',
+  active: 'active',
+  blocked: 'attention',
+  failed: 'attention',
+  review: 'attention',
+  completed: 'closed',
+  cancelled: 'closed',
+} as const satisfies Record<WorkStatus, string>
+
+function urgency(item: WorkItem) {
+  if (item.delivery?.unknown) return 0
+  if (item.status === 'failed' || item.delivery?.failed) return 1
+  return item.status === 'blocked' ? 2 : 3
+}
+
+// Keep the timeline in revision order. Only rearrange the visible attention
+// lane, keeping the server's recency order when priorities tie.
+export function workBoard(items: readonly WorkItem[]) {
+  const board: Record<(typeof lanes)[WorkStatus], WorkItem[]> = {
+    attention: [],
+    ready: [],
+    active: [],
+    closed: [],
+  }
+  for (const item of items) board[lanes[item.status]].push(item)
+  board.attention.sort((a, b) => urgency(a) - urgency(b))
+  return board
+}
+export type WorkBoard = ReturnType<typeof workBoard>

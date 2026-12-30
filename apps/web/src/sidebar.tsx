@@ -1,14 +1,16 @@
+import { domainPath, type Domain } from '@piteser/core/operations'
 import { useState, type ReactNode } from 'react'
 import {
   Activity,
   Blocks,
   CalendarClock,
+  ChevronDown,
   FolderKanban,
-  Workflow,
-  Ellipsis,
-  LayoutList,
-  Inbox,
   PanelsTopLeft,
+  MessagesSquare,
+  Ellipsis,
+  Inbox,
+  House,
   PanelLeftClose,
   Pencil,
   Pin,
@@ -29,9 +31,7 @@ import {
   type ThreadSummary,
   type Workspace,
 } from '@piteser/core'
-import { domainPath } from '@piteser/core/operations'
-import { Button, cn, Menu, Panel } from '@piteser/ui'
-import { Orb } from './welcome.tsx'
+import { Button, cn, Menu, Panel, Wordmark } from '@piteser/ui'
 import { BotAvatar, BotShortcuts, botDraft, coordinator } from './bots.tsx'
 import type { Dispatch, Tool } from './tools.tsx'
 
@@ -41,7 +41,6 @@ import type { TurnTarget } from './continuity.tsx'
 export const sections = [
   'brief',
   'activity',
-  'board',
   'tools',
   'projects',
   'workflows',
@@ -50,13 +49,14 @@ export const sections = [
 ] as const
 export type Section = (typeof sections)[number]
 const destinations = [
+  ['brief', 'Briefing', House],
+  ['work', 'Work', PanelsTopLeft],
   ['projects', 'Projects', FolderKanban],
-  ['board', 'Board', LayoutList],
-  ['workflows', 'Workflows', Workflow],
-  ['schedules', 'Schedules', CalendarClock],
-  ['timeline', 'Timeline', Activity],
-  ['bots', 'Agents', UsersRound],
+  ['intake', 'Intake', MessagesSquare],
+  ['automations', 'Automations', CalendarClock],
+  ['agents', 'Agents', UsersRound],
   ['tools', 'Tools', Blocks],
+  ['timeline', 'Timeline', Activity],
 ] as const
 export type Edit = { action: 'rename' | 'delete'; room: ThreadSummary }
 type Open = (tool: Tool) => void
@@ -193,6 +193,8 @@ export function Sidebar({
   compact,
   drafts,
   section,
+  domain,
+  insights,
   navigate,
   notices,
   ...actions
@@ -206,10 +208,16 @@ export function Sidebar({
   close: () => void
   compact: boolean
   drafts: Record<string, string>
-  section: Section | 'chat'
+  section: Section | 'chat' | 'dashboard'
+  domain: Domain | undefined
+  insights: ReactNode
   navigate: (view: Section) => void
   notices: ReactNode
 }) {
+  const current =
+    domain === 'activity'
+      ? 'timeline'
+      : (domain ?? (section === 'workflows' || section === 'schedules' ? 'automations' : section))
   const [filter, set] = useState('')
   const query = filter.trim().toLowerCase()
   const names = new Map(state.bots.map((b) => [b.id, botLabel(b)]))
@@ -252,14 +260,10 @@ export function Sidebar({
         <Button
           variant="ghost"
           aria-label="Piteser home"
-          className="mr-auto h-[44px] min-w-0 shrink gap-[8px] rounded-full px-[8px] text-[17px] font-semibold tracking-tight"
+          className="mr-auto h-[44px] min-w-0 shrink px-2"
           onClick={() => navigate('brief')}
         >
-          <Orb className="size-[27px] shrink-0" />
-          <span className="truncate">Piteser</span>
-        </Button>
-        <Button size="icon" variant="ghost" aria-label="Settings" onClick={() => open('settings')}>
-          <Settings className="size-[20px]" />
+          <Wordmark />
         </Button>
         <Button size="icon" variant="ghost" aria-label="Close sidebar" onClick={close}>
           {compact ? <X className="size-[20px]" /> : <PanelLeftClose className="size-[18px]" />}
@@ -276,42 +280,51 @@ export function Sidebar({
         <SquarePen className="size-[17px]" />
         New chat
       </Button>
-      <div className="room-list min-h-0 flex-1 overflow-y-auto overscroll-contain px-2 pb-3">
+      <div className="room-list min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 pb-3">
         {!query && (
           <>
             <nav aria-label="Workspace" className="workspace-nav">
               {compact && (
-                <Button
-                  variant="ghost"
-                  className="sidebar-action"
-                  onClick={() => navigate('activity')}
-                >
+                <button type="button" className="rail-link" onClick={() => navigate('activity')}>
                   <Inbox /> Inbox
-                </Button>
+                </button>
               )}
-              {destinations.map(([id, label, Icon]) => (
-                <Button
-                  key={id}
-                  variant="ghost"
-                  className="sidebar-action"
-                  aria-current={section === id ? 'page' : undefined}
-                  onClick={() => (id === 'bots' ? open('bots') : navigate(id))}
-                >
-                  <Icon /> {label}
-                </Button>
-              ))}
-              <Button variant="ghost" className="sidebar-action" asChild>
-                <a href={domainPath('work')}>
-                  <PanelsTopLeft /> Operations
-                </a>
-              </Button>
+              {destinations.map(([id, label, Icon]) => {
+                const props = {
+                  className: 'rail-link',
+                  'aria-current': current === id ? ('page' as const) : undefined,
+                }
+                const content = (
+                  <>
+                    <Icon aria-hidden /> {label}
+                  </>
+                )
+                return id === 'work' ||
+                  id === 'agents' ||
+                  id === 'intake' ||
+                  id === 'automations' ? (
+                  <a key={id} href={domainPath(id)} {...props}>
+                    {content}
+                  </a>
+                ) : (
+                  <button type="button" key={id} {...props} onClick={() => navigate(id)}>
+                    {content}
+                  </button>
+                )
+              })}
             </nav>
-            <BotShortcuts
-              bots={state.bots}
-              drafts={drafts}
-              begin={begin}
-              manage={() => open('bots')}
-            />
+            {insights}
+            <details open className="agent-directory">
+              <summary className="rail-heading">
+                Message an agent <ChevronDown aria-hidden />
+              </summary>
+              <BotShortcuts
+                bots={state.bots}
+                drafts={drafts}
+                begin={begin}
+                manage={() => open('bots')}
+              />
+            </details>
           </>
         )}
         <div className="chat-search">
@@ -344,7 +357,7 @@ export function Sidebar({
           />
         )}
         {empty ? (
-          <p className="px-2 py-2 text-sm text-muted-foreground">
+          <p className="px-2 py-2 text-[13px] text-muted-foreground">
             Your conversations will appear here.
           </p>
         ) : (
@@ -457,6 +470,60 @@ export function Sidebar({
             ),
         )}
       </div>
+      <footer>
+        <button type="button" className="rail-link" onClick={() => open('settings')}>
+          <Settings aria-hidden /> Settings
+        </button>
+      </footer>
     </aside>
   )
+}
+
+// Related views share one destination in the sidebar.
+export function SectionLinks({
+  section,
+  domain,
+  navigate,
+}: {
+  section: Section | 'chat' | 'dashboard'
+  domain: Domain | undefined
+  navigate: (section: Section) => void
+}) {
+  if (domain === 'automations' || section === 'workflows' || section === 'schedules')
+    return (
+      <nav className="section-links" aria-label="Automations">
+        <a href={domainPath('automations')} aria-current={domain ? 'page' : undefined}>
+          Overview
+        </a>
+        <button aria-pressed={section === 'workflows'} onClick={() => navigate('workflows')}>
+          Workflows
+        </button>
+        <button aria-pressed={section === 'schedules'} onClick={() => navigate('schedules')}>
+          Schedules
+        </button>
+      </nav>
+    )
+  if (domain === 'tools' || section === 'tools')
+    return (
+      <nav className="section-links" aria-label="Tools">
+        <button aria-pressed={section === 'tools'} onClick={() => navigate('tools')}>
+          Directory
+        </button>
+        <a href={domainPath('tools')} aria-current={domain ? 'page' : undefined}>
+          Connections
+        </a>
+      </nav>
+    )
+  if (domain === 'activity' || section === 'timeline')
+    return (
+      <nav className="section-links" aria-label="Timeline">
+        <button aria-pressed={section === 'timeline'} onClick={() => navigate('timeline')}>
+          Runs
+        </button>
+        <a href={domainPath('activity')} aria-current={domain ? 'page' : undefined}>
+          Event log
+        </a>
+      </nav>
+    )
+  return null
 }

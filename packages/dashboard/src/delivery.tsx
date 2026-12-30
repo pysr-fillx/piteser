@@ -37,7 +37,12 @@ export const deliveryStates: {
   { key: 'failed', label: 'failed', color: 'text-destructive', Icon: CircleX },
   { key: 'sending', label: 'sending', color: 'text-sky-700 dark:text-sky-300', Icon: Send },
   { key: 'pending', label: 'pending', color: 'text-amber-700 dark:text-amber-300', Icon: Clock3 },
-  { key: 'sent', label: 'confirmed', color: 'text-primary', Icon: CheckCheck },
+  {
+    key: 'sent',
+    label: 'confirmed',
+    color: 'text-emerald-700 dark:text-emerald-300',
+    Icon: CheckCheck,
+  },
   { key: 'closed', label: 'closed', color: 'text-muted-foreground', Icon: MailMinus },
   {
     key: 'untracked',

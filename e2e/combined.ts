@@ -40,7 +40,7 @@ async function report(child: ChildProcess, type: string) {
 }
 
 await test(
-  'Slack, Telegram, chat and the paired console share one production agent',
+  'Slack, Telegram, the paired workspace and dashboards share one production agent',
   { timeout: 18000 },
   async (t) => {
     const home = await mkdtemp(join(tmpdir(), 'piteser-combined-'))
@@ -109,31 +109,28 @@ console.log('Bring fruit and a picnic blanket.')
     assert.equal(slack.clients.size, 1)
 
     const page = await web('/')
-    const script = /<script[^>]+src="(\/assets\/[\w.-]+\.js)"/.exec(await page.text())?.[1]
+    const document = await page.text()
+    const script = /<script[^>]+src="(\/assets\/[\w.-]+\.js)"/.exec(document)?.[1]
     assert.ok(script, 'Expected the compiled PWA entry point')
     const bundle = await web(script)
     assert.equal(bundle.status, 200)
     assert.match(bundle.headers.get('content-type') ?? '', /javascript/)
     assert.ok((await bundle.text()).length > 0)
-    // The release installs production dependencies after building both UIs.
-    // A successful chat build alone does not guarantee the console shipped.
+    // Every deep link boots the same installed application, including after a release.
     const assets = new Set<string>()
-    let consoleHtml: string | undefined
     for (const domain of domains) {
       const shell = await web(domainPath(domain))
       assert.equal(shell.status, 200)
       assert.equal(shell.headers.get('cache-control'), 'no-store')
       const html = await shell.text()
-      consoleHtml ??= html
-      assert.equal(html, consoleHtml, 'Every console deep link must return the same shell')
-      assert.match(html, /<script[^>]+src="\/console\/assets\/[\w.-]+\.js"/)
-      assert.match(html, /href="\/console\/assets\/[\w.-]+\.css"/)
-      for (const match of html.matchAll(/(?:src|href)="(\/console\/assets\/[\w.-]+)"/g))
+      assert.equal(html, document)
+      assert.match(html, /href="\/assets\/[\w.-]+\.css"/)
+      for (const match of html.matchAll(/(?:src|href)="(\/assets\/[\w.-]+)"/g))
         assets.add(match[1]!)
     }
     // Lazy routes do not appear as script tags in the entry document.
-    for (const file of await readdir(new URL('../apps/web/dist/console/assets/', import.meta.url)))
-      assets.add('/console/assets/' + file)
+    for (const file of await readdir(new URL('../apps/web/dist/assets/', import.meta.url)))
+      assets.add('/assets/' + file)
     for (const path of assets) {
       const asset = await web(path)
       assert.equal(asset.status, 200, path)
