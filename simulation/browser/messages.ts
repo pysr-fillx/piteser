@@ -252,7 +252,9 @@ export default scenario(
       const toggle = page.getByRole('button', { name: 'Toggle sidebar' })
       const navigation = page.getByRole('navigation', { name: 'Workspace' })
       const select = async (name: string) => {
-        await navigation.getByRole('link', { name, exact: true }).click()
+        await navigation
+          .getByRole('link', { name: name === 'Telegram' ? 'Telegram Bot' : name, exact: true })
+          .click()
         await advance(64)
         await page.getByRole('heading', { name, exact: true }).waitFor()
       }
@@ -270,7 +272,7 @@ export default scenario(
       assert.deepEqual(await links.allTextContents(), [
         'All',
         'Slack',
-        'Telegram',
+        'Telegram Bot',
         'Timer',
         'Manual',
       ])
@@ -364,7 +366,7 @@ export default scenario(
       await sources.nth(59).waitFor()
       await select('Telegram')
       assert.deepEqual(await navigation.locator('[aria-current=page]').allTextContents(), [
-        'Telegram',
+        'Telegram Bot',
       ])
       await page.locator('.message-row').nth(4).waitFor()
       assert.equal(await page.locator('.message-row').count(), 5)

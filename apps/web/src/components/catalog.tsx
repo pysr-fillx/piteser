@@ -369,7 +369,7 @@ export function Connections({ data }: Pick<Props, 'data'>) {
       <p className="text-muted mb-4">
         {data.sample
           ? 'These sample connections use simulated data. No services are contacted.'
-          : 'These targets come from tools.json. Opening this list does not verify provider access.'}
+          : 'Agent connections come from tools.json. Test individual reads in Tools.'}
       </p>
       <div className="catalog-connections">
         {Array.from(groups, ([key, tools]) => {

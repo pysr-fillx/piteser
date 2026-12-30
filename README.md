@@ -1,6 +1,6 @@
 # Piteser
 
-Piteser records Slack, Telegram, Timer and Manual events in a private SQLite journal. Slack and Telegram only receive messages by default. You can [enable timed agent replies in Slack](#enable-timed-agent-replies-in-slack) separately.
+Piteser records Slack, Telegram Bot, Timer and Manual events in a private SQLite journal. Both bot connectors receive messages by default. You can [enable timed agent replies in Slack](#enable-timed-agent-replies-in-slack) separately.
 
 ## Ingestion
 
@@ -8,9 +8,13 @@ With Node.js 24 or newer, run `npm ci` and `npm run web`, then open [Piteser](ht
 
 - [**All**](http://127.0.0.1:4173/?source=all) combines Slack, Telegram, completed timers and manual entries, newest receipt first. Search or filter by event type and time range. Pending timers stay in **Timer**.
 - **Slack** shows owner direct messages and app mentions. Use the message-type menu to filter these or find messages with files.
-- **Telegram** shows private messages, documents and photos sent to the bot by its owner.
+- **Telegram Bot** shows private messages, documents and photos sent to the bot by its owner.
 - **Timer** schedules local events. In **All timers** or **Scheduled**, enter text, choose a delay in seconds, minutes or hours, then select **Start timer**. Select a reminder under **Up next** to see its full text and deadline or cancel it. **Completed** shows the searchable history. The web server handles deadlines while the tab is closed. On restart, it records any overdue events with their original scheduled time.
 - **Manual** records typed text immediately. Press Enter or select **Submit event**. Use Shift+Enter for a new line.
+
+### Telegram Personal
+
+Use [Telegram Personal](docs/telegram-personal.md) to sign in to your own account with TDLib, approve individual chats and review each send. The paired workspace keeps these chats separate from bot ingestion and agent access. Try the sample account at [/telegram-personal](http://127.0.0.1:4174/telegram-personal) with `npm run demo:web`.
 
 ### Browse Slack and Telegram
 
@@ -22,7 +26,7 @@ Both sources have three views. Switch views above the feed. Search, message type
 
 In the secondary sidebar, expand **Channels** or **Direct messages** in Slack, or choose a Telegram chat or topic. Your selection carries across the three views. In an open conversation, search and filters apply to that chat. **All Slack** and **All Telegram** return to the full feed for that source. On phones, use the picker above the feed or open a conversation from the list.
 
-Slack groups consecutive messages from the same sender in five-minute intervals. Telegram shows topic names alongside their parent chat. Piteser shows only messages it has received. It never fetches conversation history or file contents.
+Slack groups consecutive messages from the same sender in five-minute intervals. Telegram shows topic names alongside their parent chat. The ingestion views show only received messages. The bot connectors never fetch conversation history or file contents.
 
 Message details render [Slack mrkdwn](https://docs.slack.dev/messaging/formatting-message-text/) and [Telegram message and caption entities](https://core.telegram.org/bots/api#messageentity). Open a message to follow links or reveal spoilers. **Copy text** copies the original text or caption, including Slack markup. Older Telegram receipts without formatting ranges stay plain.
 
@@ -64,17 +68,17 @@ npm ci
 npm run init
 ```
 
-Fill in one or both groups in the private `.env` file. [The template](.env.example) lists the settings. Keep unused groups blank. A partially configured source fails startup.
+Choose the bot connectors in the private `.env` file, or set up [Telegram Personal](docs/telegram-personal.md) on its own. [The template](.env.example) lists the settings. Keep unused groups blank. A partially configured source fails startup.
 
 - **Slack** uses Socket Mode. Install the app with [the manifest](manifest.json) and create an app-level token with `connections:write`. Set the workspace, app and human owner IDs, bot token and app token. Ingestion needs only `im:history` and `app_mentions:read`. Invite it to channels where it should receive mentions.
-- **Telegram** uses the Bot API. Set `TELEGRAM_BOT_TOKEN` and the numeric `TELEGRAM_OWNER_ID`. Use a single long poller per token with no active webhook.
+- **Telegram Bot** uses the Bot API. Set `TELEGRAM_BOT_TOKEN` and the numeric `TELEGRAM_OWNER_ID`. Use a single long poller per token with no active webhook.
 
 ```sh
 npm run doctor
 npm start
 ```
 
-The diagnostic command verifies the configured bot identities with Slack `auth.test` and Telegram `getMe`. It does not start receiving events or test delivery. The listener opens Socket Mode and/or polls `getUpdates`. Stop it with Ctrl+C or SIGTERM.
+The diagnostic command verifies the configured bot identities with Slack `auth.test` and Telegram `getMe`. It does not start receiving events or test delivery. The bot connectors open Socket Mode or poll `getUpdates` when configured. Stop it with Ctrl+C or SIGTERM.
 
 ## Enable timed agent replies in Slack
 
