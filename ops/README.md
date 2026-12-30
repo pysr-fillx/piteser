@@ -14,6 +14,8 @@ Expect a brief interruption during a switch. Committed commands survive the swit
 
 Existing supervisors can still launch and check releases through [src/main.js](../src/main.js). The TypeScript migration needs no host change to deploy the app. When upgrading the supervisor itself from `service.mjs` to `service.mts`, copy both new files and regenerate the plist. After verifying the new supervisor with `--prepare`, unload the old job, install the updated plist and bootstrap it as described below.
 
+The [CLI](../apps/bot/src/main.ts) loads only the selected command. The supervisor's `--doctor` process uses the same [Slack installation check](../packages/slack/src/installation.ts) as the listener and Tools dashboard. It can verify the workspace without loading Socket Mode, SQLite, model providers or Telegram. The [listener](../apps/bot/src/listener.ts) still has to connect and report readiness before promotion.
+
 ## Release timing
 
 The target is one to two minutes. Measure CI from workflow creation through the last completed job, including runner queues. Measure deployment from the push to `main` through `connectedAt` for its SHA in `current.json`. Check the public build and Work link after that. Runner capacity, dependency downloads and retries can extend either interval.

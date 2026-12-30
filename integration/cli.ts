@@ -22,7 +22,7 @@ test('init copies the private template once and preserves existing settings', as
 
 // This suite also runs with production dependencies only. Exercise the same path
 // as an installed supervisor, with no network access or real Slack credentials.
-test('the deployed doctor runs auth.test without opening a listener', () => {
+test('the deployed doctor runs auth.test without loading the listener stack', () => {
   const output = execFileSync(
     process.execPath,
     ['--import', './demo/mock-slack.ts', 'src/main.js', '--doctor'],

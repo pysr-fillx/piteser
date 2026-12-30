@@ -3,10 +3,14 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "exports": "./src/index.ts",
+  "exports": {
+    ".": "./src/index.ts",
+    "./installation": "./src/installation.ts"
+  },
   "dependencies": {
     "@piteser/core": "0.1.0",
     "@slack/bolt": "5.2.1",
+    "@slack/web-api": "8.10.0",
     "zod": "4.6.7"
   }
 }
