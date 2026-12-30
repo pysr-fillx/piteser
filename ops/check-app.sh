@@ -14,6 +14,22 @@ scratch="$(mktemp -d "$base/piteser-app.XXXXXXXX")"
 trap 'rm -rf "$scratch"' EXIT
 export NODE_COMPILE_CACHE="$scratch/compiled"
 
+run_integrations() {
+  if [[ "$group" = all ]]; then
+    npm run test:integration
+    return
+  fi
+  # On the Intel integration runner, let the other processes finish before
+  # timing a fresh listener process. Keep both six-second readiness checks.
+  local file
+  local others=()
+  for file in integration/*.ts; do
+    if [[ "$file" != integration/lifecycle.ts ]]; then others+=("$file"); fi
+  done
+  node --test --test-concurrency=4 "${others[@]}" || return 1
+  node --test integration/lifecycle.ts
+}
+
 # Only the build writes dist. Every simulation process owns its clock and
 # runs all repeats of its scenarios. Integrations use temporary workspaces.
 jobs=()
@@ -31,7 +47,7 @@ if [[ "$group" = all || "$group" = simulations ]]; then
   done
 fi
 if [[ "$group" = all || "$group" = integrations ]]; then
-  npm run test:integration &
+  run_integrations &
   jobs+=("$!")
   groups+=(integrations)
 fi
