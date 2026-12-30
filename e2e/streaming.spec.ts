@@ -48,17 +48,57 @@ test('the compact private composer keeps its draft through file and model option
   await expect(page.getByRole('article')).toContainText('Piteser received draft.txt')
 })
 
+async function advance(page: Page, app: Fixture, title: string) {
+  const response = await page.request.post(app.origin + '/api/commands', {
+    headers: { Origin: app.origin },
+    data: { requestId: crypto.randomUUID(), command: { type: 'task.create', title } },
+  })
+  expect(response.ok()).toBe(true)
+}
+
+test('a delayed first thread read cannot replace a finished reply with Thinking', async ({
+  page,
+  app,
+}) => {
+  // Keep the first real SQLite snapshot in flight across both stream checkpoints.
+  await page.evaluate(() => {
+    const request = window.fetch.bind(window)
+    let first = true
+    window.fetch = async (path, init) => {
+      if (!first || typeof path !== 'string' || !path.startsWith('/api/threads/'))
+        return request(path, init)
+      first = false
+      const response = await request(path, init)
+      const snapshot = await response.json()
+      document.documentElement.dataset.heldTurn = snapshot.turns.at(-1).status
+      await new Promise<void>((resolve) =>
+        window.addEventListener('release-thread', () => resolve(), { once: true }),
+      )
+      document.documentElement.dataset.heldTurn = 'released'
+      return Response.json(snapshot)
+    }
+  })
+  await button(page, 'New chat').click()
+  await composer(page).fill('Show a streaming example')
+  await button(page, 'Send message').click()
+  const reply = page.locator('article .prose')
+  await expect(reply.locator('strong')).toHaveText('Ready')
+  await expect(page.locator('html')).toHaveAttribute('data-held-turn', 'running')
+  await advance(page, app, 'Show details')
+  await expect(reply.getByRole('table')).toContainText('Verified')
+  await advance(page, app, 'Finish reply')
+  await expect(button(page, 'Copy reply')).toBeVisible()
+  await page.evaluate(() => window.dispatchEvent(new Event('release-thread')))
+  await expect(page.locator('html')).toHaveAttribute('data-held-turn', 'released')
+  await expect(reply).toHaveAttribute('aria-busy', 'false')
+  await expect(reply.getByRole('link')).toHaveAttribute('href', 'https://example.test/report')
+  await expect(button(page, 'Stop reply')).toHaveCount(0)
+})
+
 test('streaming Markdown stays in place and enables links and copy only after completion', async ({
   app,
   page,
 }) => {
-  const advance = async (title: string) => {
-    const response = await page.request.post(app.origin + '/api/commands', {
-      headers: { Origin: app.origin },
-      data: { requestId: crypto.randomUUID(), command: { type: 'task.create', title } },
-    })
-    expect(response.ok()).toBe(true)
-  }
   // Restrict the clipboard substitute to this test page, including WebKit.
   await page.evaluate(() => {
     Object.defineProperty(navigator, 'clipboard', {
@@ -75,7 +115,7 @@ test('streaming Markdown stays in place and enables links and copy only after co
   const reply = page.locator('article .prose')
   await expect(reply.locator('strong')).toHaveText('Ready')
   await expect(button(page, 'Stop reply')).toBeVisible()
-  await advance('Show details')
+  await advance(page, app, 'Show details')
   await expect(reply.getByRole('table')).toContainText('Verified')
   await expect(reply.getByRole('link')).toHaveCount(0)
   await expect(reply.getByRole('img')).toHaveCount(0)
@@ -92,7 +132,7 @@ test('streaming Markdown stays in place and enables links and copy only after co
     await document.fonts.ready
     return node.getBoundingClientRect().height
   })
-  await advance('Finish reply')
+  await advance(page, app, 'Finish reply')
   await expect(button(page, 'Copy reply')).toBeVisible()
   await expect(reply.getByRole('link')).toHaveAttribute('href', 'https://example.test/report')
   await expect(reply.locator('img')).toHaveCount(0)

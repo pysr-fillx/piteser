@@ -101,7 +101,7 @@ function ChannelHistory({
   const label = sourceLabel[selected.source]
   const thread = useQuery({
     queryKey: ['thread', selected.id],
-    queryFn: () => api.thread(selected.id),
+    queryFn: ({ signal }) => api.thread(selected.id, signal),
   })
   const turn = thread.data?.turns.at(-1)
   // The prompt is a visible, editable quotation in a *new web chat*. The
