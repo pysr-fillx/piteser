@@ -51,7 +51,7 @@ jobs:
       fail-fast: false
       matrix:
         browser: [webkit]
-        shard: [1/10, 2/10, 3/10, 4/10, 5/10, 6/10, 7/10, 8/10, 9/10, 10/10]
+        shard: [1/12, 2/12, 3/12, 4/12, 5/12, 6/12, 7/12, 8/12, 9/12, 10/12, 11/12, 12/12]
     steps: &browser-steps
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -71,15 +71,15 @@ jobs:
       fail-fast: false
       matrix:
         browser: [chromium]
-        shard: [1/7, 2/7, 3/7, 4/7, 5/7, 6/7, 7/7]
+        shard: [1/5, 2/5, 3/5, 4/5, 5/5]
     steps: *browser-steps
 
   macos:
     # The deployment host runs these checks on every staged main release.
     # Pull requests never run on the deployment host.
     if: github.event_name != 'push'
-    name: macOS (arm64)
-    runs-on: macos-15
+    name: macOS (x64)
+    runs-on: macos-26-intel
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
