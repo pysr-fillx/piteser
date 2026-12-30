@@ -74,11 +74,11 @@ The diagnostic command verifies the configured bot identities with Slack `auth.t
 
 ## Enable timed agent replies in Slack
 
-Only enable replies if the chosen agent may receive the text of owner DMs and human app mentions. The listener sends the current message text without the leading bot tag. It sends no files, journal history or Slack credentials. Telegram and local events never trigger Slack replies.
+Only enable replies if the chosen agent may receive the text of owner DMs and human app mentions. By default, the listener sends the current message text without the leading bot tag and excludes files, journal history and Slack credentials. [Private owner investigations](docs/slack-tools.md) can separately grant scoped tools in owner DMs. Channel mentions stay text-only. Telegram and local events never trigger Slack replies.
 
 1. Add the [`chat:write` bot scope](https://docs.slack.dev/reference/scopes/chat.write/) to the existing installation alongside the two read scopes and reinstall the Slack app. The repository manifest keeps its read-only defaults.
 2. In the listener's private `.env`, set `PITESER_SLACK_REPLIES=on`, set `PITESER_SLACK_AGENT_URL` to the complete Chat Completions endpoint, and set `PITESER_SLACK_AGENT_MODEL` to a model it serves. Set `PITESER_SLACK_AGENT_API_KEY` if the endpoint needs a bearer token. Use HTTPS or an HTTP loopback URL such as `http://127.0.0.1:8080/v1/chat/completions`.
-3. Run `npm run doctor` and restart the listener. The diagnostic checks the bot scopes and configuration without sending a prompt or posting a message. To disable replies, set `PITESER_SLACK_REPLIES=off` and restart.
+3. Run `npm run doctor` and restart the listener. The diagnostic checks the bot scopes and configuration without sending a prompt or posting a message. To disable replies, set `PITESER_SLACK_TOOLS=off` and `PITESER_SLACK_REPLIES=off` and restart.
 
 After storing a new message and attempting to acknowledge delivery, the listener [posts](https://docs.slack.dev/reference/methods/chat.postMessage/) **Thinking…** in the DM or originating thread. Channel mentions start a thread if needed. The listener times the agent request and [edits that same reply](https://docs.slack.dev/reference/methods/chat.update/) with the answer and a [context footer](https://docs.slack.dev/reference/block-kit/blocks/context-block/) such as **Took 1m 2s**. Bot messages, duplicates, bare mentions and file-only messages never start the agent.
 
