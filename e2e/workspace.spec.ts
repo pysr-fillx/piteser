@@ -432,24 +432,35 @@ test('Duo chat aligns both speakers and composer across unfolding, rotation and 
     Object.defineProperty(navigator, 'maxTouchPoints', { value: 5 })
   })
   await open(page, app)
-  for (const title of [
-    'Confirm which two teams will try the first version.',
-    'Send the welcome message and check instructions on a small screen.',
-    'Schedule a short check-in with the volunteers.',
-    'Prepare a feedback form for each participant.',
-    'Write down the decisions before the rollout.',
-  ]) {
+  async function createTask(title: string) {
     const response = await page.request.post(app.origin + '/api/commands', {
       headers: { Origin: app.origin },
       data: { requestId: crypto.randomUUID(), command: { type: 'task.create', title } },
     })
     expect(response.ok()).toBe(true)
   }
+  for (const title of [
+    'Confirm which two teams will try the first version.',
+    'Send the welcome message and check instructions on a small screen.',
+    'Schedule a short check-in with the volunteers.',
+    'Prepare a feedback form for each participant.',
+    'Write down the decisions before the rollout.',
+  ])
+    await createTask(title)
   await send(page, 'What should we finish before the pilot?')
   await expect(page.getByRole('article').getByRole('listitem')).toHaveCount(5, { timeout: 10000 })
+  await expect(button(page, 'Stop reply')).toBeVisible()
   const composer = page.getByRole('textbox', { name: 'Message Piteser' })
   const draft = 'Keep this across both rotations'
   await composer.fill(draft)
+  await expect(composer).toHaveValue(draft)
+  await expect(button(page, 'Queue follow-up')).toBeEnabled()
+  // A task event releases the fixture's last stream checkpoint. Verify that
+  // completing the reply preserves the draft before changing the viewport.
+  await createTask('Review the pilot plan')
+  await expect(button(page, 'Copy reply')).toBeVisible()
+  await expect(button(page, 'Send message')).toBeEnabled()
+  await expect(composer).toHaveValue(draft)
   // WebKit can publish a delayed viewport event as the display rotates.
   // Keep the simulated hardware inset in force through that event.
   await page.addStyleTag({

@@ -207,6 +207,12 @@ const models: Models = {
     const text = tasks.length
       ? 'Your open tasks\n\n' + tasks.map((task) => '- ' + task).join('\n')
       : 'You have a clear schedule. What would you like to work on first?'
+    if (prompt === 'What should we finish before the pilot?') {
+      // Let the paired device start its next draft before this turn commits.
+      yield text
+      await once(checkpoints, 'advance', { signal })
+      return
+    }
     for (const part of text.split(/(?<=\s)/)) {
       await delay(45, undefined, { signal })
       yield part
