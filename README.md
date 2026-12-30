@@ -165,3 +165,5 @@ The runner compares observations across replays. The full check also runs type c
 ## Agent tools
 
 [Configure scoped read tools and run a private investigation](docs/tools.md). Tool access is opt-in and independent of Slack replies. Use `npm run tools -- list` to inspect the configured grants without contacting any provider.
+
+[Receive GitHub failures and CloudWatch alarms](docs/automation.md) from a trusted delivery process. Recording an event and starting an investigation are separate settings.

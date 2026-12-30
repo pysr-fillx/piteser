@@ -20,15 +20,24 @@ const config = z.strictObject({
   github: z
     .strictObject({
       repository: repositoryName.toLowerCase(),
+      automate: z.boolean().default(false),
       read: access,
     })
     .optional(),
   aws: z
     .strictObject({
       target: awsTarget,
+      automate: z.boolean().default(false),
+      alarmName: z
+        .string()
+        .min(1)
+        .max(255)
+        .regex(/^[^\p{Cc}]+$/u)
+        .optional(),
       service: access,
       logs: access,
     })
+    .refine((value) => !value.automate || !!value.alarmName)
     .optional(),
 })
 type Grants = z.infer<typeof access>
