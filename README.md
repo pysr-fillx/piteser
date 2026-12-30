@@ -28,6 +28,8 @@ Both sources have three views. Switch views above the feed. Search, message type
 
 In the secondary sidebar, expand **Channels** or **Direct messages** in Slack, or choose a Telegram chat or topic. Your selection carries across the three views. In an open conversation, search and filters apply to that chat. **All Slack** and **All Telegram** return to the full feed for that source. On phones, use the picker above the feed or open a conversation from the list.
 
+**Telegram Personal → All messages** brings approved chats together with the same grouping controls. Use **Create work** on a message or enable [per-chat work triggers](docs/telegram-personal.md#create-work-from-telegram-personal) in **Permissions**. Proposals go to **Work → All requests**. Only trusted chats should use automatic assignment. Triggers start off, and sending always requires review.
+
 Slack groups consecutive messages from the same sender in five-minute intervals. Telegram shows topic names alongside their parent chat. The ingestion views show only received messages. The bot connectors never fetch conversation history or file contents.
 
 Message details render [Slack mrkdwn](https://docs.slack.dev/messaging/formatting-message-text/) and [Telegram message and caption entities](https://core.telegram.org/bots/api#messageentity). Open a message to follow links or reveal spoilers. **Copy text** copies the original text or caption, including Slack markup. Older Telegram receipts without formatting ranges stay plain.

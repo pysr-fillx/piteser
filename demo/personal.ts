@@ -1,7 +1,10 @@
 import { Scribe, type RoomInfo, type Message } from '@piteser/telegram/personal'
 
 // This client is only injected by the demo and offline browser simulations.
-export function samplePersonal(now = Date.now()) {
+export function samplePersonal(
+  now = Date.now(),
+  setup?: (post: (room: string, text: string) => Promise<void>) => void,
+) {
   const rooms: RoomInfo[] = [
     { id: '401', name: 'Saved Messages', type: 'saved' },
     { id: '-402', name: 'Design studio', type: 'group' },
@@ -34,7 +37,7 @@ export function samplePersonal(now = Date.now()) {
   add('-402', 'Mira Chen', 'See you in the studio at three.', 2)
   add('403', 'Mira Chen', 'I saved a few of the cover sketches for you.', 30)
   add('-404', 'Leah Reed', 'Saturday at the park entrance?', 60)
-  return new Scribe(
+  const client = new Scribe(
     {
       async account() {
         return { id: '401', name: 'Alex Morgan' }
@@ -68,6 +71,12 @@ export function samplePersonal(now = Date.now()) {
         threads.clear()
       },
     },
-    { directory: ':memory:', key: 'sample-telegram-personal' },
+    { directory: ':memory:', key: 'sample-telegram-personal', ...(setup && { now: () => now }) },
   )
+  setup?.(async (room, text) => {
+    const message = add(room, 'Mira Chen', text, 0)
+    message.incoming = { mentioned: text.includes('@alex') }
+    await client.receive('401', room, message.id)
+  })
+  return client
 }

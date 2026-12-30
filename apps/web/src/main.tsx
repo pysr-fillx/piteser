@@ -54,6 +54,7 @@ import { agent } from '../agents.ts'
 import { WorkDashboard } from './work/dashboard.tsx'
 import { Operations } from './components/operations.tsx'
 import { usePersonalInbox } from './personal/inbox.ts'
+import { useChatFocus, ChatProvider } from './personal/work.tsx'
 import { TelegramPersonal } from './personal/workspace.tsx'
 import { ActivitySidebar } from './components/activity.tsx'
 import { awsFilters, AwsCoverage } from './components/aws.tsx'
@@ -171,10 +172,10 @@ const speeds = [
 function Ingestion() {
   const { source: active = 'slack' } = messages.useSearch()
   const navigate = useNavigate()
-  const [focus, setFocus] = useState<string>()
+  const { focus, select: setFocus } = useChatFocus()
   useEffect(() => {
     if (active !== 'personal') setFocus(undefined)
-  }, [active])
+  }, [active, setFocus])
   return (
     <Workspace
       active={active}
@@ -693,7 +694,9 @@ createRoot(document.getElementById('root')!).render(
     <QueryClientProvider client={client}>
       <DevicePairing>
         <SidebarProvider>
-          <RouterProvider router={router} />
+          <ChatProvider>
+            <RouterProvider router={router} />
+          </ChatProvider>
         </SidebarProvider>
       </DevicePairing>
     </QueryClientProvider>

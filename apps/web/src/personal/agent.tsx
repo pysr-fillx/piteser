@@ -197,15 +197,19 @@ export function AgentPanel({
                 : ' only. Leave Telegram content out of your instructions.') +
               ' Drafts always require your approval.'}
         </p>
-        {!canDraft && <p>Clear the composer and reply selection to create a new draft.</p>}
+        {room.rules.write && !canDraft && (
+          <p>Clear the composer and reply selection to create a new draft.</p>
+        )}
         <div className="flex gap-2">
           <Button variant="solid" disabled={!ready} onClick={() => void run('ask')}>
             <Sparkles size={14} />
             Ask privately
           </Button>
-          <Button disabled={!ready || !canDraft} onClick={() => void run('draft')}>
-            Create draft
-          </Button>
+          {room.rules.write && (
+            <Button disabled={!ready || !canDraft} onClick={() => void run('draft')}>
+              Create draft
+            </Button>
+          )}
         </div>
         {busy && <div role="status">Waiting for {provider}…</div>}
         {error && (

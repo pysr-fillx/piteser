@@ -34,6 +34,7 @@ function useList<T extends { next: number | null }>(
   return useInfiniteQuery({
     queryKey: ['work', resource, 'list', filter, q, event],
     initialPageParam: 0,
+    refetchInterval: 15000,
     enabled,
     queryFn({ signal, pageParam }) {
       const params = new URLSearchParams({ filter, q, offset: String(pageParam) })

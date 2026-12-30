@@ -15,7 +15,10 @@ export default scenario(
     try {
       await seedJournal(sim.directory, sim.now())
       for (const mobile of [false, true]) {
-        const client = samplePersonal(sim.now())
+        let post!: (room: string, text: string) => Promise<void>
+        const client = samplePersonal(sim.now(), (receive) => {
+          post = receive
+        })
         const app = messagesApp(sim.directory, labels, undefined, undefined, client)
         const page = await browser.newPage({
           locale: 'en-US',
@@ -61,9 +64,12 @@ export default scenario(
             sim.step(name, { title: await page.title(), width })
             if (capture) await page.screenshot({ path: join(capture, name + '.png') })
           }
+          await page.clock.setFixedTime(sim.now())
           await page.goto(origin + '/operations?tab=connections')
           await main.getByRole('link', { name: /Telegram Personal.*Open chats/ }).click()
-          const studio = page.getByRole('button', { name: /Design studio/ })
+          const studio = page
+            .locator('.directory-sidebar')
+            .getByRole('button', { name: /Design studio/ })
           await studio.waitFor()
           await observe('chats')
           await studio.click()
@@ -131,6 +137,68 @@ export default scenario(
           await button('Review').click()
           await button('Simulate send').click()
           await main.getByText('I’ll bring both sets of prints.').waitFor()
+          await button('Chat permissions').click()
+          await panel.getByRole('radio', { name: /Propose requests/ }).check()
+          await observe('permissions')
+          await button('Save permissions').click()
+          await main.getByText(/Proposals on/).waitFor()
+          await post('-402', '@alex Can you review the updated proofs?')
+          if (mobile) await button('Back to chats').click()
+          await page.getByRole('button', { name: /Mira Chen.*Direct message/ }).click()
+          const viewed = page.waitForResponse(
+            (response) =>
+              response.url().endsWith('/view') &&
+              response.request().postDataJSON()?.roomId === '403',
+          )
+          await button('Approve chat').click()
+          await main.getByText(/cover sketches/).waitFor()
+          await viewed
+          if (mobile) await button('Back to chats').click()
+          const receipts = actions.filter((a) => a.endsWith('/view')).length
+          await button('All messages').click()
+          await main.getByText(/updated proofs/).waitFor()
+          await main.getByText(/cover sketches/).waitFor()
+          assert.equal(await main.getByText('Saturday at the park entrance?').count(), 0)
+          await observe('all-messages')
+          const messages = page.getByRole('searchbox', { name: 'Search messages' })
+          await messages.fill('cover sketches')
+          assert.equal(await main.locator('.chat-rows li').count(), 1)
+          await messages.fill('')
+          await button('Content').click()
+          await page
+            .getByRole('group', { name: 'Content type' })
+            .getByRole('button', { name: /Photos/ })
+            .click()
+          await main.getByText(/No matching messages/).waitFor()
+          await button('Conversation').click()
+          assert.equal(await main.locator('.chat-rows li').count(), 2)
+          await button('Day').click()
+          assert.equal(actions.filter((a) => a.endsWith('/view')).length, receipts)
+          await main.getByText(/updated proofs/).click()
+          await button('Create work').click()
+          await button('Create and open work').click()
+          await button('Accept').waitFor()
+          await observe('proposal')
+          await main.locator('.work-origin').click()
+          await panel.getByText(/updated proofs/).waitFor()
+          await observe('private-source')
+          await button('Close').click()
+          await button('Accept').click()
+          await button('Mark fulfilled').waitFor()
+          await main.locator('.work-origin').click()
+          await button('Open chat').click()
+          await main.getByText(/updated proofs/).waitFor()
+          if (mobile) await button('Back to chats').click()
+          await button('All messages').click()
+          await main.getByText(/cover sketches/).click()
+          await button('Create work').click()
+          await button('Create and open work').click()
+          await main
+            .getByRole('heading', { name: /Follow up on a Telegram Personal message/ })
+            .waitFor()
+          await observe('linked-work')
+          await page.goto(origin + '/?source=personal')
+          await studio.click()
           await button('Revoke access').click()
           await main.getByText('I’ll bring both sets of prints.').waitFor({ state: 'hidden' })
           await studio.click()

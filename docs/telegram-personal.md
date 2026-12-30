@@ -32,6 +32,34 @@ node --env-file="$HOME/.config/piteser/slack.env" apps/bot/src/telegram-login.ts
 
 The view looks at the first 500 entries in Telegram’s main list and includes up to 20 approved chats. It previews up to 240 characters from each of their ten most recent supported messages with text. Use the chat view for older messages and files. Loading previews does not mark messages as read. Changes to access invalidate the feed even when ordinary auto-refresh is paused.
 
+### All messages
+
+In **Telegram Personal**, select **All messages** above the chat list. It includes approved chats across the main list, including those beyond the first page. Choose **Day**, **Content**, or **Conversation** just as in Slack. Conversation shows the latest matching message per chat. Search matches the loaded text, people, chats and filenames. Use the chat type and time filters together or choose **Load earlier messages** to extend the search. After loading older pages, refresh to return to the latest messages.
+
+Browsing the feed or inspecting a private source leaves read receipts alone. **Open chat** can mark visible messages as read.
+
+## Create work from Telegram Personal
+
+Select a message in **All messages**, or use the **Create work** icon beside a message in an approved chat. Confirm **Create and open work**. This creates an accepted request and an open item on the shared **Work** dashboard. If the message already has a request, Piteser opens that request or its assigned work. You can edit the title, assign an owner and set completion criteria in Work.
+
+For automatic triggers, open a chat and choose **Permissions → New work**.
+
+- **Off** is the default for new and existing chats. Manual creation stays available.
+- **Propose requests** puts matches in **Work → All requests → Proposed**. Open **Original event** to inspect the message, then accept or decline. Use **Create work** or **Assign to work** to track the outcome.
+- **Auto-assign** creates work immediately and records the chosen Work owner. Choose this only for a trusted chat. Assigning an owner never launches a provider or a send.
+- In **Saved Messages**, use **Create work** to turn your own new `/work` commands into unassigned work, or use **Auto-assign** to set an owner.
+
+Choose which events to use and select **Save permissions**. The host listens without a browser open. It evaluates only newly delivered, supported human text in approved chats. It ignores historical reads, edits, forwards, bots and outgoing messages outside Saved Messages.
+
+- Mentions match Telegram entities addressed to your account.
+- Direct requests match a limited set of English and Thai phrases such as “Could you check the deployment?” or “ช่วยตรวจสอบสถานะให้หน่อย”. In groups, the message must mention you. Other wording can be missed.
+- A command starts with `/work` followed by a task. In a chat set to propose, other people's commands also need acceptance.
+- Telegram replies to a tracked message or a previous follow-up update the same open request and its work history. They do not reopen closed work. The private source shows the original and up to five recent replies.
+
+The shared journal stores a generic receipt with the trigger type and an opaque reference. Only a paired device with current chat access can resolve it. The original message is read from Telegram on demand and may change or disappear. The private permission database holds the rules and encrypted source pointers. Revoking a chat removes those rules and pointers permanently, including on reapproval. The shared work, history and anything you type into Work remain visible in the workspace. Keep sensitive details out of shared fields.
+
+**Ask agents** and **Allow sending** are independent chat permissions. Saving changes cancels pending reviews for all devices. Agents still need a deliberate request and permission for each selection. Every send requires approval.
+
 ## Ask an agent or draft a reply
 
 Enable this only if you trust both launchers, their remote providers and every paired device. The host must have working `cod` and `claudeo` commands under the listener account. Set `PITESER_TOOLS=on` and `PITESER_TELEGRAM_AGENTS=on` in the listener environment. If necessary, set `PITESER_PROVIDER_PATH` to trusted absolute executable directories. Restart the listener. This feature uses the CLI sign-ins and needs no model API key in Piteser.

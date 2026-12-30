@@ -11,6 +11,7 @@ export type Rooms = {
   status: 'ready'
   account: Account
   rooms: Room[]
+  approvedCount: number
   nextOffset?: number
 }
 export type Target = { accountId: string; roomId: string }
