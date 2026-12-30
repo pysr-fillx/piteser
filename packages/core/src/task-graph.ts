@@ -6,7 +6,7 @@ export function activeTask(task: Task) {
 
 // Only IDs are stored. Readiness is derived from the current workspace and is
 // never a trigger to run a model. A missing or out-of-scope edge fails closed.
-export function taskGraph(tasks: Task[]) {
+export function taskGraph(tasks: Task[], hidden?: ReadonlySet<string>) {
   const byId = new Map(tasks.map((task) => [task.id, task]))
   const downstream = new Map<string, Task[]>()
   for (const task of tasks) {
@@ -18,10 +18,12 @@ export function taskGraph(tasks: Task[]) {
   }
 
   function dependencies(task: Task) {
-    return (task.dependsOn ?? []).map((id) => {
-      const parent = byId.get(id)
+    const parents = (task.dependsOn ?? []).map((id) => {
+      const parent = hidden?.has(id) ? undefined : byId.get(id)
       return parent?.project === task.project ? parent : undefined
     })
+    for (let i = 0; i < (task.unavailableDependencyCount ?? 0); i++) parents.push(undefined)
+    return parents
   }
   function dependents(task: Task) {
     return downstream.get(task.id) ?? []

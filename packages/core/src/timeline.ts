@@ -16,6 +16,8 @@ export const tokenUsage = z.object({ input: count, output: count, total: count }
 export type TokenUsage = z.infer<typeof tokenUsage>
 
 const call = model.extend({
+  // Historical calls and freeform Board participants can lack a stable ID.
+  botId: id.optional(),
   startedAt: count,
   finishedAt: count.optional(),
   status: z.enum(['running', 'completed', 'failed', 'cancelled', 'interrupted']),

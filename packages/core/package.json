@@ -5,7 +5,10 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
-    "./file-check": "./server/file-check.ts"
+    "./deadlines": "./server/deadlines.ts",
+    "./file-check": "./server/file-check.ts",
+    "./operations/*": "./src/operations/*.ts",
+    "./operations": "./src/operations/index.ts"
   },
   "scripts": {
     "typecheck": "tsrs --noEmit"

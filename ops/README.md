@@ -55,9 +55,12 @@ For a [Cloudflare Tunnel](https://developers.cloudflare.com/tunnel/concepts/rout
 
 The supervisor builds `apps/web/dist` before it removes development dependencies. Each build has a content-based ID in the HTML and service worker. HTTPS clients can install a waiting version in Settings or defer it. Keep the app open across a release to exercise this path. A failed asset download leaves the existing worker active. Check the local and HTTPS build IDs after the switch.
 
+The same listener serves Work at `/console` and the other [operations dashboards](../docs/operations.md) below it. Forward the path unchanged. Cache only the fingerprinted files under `/console/assets/`. Dashboard HTML contains no workspace data. The paired API and revision stream share the existing chat session.
+
 ```sh
 curl -fsS http://127.0.0.1:47197/ | grep piteser-version
 curl -fsS https://piteser.example.com/ | grep piteser-version
+curl -fsS https://piteser.example.com/console | grep '<title>Work'
 curl -fsS https://piteser.example.com/api/session
 ```
 

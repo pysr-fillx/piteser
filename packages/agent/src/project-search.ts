@@ -1,3 +1,4 @@
+import { deadlineSignal } from '@piteser/core/deadlines'
 import { execFile } from 'node:child_process'
 import { isAbsolute, join } from 'node:path'
 import { promisify } from 'node:util'
@@ -745,7 +746,7 @@ export async function searchProjects(
   const ranked: Ranked[] = []
   const traces: SourceTrace[] = []
   let checked = 0
-  const deadline = AbortSignal.any([signal, AbortSignal.timeout(12000)])
+  const deadline = AbortSignal.any([signal, deadlineSignal(12000)])
   if (mode === 'specialist') {
     const result = await endpoints(text, candidates, deadline)
     signal.throwIfAborted()

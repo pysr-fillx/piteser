@@ -10,6 +10,7 @@ import type { Approval, Bot, ProviderInfo, Source, Task, TeamCommand } from '@pi
 import type { Models } from './index.ts'
 import { AgentError, type DomainEvent, type Store } from './store.ts'
 import { archive, Assignments, busy } from './work.ts'
+import type { CommandReceipt } from './task-commands.ts'
 
 export const coordinator = 'piteser'
 
@@ -61,11 +62,19 @@ function createTask(title: string, bot: Bot, project?: ProjectKey): Task {
 export class Team {
   private readonly store: Store
   private readonly models: Models
+  private readonly hiddenTasks: () => ReadonlySet<string>
   readonly assignments: Assignments
 
-  constructor(store: Store, models: Models, shutdown: AbortSignal, enableProjects = false) {
+  constructor(
+    store: Store,
+    models: Models,
+    shutdown: AbortSignal,
+    hiddenTasks: () => ReadonlySet<string>,
+    enableProjects = false,
+  ) {
     this.store = store
     this.models = models
+    this.hiddenTasks = hiddenTasks
     const initial = defaults(models.providers())
     store.seedBots(initial)
     if (enableProjects) {
@@ -82,7 +91,7 @@ export class Team {
         saved.push(bot)
       }
     }
-    this.assignments = new Assignments(store, models, shutdown)
+    this.assignments = new Assignments(store, models, shutdown, hiddenTasks)
   }
 
   list() {
@@ -183,12 +192,35 @@ export class Team {
       source,
       createTask(action.title, this.get(coordinator), approval.project),
       bot,
-      true,
-      approval,
+      { approval },
     )
   }
 
-  dispatch(key: string, cmd: TeamCommand, source: Source, running: number) {
+  dispatch(
+    key: string,
+    cmd: TeamCommand,
+    source: Source,
+    running: number,
+    paired: boolean,
+    origin?: CommandReceipt,
+  ) {
+    if (cmd.type.startsWith('task.')) {
+      const hidden = this.hiddenTasks()
+      if ('id' in cmd && hidden.has(cmd.id)) throw new AgentError('Task not found.', 404)
+      if (
+        !paired &&
+        (cmd.type === 'task.dependencies' || (cmd.type === 'task.create' && cmd.dependsOn?.length))
+      )
+        throw new AgentError('Change dependencies in the paired app.', 403)
+      if (
+        !paired &&
+        (('project' in cmd && cmd.project) ||
+          ('id' in cmd && this.store.read('task', cmd.id)?.project))
+      )
+        throw new AgentError('Manage project tasks in the paired app.', 403)
+      if ('dependsOn' in cmd && cmd.dependsOn?.some((id) => hidden.has(id)))
+        throw new AgentError('Choose existing tasks in the same project or personal list.', 409)
+    }
     switch (cmd.type) {
       case 'bot.create':
       case 'bot.update':
@@ -215,6 +247,7 @@ export class Team {
         this.store.commit(key, {
           type: 'task.created',
           task: cmd.dependsOn?.length ? this.link(task, cmd.dependsOn) : task,
+          origin,
         })
         return 'Added task “' + cmd.title + '”.'
       }
@@ -226,7 +259,7 @@ export class Team {
           source,
           createTask(cmd.title, this.get(coordinator), cmd.project),
           bot,
-          true,
+          { origin },
         )
       }
     }
@@ -243,6 +276,9 @@ export class Team {
       case 'task.dependencies': {
         if (task.done)
           throw new AgentError('Reopen this task before changing its dependencies.', 409)
+        const hidden = this.hiddenTasks()
+        if (task.dependsOn?.some((id) => hidden.has(id)))
+          throw new AgentError('Reconnect the original account to change these dependencies.', 409)
         const previous = new Set(task.dependsOn)
         if (previous.size === cmd.dependsOn.length && cmd.dependsOn.every((id) => previous.has(id)))
           throw new AgentError('These dependencies are already saved.', 409)
@@ -256,7 +292,7 @@ export class Team {
         if (task.done) throw new AgentError('Reopen this task before running it.', 409)
         const bot = this.specialist(task.botId ?? coordinator, running, cmd.expectedBot)
         this.member(task.project, bot)
-        return this.assignments.start(key, source, task, bot, false)
+        return this.assignments.start(key, source, task, bot)
       }
       case 'task.assign': {
         if (task.done) throw new AgentError('Reopen this task before assigning it.', 409)
@@ -269,7 +305,7 @@ export class Team {
         return 'Assigned “' + task.title + '” to ' + bot.name + '.'
       }
       case 'task.set': {
-        const graph = taskGraph(this.store.list('task'))
+        const graph = taskGraph(this.store.list('task'), this.hiddenTasks())
         if (cmd.done && graph.blocked(task))
           throw new AgentError('Complete all dependencies before finishing this task.', 409)
         if (!cmd.done && task.done && !graph.canReopen(task))

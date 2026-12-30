@@ -12,6 +12,7 @@ import {
   WifiOff,
 } from 'lucide-react'
 import { RunRejected } from '@piteser/ag-ui'
+import { domainPath, isDomain } from '@piteser/core/operations'
 import {
   id as chatId,
   botLabel,
@@ -45,6 +46,7 @@ import {
   type TurnTarget,
 } from './continuity.tsx'
 import { Questions, Workflows } from './workflows.tsx'
+import { resolveReview, WorkReview, type WorkPanel } from './work-review.tsx'
 import { FollowUpCard } from './follow-up.tsx'
 import { discussionProject, projectWork } from './project-filter.tsx'
 import { MemoryConflicts } from './memory-conflicts.tsx'
@@ -73,9 +75,18 @@ function App() {
   useViewport()
   const session = useQuery({ queryKey: ['session'], queryFn: api.session })
   const [onboarding, setOnboarding] = useState(false)
+  // Only a known dashboard can be a pairing destination. Keep its filters in
+  // the fragment until pairing finishes, never accept a return URL.
+  const resume = /^#console\/([a-z]+)(\?[^#]*)?$/.exec(location.hash)
+  const destination =
+    session.data?.paired && resume?.[1] && isDomain(resume[1])
+      ? domainPath(resume[1]) + (resume[2] ?? '')
+      : undefined
   useEffect(() => {
     if (session.data?.paired === false) clearWorkspace()
-  }, [session.data?.paired])
+    if (destination) location.replace(destination)
+  }, [session.data?.paired, destination])
+  if (destination) return <Loading />
   if (!session.data)
     return <Loading {...(session.isError ? { retry: () => void session.refetch() } : {})} />
   if (!session.data.paired) return <Pair onPaired={() => setOnboarding(true)} />
@@ -122,6 +133,7 @@ function Connected({ appearance }: { appearance: Appearance }) {
         void refresh()
     })
     events.addEventListener('models', () => void refresh())
+    events.addEventListener('schedule', () => void refresh())
     const foreground = () => {
       if (!document.hidden) void queries.invalidateQueries()
     }
@@ -327,6 +339,7 @@ function Desk({
   const { following, actionable } = useBrief(state)
   const unread = unreadResults(state)
   const [focus, setFocus] = useState<InboxFocus>()
+  const [reviewPanel, setReviewPanel] = useState<WorkPanel>()
   const [inboxProject, filterInbox] = useState<ProjectKey>()
   const inboxState = inbox && inboxProject ? projectWork(state, inboxProject) : state
   const hasExtras = !!(
@@ -447,6 +460,7 @@ function Desk({
     if (next !== 'activity') sessionStorage.removeItem('inbox-history')
     setJump(undefined)
     setBoardResult(undefined)
+    setReviewPanel(undefined)
     chooseResult(undefined)
     showDrawer(false)
     setView(next)
@@ -641,13 +655,35 @@ function Desk({
       }
     }
     if (location.hash) {
-      void activate(location.hash.slice(1))
+      const target = location.hash.slice(1)
       history.replaceState(null, '', location.pathname)
+      if (target.startsWith('review/')) {
+        void resolveReview(target)
+          .catch(() => undefined)
+          .then((destination) => {
+            if (!destination)
+              return notify(
+                'This review changed or is unavailable. Open Work for the latest status.',
+              )
+            if (
+              document.querySelector(
+                '[role="dialog"], [data-editing], [data-has-draft]:focus-within',
+              )
+            )
+              return notify('Finish your current edit before opening a review.')
+            if (destination.kind === 'board') openBoard(destination.id)
+            else if (destination.kind === 'inbox') activity('', destination.focus)
+            else {
+              activity('')
+              setReviewPanel(destination)
+            }
+          })
+      } else void activate(target)
     }
     const listener = (event: MessageEvent) => void activate(event.data?.open)
     navigator.serviceWorker?.addEventListener('message', listener)
     return () => navigator.serviceWorker?.removeEventListener('message', listener)
-  }, [navigate, openResult, activity, setWorkspaceProject])
+  }, [navigate, openResult, activity, setWorkspaceProject, openBoard])
   async function dispatch(command: Command) {
     if (paused) return false
     try {
@@ -1210,6 +1246,15 @@ function Desk({
             draft={drafts[channelId]}
           />
         </div>
+      )}
+      {reviewPanel && (
+        <WorkReview
+          selection={reviewPanel}
+          state={state}
+          dispatch={dispatch}
+          close={() => setReviewPanel(undefined)}
+          openBoard={openBoard}
+        />
       )}
       {choosingResult && (
         <Panel title="Since you left" close={() => chooseResult(undefined)}>

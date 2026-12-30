@@ -6,6 +6,7 @@ import {
 } from '@piteser/core'
 import { asksForSilence, researchReply } from './slack-draft.ts'
 import type { Models } from './index.ts'
+import type { SlackClassifications } from './slack-classifications.ts'
 import { classifySlack, privateFollowup } from './slack-decision.ts'
 import type { Notice, Store } from './store.ts'
 
@@ -52,6 +53,7 @@ const reasons: Record<SlackIntent, string> = {
 // turns. Only work accepted during this process can produce a public answer.
 export class SlackRouting {
   private readonly store: Store
+  private readonly classifications: SlackClassifications
   private readonly models: Models
   private readonly shutdown: AbortSignal
   private readonly answer: Answer
@@ -62,12 +64,14 @@ export class SlackRouting {
 
   constructor(
     store: Store,
+    classifications: SlackClassifications,
     models: Models,
     shutdown: AbortSignal,
     answer: Answer,
     deliverResearch: (request: Stored, grant: string) => void,
   ) {
     this.store = store
+    this.classifications = classifications
     this.models = models
     this.shutdown = shutdown
     this.answer = answer
@@ -78,10 +82,12 @@ export class SlackRouting {
   enqueue(mention: SlackMention, id: string, grant: string | undefined, agentGrant?: string) {
     this.tail = this.tail
       .then(async () => {
-        if (!this.pending(id)) return
+        if (!this.pending(id) || this.store.read('slackClassification', id)) return
         const coordinator = this.store.read('bot', 'piteser')
         const intent = coordinator
-          ? await classifySlack(this.models, coordinator, mention, this.shutdown)
+          ? await classifySlack(this.models, coordinator, mention, this.shutdown, (runId, call) =>
+              this.classifications.record(id, runId, call),
+            )
           : 'review'
         const current = this.pending(id)
         if (!current) return
@@ -141,7 +147,11 @@ export class SlackRouting {
       })
       .catch(() => {
         this.waiting.delete(id)
-        this.review(id, 'Automatic review failed. Check the request before replying.')
+        this.classifications.review(
+          id,
+          1,
+          'Automatic review failed. Check the request before replying.',
+        )
       })
   }
 
@@ -149,20 +159,6 @@ export class SlackRouting {
     if (this.shutdown.aborted) return
     const request = this.store.read('slackRequest', id)
     if (request?.status === 'pending' && request.version === 1) return request
-  }
-
-  private review(id: string, reason: string) {
-    const item = this.pending(id)
-    if (item)
-      this.store.commit(null, {
-        type: 'slack.review_requested',
-        slackRequest: {
-          ...item,
-          deciding: false,
-          reason,
-          updatedAt: Date.now(),
-        },
-      })
   }
 
   private observe({ type, id }: Notice) {
@@ -236,7 +232,11 @@ export class SlackRouting {
           waiting.grant,
         )
       } else {
-        this.review(key, 'The team could not finish this request. No automatic reply was sent.')
+        this.classifications.review(
+          key,
+          1,
+          'The team could not finish this request. No automatic reply was sent.',
+        )
       }
     })
   }

@@ -2,9 +2,14 @@ import { DatabaseSync } from 'node:sqlite'
 import { mkdirSync, chmodSync } from 'node:fs'
 import { join } from 'node:path'
 import { z } from 'zod'
+import { slackClassification } from '@piteser/core/operations/classification'
+import { canAssess, directAssessment, directReply, type DirectReply } from './delivery.ts'
+import { prepareDirectOwners, projectDirectOwner } from './direct-owners.ts'
+import { taskCommand, type TaskCommand, type DirectSource } from './task-commands.ts'
 import { Files, type FileClaim } from './files.ts'
 import { projectResult } from './continuity.ts'
 import { prepareTimeline, projectExecution } from './timeline.ts'
+import { prepareTurnOwnership, projectTurnOwnership } from './turn-ownership.ts'
 import {
   approval,
   bot,
@@ -52,6 +57,9 @@ const memoryConflict = z.strictObject({
   source: z.enum(['web', 'slack', 'telegram']),
 })
 const schemas = {
+  directReply,
+  directAssessment,
+  taskCommand,
   followUp,
   schedule,
   memoryConflict,
@@ -68,7 +76,11 @@ const schemas = {
   memoryReview,
   thread,
   discussion,
-  slackRequest: slackRequest.extend({ ownerId: id }),
+  slackRequest: slackRequest.extend({
+    ownerId: id,
+    eventId: id.optional(),
+    originalText: slackRequest.shape.text.optional(),
+  }),
   slackLabels: z.object({
     id,
     senderLabel: slackRequest.shape.senderLabel,
@@ -76,6 +88,7 @@ const schemas = {
     userLabels: z.record(z.string().regex(/^[UW][A-Z0-9]{1,63}$/), z.string().min(1).max(100)),
   }),
   slackWork: z.object({ id }),
+  slackClassification,
   slackMonitor: z.strictObject({
     id,
     enabled: z.boolean(),
@@ -101,6 +114,9 @@ const schemas = {
 }
 export type SlackMonitorState = z.infer<typeof schemas.slackMonitor>
 type Records = {
+  directReply: DirectReply
+  directAssessment: z.infer<typeof directAssessment>
+  taskCommand: TaskCommand
   followUp: z.infer<typeof followUp>
   schedule: z.infer<typeof schedule>
   memoryConflict: z.infer<typeof memoryConflict>
@@ -114,6 +130,7 @@ type Records = {
   slackRequest: z.infer<typeof schemas.slackRequest>
   slackLabels: z.infer<typeof schemas.slackLabels>
   slackWork: z.infer<typeof schemas.slackWork>
+  slackClassification: z.infer<typeof slackClassification>
   slackRule: z.infer<typeof schemas.slackRule>
   slackWorkspace: z.infer<typeof schemas.slackWorkspace>
   approval: Approval
@@ -130,9 +147,14 @@ type Collection = keyof Records
 // Each fact carries the next projection. The journal keeps only metadata so
 // deleting a chat or forgetting a memory also removes its contents.
 export type DomainEvent =
+  | { type: `delivery.${DirectReply['status']}`; directReply: DirectReply }
+  | { type: 'delivery.assessed'; directAssessment: Records['directAssessment'] }
   | { type: 'followUp.queued' | 'followUp.edited' | 'followUp.held'; followUp: Records['followUp'] }
   | { type: 'followUp.cancelled' | 'followUp.started'; id: string }
-  | { type: 'schedule.saved' | 'schedule.checked'; schedule: Records['schedule'] }
+  | {
+      type: 'schedule.saved' | 'schedule.checked' | 'schedule.retrying'
+      schedule: Records['schedule']
+    }
   | { type: 'schedule.deleted'; id: string }
   | { type: 'project.updated'; project: Records['project'] }
   | {
@@ -169,6 +191,10 @@ export type DomainEvent =
       slackRequest: Records['slackRequest']
     }
   | { type: 'slack.labels_resolved'; slackLabels: Records['slackLabels'] }
+  | {
+      type: 'slack.classification_started' | 'slack.classification_finished'
+      slackClassification: Records['slackClassification']
+    }
   | { type: 'slack.delegation_requested'; slackWork: Records['slackWork'] }
   | { type: 'slack.delegated' | 'slack.delegation_skipped'; id: string }
   | { type: 'slack.rule_allowed'; slackRule: Records['slackRule'] }
@@ -181,8 +207,13 @@ export type DomainEvent =
   | { type: 'bot.created' | 'bot.updated'; bot: Bot }
   | { type: 'bot.deleted' | 'task.deleted'; id: string }
   | {
+      type: 'task.created'
+      task: Task
+      origin?: Omit<TaskCommand, 'id'> | undefined
+      fromThread?: string | undefined
+    }
+  | {
       type:
-        | 'task.created'
         | 'task.updated'
         | 'task.dependencies_changed'
         | 'task.assigned'
@@ -194,24 +225,31 @@ export type DomainEvent =
         | 'task.cancelled'
       task: Task
     }
-  | { type: 'memory.saved' | 'memory.updated' | 'memory.imported'; memory: Memory }
+  | {
+      type: 'memory.saved'
+      memory: Memory
+      direct?: DirectSource | undefined
+      fromThread?: string | undefined
+    }
+  | { type: 'memory.updated' | 'memory.imported'; memory: Memory; fromThread?: string | undefined }
   | { type: 'memory.automatic_changed'; settings: Records['memorySettings'] }
   | { type: 'memory.history_reviewed'; review: Records['memoryReview'] }
   | { type: 'memory.forgotten'; id: string }
   | { type: 'memory.conflict_detected'; conflict: Records['memoryConflict'] }
   | { type: 'memory.conflict_resolved'; id: string }
   | {
-      type:
-        | 'approval.requested'
-        | 'approval.accepted'
-        | 'approval.denied'
-        | 'action.completed'
-        | 'action.failed'
+      type: 'approval.requested'
       approval: Approval
+      direct?: DirectSource | undefined
+      replacementOf?: string
     }
   | {
+      type: 'approval.accepted' | 'approval.denied' | 'action.completed' | 'action.failed'
+      approval: Approval
+    }
+  | { type: 'run.started'; thread: Thread; accountKey?: string }
+  | {
       type:
-        | 'run.started'
         | 'run.stop_requested'
         | 'run.completed'
         | 'run.failed'
@@ -278,8 +316,13 @@ export class Store {
         revision INTEGER PRIMARY KEY, type TEXT NOT NULL, entity TEXT NOT NULL,
         command TEXT UNIQUE, created INTEGER NOT NULL
       ) STRICT;
+      CREATE TABLE IF NOT EXISTS pending_classifications (
+        run TEXT PRIMARY KEY, receipt TEXT NOT NULL, data TEXT NOT NULL
+      ) STRICT;
     `)
     prepareTimeline(this.db)
+    prepareTurnOwnership(this.db)
+    prepareDirectOwners(this.db)
     this.files = new Files(this.db)
   }
 
@@ -358,7 +401,7 @@ export class Store {
     return summaries
   }
 
-  discussions() {
+  discussions(ids?: readonly string[]) {
     return this.db
       .prepare(
         `SELECT json_remove(data, '$.body', '$.comments', '$.attachments', '$.run') AS summary,
@@ -367,9 +410,11 @@ export class Store {
           data ->> '$.run.delegation.specialists[2].id' AS thirdAgent,
           CASE WHEN data ->> '$.assignment' IS NULL AND data ->> '$.run.delegation' IS NOT NULL THEN data ->> '$.run.id' END AS runId,
           data ->> '$.run.status' AS status, data ->> '$.updatedAt' AS updatedAt
-         FROM entities WHERE kind='discussion' ORDER BY version DESC`,
+         FROM entities WHERE kind='discussion'
+          ${ids ? 'AND id IN (SELECT value FROM json_each(?))' : ''}
+          ORDER BY version DESC`,
       )
-      .all()
+      .all(...(ids ? [JSON.stringify(ids)] : []))
       .map((row) =>
         discussionSummary.parse({
           ...JSON.parse(String(row.summary)),
@@ -407,6 +452,8 @@ export class Store {
     try {
       if (requestId && this.has(requestId)) throw new AgentError('Already processed.', 409)
       for (const fact of facts) {
+        if (fact.type === 'delivery.assessed' && !canAssess(this, fact.directAssessment))
+          throw new AgentError('This reply changed or no longer needs a check.', 409)
         const [kind, entity] = projection(fact)
         const id = typeof entity === 'string' ? entity : entity.id
         if (kind === 'thread' || kind === 'discussion') {
@@ -420,10 +467,38 @@ export class Store {
         const revision = Number(result.lastInsertRowid)
         projectResult(this.db, fact, revision)
         projectExecution(this.db, fact, revision, at)
+        projectDirectOwner(this.db, fact)
+        projectTurnOwnership(this.db, fact, revision)
+        if (fact.type === 'slack.classification_finished')
+          this.db
+            .prepare('DELETE FROM pending_classifications WHERE run=? AND receipt=?')
+            .run(fact.slackClassification.runId, id)
+        // Project a direct command at the exact creation revision. Never
+        // copy private task text or resurrect an old origin on ID reuse.
+        if (fact.type === 'task.deleted' || fact.type === 'task.created') {
+          this.db.prepare("DELETE FROM entities WHERE kind='taskCommand' AND id=?").run(id)
+          if (fact.type === 'task.created' && fact.origin) {
+            const origin = taskCommand.parse({ ...fact.origin, id })
+            if (
+              notices.length ||
+              requestId !== origin.source + ':' + origin.requestId ||
+              fact.task.project
+            )
+              throw new AgentError('Invalid task command source.')
+            this.db
+              .prepare("INSERT INTO entities(kind,id,data,version) VALUES('taskCommand',?,?,?)")
+              .run(id, JSON.stringify(origin), revision)
+          }
+        }
         if (fact.type === 'approval.deleted' || fact.type === 'task.deleted')
           this.db.prepare("DELETE FROM entities WHERE kind='inbox' AND id=?").run(kind + ':' + id)
         if (fact.type === 'thread.deleted') {
           this.db.prepare("DELETE FROM entities WHERE kind='followUp' AND id=?").run(id)
+          this.db
+            .prepare(
+              "DELETE FROM entities WHERE kind IN ('directReply','directAssessment') AND data ->> 'threadId'=?",
+            )
+            .run(id)
           this.db
             .prepare("DELETE FROM entities WHERE kind='memoryConflict' AND data ->> 'threadId' = ?")
             .run(id)
@@ -464,6 +539,8 @@ export class Store {
 }
 
 function projection(event: DomainEvent): [Collection, Records[Collection] | string] {
+  if ('directReply' in event) return ['directReply', event.directReply]
+  if ('directAssessment' in event) return ['directAssessment', event.directAssessment]
   if ('followUp' in event) return ['followUp', event.followUp]
   if (event.type === 'followUp.cancelled' || event.type === 'followUp.started')
     return ['followUp', event.id]
@@ -485,6 +562,7 @@ function projection(event: DomainEvent): [Collection, Records[Collection] | stri
   if ('slackWorkspace' in event) return ['slackWorkspace', event.slackWorkspace]
   if ('slackResearch' in event) return ['slackResearch', event.slackResearch]
   if ('slackRequest' in event) return ['slackRequest', event.slackRequest]
+  if ('slackClassification' in event) return ['slackClassification', event.slackClassification]
   if ('slackLabels' in event) return ['slackLabels', event.slackLabels]
   if ('slackWork' in event) return ['slackWork', event.slackWork]
   if (event.type === 'slack.delegated' || event.type === 'slack.delegation_skipped')

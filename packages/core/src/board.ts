@@ -5,6 +5,7 @@ import { attachmentIds, attachments } from './attachments.ts'
 import { bot, id, model } from './contracts.ts'
 import { projectKey, teamProject } from './projects.ts'
 import { slackVerification } from './slack-verification.ts'
+import { scheduleOccurrence } from './workflows.ts'
 
 const text = (limit: number) => z.string().trim().min(1).max(limit)
 const title = text(200)
@@ -170,6 +171,11 @@ export const discussionSummary = z.object({
     .optional(),
   workflowId: id.optional(),
   workflowVersion: id.optional(),
+  // Older assignments recorded only a rule ID, mode and optional event.
+  scheduleOrigin: scheduleOccurrence
+    .partial({ version: true, at: true, sequence: true, reason: true })
+    .extend({ automatic: z.boolean() })
+    .optional(),
   fromSlack: z.literal(true).optional(),
   title,
   preview: z.string().max(180),

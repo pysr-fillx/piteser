@@ -6,23 +6,43 @@ import {
   slackMention,
   stripSlackStatusMarkup,
   type DiscussionSummary,
+  type ProjectKey,
   type SlackCommand,
   type SlackMention,
   type SlackMentionTransport,
   type SlackRequest,
   type SlackRule,
+  type Workspace,
 } from '@piteser/core'
-import { AgentError, Store } from './store.ts'
+import { AgentError, Store, type DomainEvent } from './store.ts'
 import { MentionResearch, type ResearchSource } from './research.ts'
-import { canClassifySlack, privateBrief, privateFollowup } from './slack-decision.ts'
+import { canClassifySlack, privateFollowup } from './slack-decision.ts'
+import { assignSlackProject, coordinateSlack } from './slack-context.ts'
 import { asksForSilence, verificationQuestion } from './slack-draft.ts'
 import { agentQuestion } from './agent-answer.ts'
 import { SlackRouting } from './slack-routing.ts'
+import { SlackClassifications } from './slack-classifications.ts'
 import type { Models } from './index.ts'
 import { isSlackTask } from './slack-action.ts'
 import { belongs, slackHandoffs, type Delegate } from './slack-handoffs.ts'
 
-type Stored = SlackRequest & { ownerId: string }
+type Stored = SlackRequest & {
+  ownerId: string
+  eventId?: string | undefined
+  originalText?: string | undefined
+}
+type SlackView = Pick<
+  Workspace,
+  | 'slackRequests'
+  | 'slackRules'
+  | 'slackReplies'
+  | 'slackResearchEnabled'
+  | 'slackAutoBoard'
+  | 'slackDecisions'
+  | 'slackWorkspaceReplies'
+  | 'slackAgentReplies'
+  | 'slackWorkspaceVersion'
+>
 type Account = Pick<SlackMentionTransport, 'teamId' | 'appId' | 'ownerId'>
 type Outcome = Awaited<ReturnType<SlackMentionTransport['send']>>
 
@@ -76,6 +96,8 @@ export class SlackInbox {
   private readonly store: Store
   private readonly shutdown: AbortSignal
   private readonly research: MentionResearch
+  private readonly classifications: SlackClassifications
+  private readonly onAccountBound: () => void
   private readonly delegate: Delegate
   private readonly privateChecks: boolean
   private autoBoard = false
@@ -92,17 +114,43 @@ export class SlackInbox {
     source?: ResearchSource,
     models?: Models,
     privateChecks = false,
+    onAccountBound: () => void = () => {},
   ) {
+    this.onAccountBound = onAccountBound
     this.privateChecks = privateChecks
     this.models = models
     this.store = store
     this.shutdown = shutdown
     this.research = new MentionResearch(store, shutdown, source)
     this.delegate = delegate
+    this.classifications = new SlackClassifications(store)
     // A previous process may have lost Slack's acknowledgement after posting.
     for (const request of store.list('slackRequest')) {
       if (request.status === 'sending') this.finish(request, 'unknown')
     }
+  }
+
+  // A transport can be bound or rotate to another owner without a journal
+  // write. A previously authorized projection must not cross that boundary.
+  get visibilityKey() {
+    const account = this.transport
+    return account && JSON.stringify([account.teamId, account.appId, account.ownerId])
+  }
+
+  // Edited briefs have the same stable ID as automatic handoffs, even
+  // when their Board post predates the fromSlack flag. Never join by title.
+  hiddenBriefs(): ReadonlySet<string> {
+    const account = this.transport
+    const rows = this.store.db
+      .prepare(`
+      SELECT id FROM entities WHERE kind='slackRequest' AND (
+        data->>'teamId' IS NOT ? OR data->>'appId' IS NOT ? OR data->>'ownerId' IS NOT ?
+      )
+    `)
+      .iterate(account?.teamId ?? null, account?.appId ?? null, account?.ownerId ?? null)
+    const hidden = new Set<string>()
+    for (const row of rows) hidden.add('brief-' + row.id)
+    return hidden
   }
 
   bind(transport: SlackMentionTransport, autoBoard = false, decisions = autoBoard) {
@@ -112,18 +160,16 @@ export class SlackInbox {
     // A restart must not create a new opportunity to send an old answer.
     for (const request of this.store.list('slackRequest')) {
       if (belongs(request, transport) && request.deciding && request.status === 'pending')
-        this.store.commit(null, {
-          type: 'slack.review_requested',
-          slackRequest: {
-            ...request,
-            deciding: false,
-            reason: 'Automatic review was interrupted. No reply sent.',
-          },
-        })
+        this.classifications.review(
+          request.id,
+          request.version,
+          'Automatic review was interrupted. No reply sent.',
+        )
     }
     if (autoBoard && decisions && this.models)
       this.routing = new SlackRouting(
         this.store,
+        this.classifications,
         this.models,
         this.shutdown,
         (request, suggestion, grant) => this.answer(transport, request, suggestion, grant),
@@ -142,9 +188,10 @@ export class SlackInbox {
       this.shutdown,
       autoBoard ? this.delegate : undefined,
     )
+    this.onAccountBound()
   }
 
-  snapshot(discussions: DiscussionSummary[]) {
+  snapshot(discussions: DiscussionSummary[]): SlackView {
     const account = this.transport
     if (!account) return {}
     const reports = new Map(this.store.list('slackResearch').map((study) => [study.id, study]))
@@ -156,8 +203,10 @@ export class SlackInbox {
       .filter((item) => belongs(item, account))
       .map((item) => {
         const study = reports.get(item.id)
+        // Raw source metadata is fetched only for an authorized Intake detail.
+        const { eventId: _eventId, originalText: _originalText, ...display } = item
         const request = {
-          ...visible(item),
+          ...visible(display),
           ...labels.get(item.id),
           ...(posts.has('brief-' + item.id) ? { delegated: true } : {}),
           ...(queued.has(item.id) ? { boardQueued: true } : {}),
@@ -333,6 +382,15 @@ export class SlackInbox {
     })
   }
 
+  // Paired manual briefs share the native receipt ID. Only the current
+  // installation can change the project of an unassigned request.
+  assignProject(post: string, project: ProjectKey): DomainEvent[] {
+    if (!this.transport || !post.startsWith('brief-')) return []
+    const request = this.store.read('slackRequest', post.slice('brief-'.length))
+    if (!request || !belongs(request, this.transport)) return []
+    return assignSlackProject(this.store, request, project)
+  }
+
   private ruleFor(account: Account, sender: SlackMention | SlackRequest) {
     return this.store
       .list('slackRule')
@@ -342,8 +400,15 @@ export class SlackInbox {
   async receive(input: SlackMention) {
     const account = this.transport
     if (!account || this.shutdown.aborted) return
-    const mention = slackMention.parse(input)
-    const { eventId, reviewOnly, researchOnly, ...message } = mention
+    const { originalText, ...mention } = slackMention.parse(input)
+    const {
+      eventId,
+      reviewOnly: _review,
+      researchOnly: _research,
+      historyContext: _historyContext,
+      followupContext: _legacy,
+      ...message
+    } = mention
     const { teamId, appId, channelId, messageTs, threadTs, senderId, sender } = message
     if (
       teamId !== account.teamId ||
@@ -356,14 +421,8 @@ export class SlackInbox {
     const id = receipt('message', teamId, appId, channelId, messageTs)
     if (this.store.has(key) || this.store.read('slackRequest', id)) return
 
-    // Keep just the eligible earlier request from this thread. Neither a
-    // second receipt nor an eventual duplicate live event can grant a reply.
+    // Only the current native message can authorize a template or answer.
     const followup = privateFollowup(mention)
-    if (message.followupContext) {
-      const earlier = reviewOnly === researchOnly && privateBrief(mention)?.earlier
-      if (earlier) message.followupContext = earlier
-      else delete message.followupContext
-    }
 
     // Templates have a separate, once-per-thread receipt. The optional
     // research grant is limited to individual live bot questions.
@@ -391,6 +450,8 @@ export class SlackInbox {
     const slackRequest: Stored = {
       ...message,
       ...decision,
+      eventId,
+      ...(originalText !== undefined ? { originalText } : {}),
       ownerId: account.ownerId,
       id,
       version: 1,
@@ -399,30 +460,54 @@ export class SlackInbox {
       status: 'pending',
       automatic: false,
     }
+    const classify =
+      !!this.routing &&
+      !decision.check &&
+      !ownerOnly &&
+      canClassifySlack({ ...mention, followupContext: undefined })
+    const { routing, earlier, corrections } = coordinateSlack(
+      this.store,
+      slackRequest,
+      mention,
+      classify,
+    )
+    slackRequest.routing = routing
+    if (earlier) slackRequest.followupContext = earlier
+    if (routing.decision === 'hold')
+      slackRequest.reason = 'Review the thread scope before assigning this request.'
     const incoming = { type: 'slack.mention_received' as const, slackRequest }
     if (!reply) {
-      if (this.routing && !decision.check && !ownerOnly && canClassifySlack(mention)) {
+      if (this.routing && classify && routing.decision !== 'hold') {
         slackRequest.deciding = true
         slackRequest.reason = 'Checking the request privately.'
-        this.store.commit(key, incoming, { type: 'slack.decision_requested', slackRequest })
+        this.store.commit(key, incoming, ...corrections, {
+          type: 'slack.decision_requested',
+          slackRequest,
+        })
         this.routing.enqueue(
-          mention,
+          {
+            ...message,
+            eventId,
+            reviewOnly: mention.reviewOnly,
+            researchOnly: mention.researchOnly,
+            followupContext: earlier,
+          },
           id,
-          grant,
-          privateChecks ? undefined : this.agentGrant(account, mention),
+          earlier ? undefined : grant,
+          privateChecks || earlier ? undefined : this.agentGrant(account, mention),
         )
         return
       }
       const review = { type: 'slack.review_requested' as const, slackRequest }
       if (this.autoBoard && !this.routing && !followup && isSlackTask(mention))
-        this.store.commit(key, incoming, review, {
+        this.store.commit(key, incoming, ...corrections, review, {
           type: 'slack.delegation_requested',
           slackWork: { id },
         })
-      else this.store.commit(key, incoming, review)
+      else this.store.commit(key, incoming, ...corrections, review)
       return
     }
-    this.store.commit(key, incoming)
+    this.store.commit(key, incoming, ...corrections)
     await this.send(account, autoKey, slackRequest, reply, true)
   }
 
@@ -620,6 +705,6 @@ export class SlackInbox {
       this.research.close(),
       this.stopHandoffs?.(),
       this.routing?.close(),
-    ])
+    ]).finally(() => this.classifications.close())
   }
 }

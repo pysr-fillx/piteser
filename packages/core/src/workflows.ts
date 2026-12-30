@@ -52,12 +52,26 @@ const delivery = workflow.extend({
 })
 export type Workflow = z.infer<typeof workflow> | z.infer<typeof delivery>
 const answers = z.array(z.string().trim().max(600)).max(6)
+
+// A draft can stay open longer than its originating check is displayed.
+// Keep the exact rule version and receipt, never the triggering content.
+export const scheduleOccurrence = z.strictObject({
+  id,
+  version: id,
+  at: z.int(),
+  sequence: z.int().nonnegative(),
+  reason: z.enum(['manual', 'clock', 'event', 'catchup']),
+  dueAt: z.int().optional(),
+  sourceRevision: z.int().positive().optional(),
+})
+export type ScheduleOccurrence = z.infer<typeof scheduleOccurrence>
 export const question = z.strictObject({
   id,
   version: id,
   workflow: z.discriminatedUnion('kind', [workflow, delivery]),
   threadId: id.optional(),
   scheduleId: id.optional(),
+  scheduleOrigin: scheduleOccurrence.optional(),
   answers,
   createdAt: z.int(),
   expiresAt: z.int(),
@@ -65,6 +79,11 @@ export const question = z.strictObject({
 export type Question = z.infer<typeof question>
 
 const revision = { id, expected: id }
+export const workflowTeam = z.strictObject({
+  coordinator: bot,
+  specialists: z.array(bot).min(1).max(3),
+  repositories: z.array(z.array(z.string().max(160)).max(12)).max(3),
+})
 export const workflowCommand = z.discriminatedUnion('type', [
   z.strictObject({ type: z.literal('workflow.create'), definition: workflowDefinition }),
   z.strictObject({ type: z.literal('workflow.edit'), ...revision, definition: workflowDefinition }),
@@ -76,9 +95,7 @@ export const workflowCommand = z.discriminatedUnion('type', [
     type: z.literal('workflow.start'),
     ...revision,
     reviewedBrief: z.strictObject({ title: text(200), body: text(12000) }),
-    coordinator: bot,
-    specialists: z.array(bot).min(1).max(3),
-    repositories: z.array(z.array(z.string().max(160)).max(12)).max(3),
+    ...workflowTeam.shape,
   }),
 ])
 export type WorkflowCommand = z.infer<typeof workflowCommand>

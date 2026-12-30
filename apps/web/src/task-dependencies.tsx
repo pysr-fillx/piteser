@@ -89,13 +89,14 @@ export function TaskDependencies({
       editing.ids.some((id) => !task.dependsOn?.includes(id)))
   const editable =
     canEdit &&
+    !task.unavailableDependencyCount &&
     (parents.length > 0 ||
       tasks.some((item) => item.project === task.project && item.id !== task.id))
   function begin() {
     edit({ version, ids: task.dependsOn ?? [] })
   }
   async function update() {
-    if (!editing || saving || stale) return
+    if (!editing || !editable || saving || stale) return
     save(true)
     if (
       await dispatch({
@@ -178,7 +179,12 @@ export function TaskDependencies({
           {task.done && !graph.canReopen(task) && <div>Stop or reopen these tasks first.</div>}
         </div>
       )}
-      {editing && canEdit && (
+      {!!task.unavailableDependencyCount && (
+        <p className="text-muted-foreground">
+          Reconnect the original account to edit dependencies.
+        </p>
+      )}
+      {editing && editable && (
         <div className="space-y-2 rounded-xl bg-[var(--surface-subtle)] p-3">
           {stale ? (
             <div role="alert">

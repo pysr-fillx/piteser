@@ -1,3 +1,4 @@
+import { deadlineSignal } from '@piteser/core/deadlines'
 import { slackMention } from '@piteser/core'
 import type { webApi } from '@slack/bolt'
 import { z } from 'zod'
@@ -59,7 +60,7 @@ export function slackDirectory(
     const response = await fetchImpl('https://slack.com/api/' + method + '?' + query, {
       method: 'GET',
       redirect: 'error',
-      signal: AbortSignal.any([signal, AbortSignal.timeout(2500)]),
+      signal: AbortSignal.any([signal, deadlineSignal(2500)]),
       headers: { authorization: 'Bearer ' + botToken },
     })
     const body: unknown = response.ok ? await response.json() : undefined

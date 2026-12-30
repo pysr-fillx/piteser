@@ -131,6 +131,8 @@ test('a schedule persists its zone, supports changes, and prepares a private bri
   await pair(page, app)
   await sidebar(page, 'Schedules')
   await button(page, 'New schedule').click()
+  await expect(page.getByText('Inbox review required')).toBeVisible()
+  await expect(page.getByRole('checkbox', { name: 'Run privately on each trigger' })).toHaveCount(0)
   await page.getByRole('combobox', { name: 'Repeat', exact: true }).selectOption('weekly')
   await page.getByLabel('Time zone').fill('Asia/Bangkok')
   await button(page, 'Enable schedule').click()
@@ -153,4 +155,94 @@ test('a schedule persists its zone, supports changes, and prepares a private bri
   await button(page, 'Delete schedule').click()
   await expect(page.getByText('Choose when to prepare a brief')).toBeVisible()
   expect((await state(page, app)).questions).toHaveLength(1)
+})
+
+test('authorize a private event schedule on a phone and switch back to Inbox drafts', async ({
+  page,
+  app,
+}) => {
+  await page.setViewportSize({ width: 375, height: 740 })
+  await pair(page, app)
+  await sidebar(page, 'Workflows')
+  await button(page, 'New workflow').click()
+  const panel = page.getByRole('dialog')
+  const title = 'Check digest changes'
+  await panel.getByLabel('Workflow name').fill(title)
+  await panel.getByRole('combobox', { name: 'Project', exact: true }).selectOption('cashmine')
+  await panel.getByRole('textbox', { name: 'Brief', exact: true }).fill('Review the digest job.')
+  await panel.getByLabel('Done when').fill('Explain any delivery changes.')
+  await panel.getByRole('button', { name: /CashMine Engineer/ }).click()
+  await button(page, 'Save workflow').click()
+  await expect(page.getByRole('heading', { name: title })).toBeVisible()
+  const job = (await state(page, app)).workflows!.find((item) => item.title === title)!
+  await sidebar(page, 'Schedules')
+  await button(page, 'New schedule').click()
+  await panel.getByRole('combobox', { name: 'Workflow', exact: true }).selectOption(job.id)
+  await panel.getByRole('combobox', { name: 'Trigger', exact: true }).selectOption('event')
+  const automatic = panel.getByRole('checkbox', { name: 'Run privately on each trigger' })
+  await expect(automatic).toBeChecked()
+  await expect(panel).toContainText('1 · CashMine Engineer')
+  await expect(panel).toContainText('Coordinator · Piteser')
+  await expect(panel).toContainText('Codex · gpt-6.3-astra')
+  await expect(panel).toContainText('Cashmine-ai/cashmine')
+  await expect(panel).toContainText('Posting and live lookups are disabled.')
+  expect(
+    await panel.locator('form').evaluate((form) => form.scrollWidth - form.clientWidth),
+  ).toBeLessThanOrEqual(1)
+  const creating = page.waitForRequest(app.origin + '/api/commands')
+  await button(page, 'Authorize private runs').click()
+  expect((await creating).postDataJSON().command).toMatchObject({
+    type: 'schedule.create',
+    workflowId: job.id,
+    privateRun: {
+      coordinator: { id: 'piteser' },
+      specialists: [{ id: 'cashmine-engineer', provider: 'cod', model: 'gpt-6.3-astra' }],
+      repositories: [['Cashmine-ai/cashmine']],
+    },
+  })
+  const row = page.getByRole('article').filter({ hasText: title })
+  await expect(row).toContainText('Automatic private runs')
+  const saved = await state(page, app)
+  expect(saved.schedules![0]?.privateRunKey).toBeTruthy()
+  expect(saved.discussions).toHaveLength(0)
+  // A matching task report starts the private team through the local fixture.
+  const report = await page.request.post(app.origin + '/api/commands', {
+    headers: { origin: app.origin },
+    data: {
+      requestId: 'digest-report',
+      command: {
+        type: 'task.delegate',
+        project: 'cashmine',
+        botId: 'reviewer',
+        title: 'Review the digest',
+      },
+    },
+  })
+  expect(report.ok()).toBe(true)
+  await expect(row.locator('summary')).toContainText('Private run started')
+  await expect
+    .poll(
+      async () =>
+        (await state(page, app)).discussions.find((post) => post.workflowId === job.id)?.assignment
+          ?.status,
+    )
+    .toBe('completed')
+  expect((await state(page, app)).questions).toHaveLength(0)
+  await button(page, 'Prepare now').click()
+  await expect(row.locator('summary')).toContainText('Brief prepared')
+  const manual = await state(page, app)
+  expect(manual.questions).toHaveLength(1)
+  expect(manual.discussions).toHaveLength(1)
+
+  await page.reload()
+  await button(page, 'Edit').click()
+  await expect(automatic).toBeChecked()
+  await automatic.uncheck()
+  const editing = page.waitForRequest(app.origin + '/api/commands')
+  await button(page, 'Save changes').click()
+  expect((await editing).postDataJSON().command).not.toHaveProperty('privateRun')
+  await expect(row).toContainText('Inbox drafts')
+  expect((await state(page, app)).schedules![0]?.privateRunKey).toBeUndefined()
+  await button(page, 'Edit').click()
+  await expect(automatic).not.toBeChecked()
 })

@@ -1,9 +1,12 @@
+import { deadlineSignal } from '@piteser/core/deadlines'
 import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
+import type { ClassificationCall } from '@piteser/core/operations/classification'
 import {
   slackIntent,
   slackUserTag,
   stripSlackInventoryMarkup,
+  tokenUsage,
   type Bot,
   type SlackIntent,
   type SlackMention,
@@ -64,16 +67,23 @@ function screened(text: string) {
   return body.replace(/<https?:\/\/[^>\s]+>|https?:\/\/[^\s]+/giu, '[link]')
 }
 
-// The same checked text goes to the classifier and the automatic Board
-// assignment. An unsuitable earlier request never blocks the current one.
+export function screenedSlackText(text: string) {
+  return screened(stripSlackInventoryMarkup(text))
+}
+
+// The coordinator has already decided which turns belong in the brief.
+// Recheck that exact text at each private boundary. Never silently discard
+// an intervening scope restriction or look up a replacement after a restart.
 export function privateBrief(item: SlackMention | SlackRequest) {
-  const current = screened(stripSlackInventoryMarkup(item.text))
+  const current = screenedSlackText(item.text)
   if (!current) return
-  const earlier = item.followupContext && screened(stripSlackInventoryMarkup(item.followupContext))
-  return {
-    current,
-    earlier: earlier && current.length + earlier.length + 128 <= 12000 ? earlier : undefined,
-  }
+  const earlier = item.followupContext && screenedSlackText(item.followupContext)
+  if (
+    item.followupContext &&
+    (!earlier || earlier.length > 4000 || current.length + earlier.length + 128 > 12000)
+  )
+    return
+  return { current, earlier }
 }
 
 function decisionInput(mention: SlackMention) {
@@ -92,16 +102,20 @@ export function canClassifySlack(mention: SlackMention): boolean {
 
 const decision = z.strictObject({ intent: slackIntent })
 
-async function verdict(stream: AsyncIterable<string>, signal: AbortSignal): Promise<SlackIntent> {
+async function verdict(stream: AsyncIterable<string>, signal: AbortSignal) {
   let text = ''
   for await (const chunk of stream) {
-    if (signal.aborted || chunk.length + text.length > 128) return 'review'
+    if (signal.aborted || chunk.length + text.length > 128) return
     text += chunk
   }
   // Accept only the single literal field, including no duplicate keys. Never
   // salvage a verdict from prose, a proposed command or an incomplete stream.
-  if (signal.aborted || text.indexOf(':') !== text.lastIndexOf(':')) return 'review'
-  return decision.parse(JSON.parse(text)).intent
+  if (signal.aborted || text.indexOf(':') !== text.lastIndexOf(':')) return
+  try {
+    return decision.safeParse(JSON.parse(text)).data?.intent
+  } catch {
+    return
+  }
 }
 
 export async function classifySlack(
@@ -109,22 +123,48 @@ export async function classifySlack(
   coordinator: Bot,
   mention: SlackMention,
   signal: AbortSignal,
+  record: (runId: string, call: ClassificationCall) => void,
 ): Promise<SlackIntent> {
   const prompt = decisionInput(mention)
   if (!prompt || !coordinator.coordinator || signal.aborted) return 'review'
   const { provider, model } = coordinator
-  const deadline = AbortSignal.any([signal, AbortSignal.timeout(30000)])
+  const runId = randomUUID()
+  const call: ClassificationCall = {
+    botId: 'piteser',
+    provider,
+    model,
+    startedAt: Date.now(),
+    status: 'running',
+    routing: { pending: true },
+    evidence: {
+      history: 0,
+      tasks: 0,
+      memories: 0,
+      files: 0,
+      project: false,
+      projectBrief: false,
+      patch: false,
+    },
+  }
+  // Record only after screening and dequeue. The adapter gets no bot,
+  // workspace, saved context, receipt ID or tool access.
+  record(runId, call)
+  const deadline = AbortSignal.any([signal, deadlineSignal(30000)])
   // Bound shutdown and a stalled provider even if its iterator ignores abort.
-  const cancelled = Promise.withResolvers<SlackIntent>()
-  const stop = () => cancelled.resolve('review')
-  deadline.addEventListener('abort', stop, { once: true })
+  const cancelled = Promise.withResolvers<undefined>()
+  const stop = () => cancelled.resolve(undefined)
+  if (deadline.aborted) stop()
+  else deadline.addEventListener('abort', stop, { once: true })
+  let intent: SlackIntent | undefined
+  let failure: 'provider-error' | 'invalid-output' | 'timeout' = 'invalid-output'
+  let usage: ClassificationCall['usage']
   try {
     const stream = models.generate(
       {
         slackDecision: true,
         ...(privateFollowup(mention) ? { slackFollowup: true as const } : {}),
         selection: { provider, model },
-        runId: randomUUID(),
+        runId,
         threadId: randomUUID(),
         history: [],
         tasks: [],
@@ -132,11 +172,31 @@ export async function classifySlack(
         prompt,
       },
       deadline,
+      (counts) => {
+        const parsed = tokenUsage.safeParse(counts)
+        if (parsed.success) usage = parsed.data
+      },
     )
-    return await Promise.race([verdict(stream, deadline), cancelled.promise])
-  } catch {
-    return 'review'
+    intent = await Promise.race([verdict(stream, deadline), cancelled.promise])
+  } catch (error) {
+    failure =
+      error instanceof DOMException && error.name === 'TimeoutError' ? 'timeout' : 'provider-error'
   } finally {
     deadline.removeEventListener('abort', stop)
   }
+  // Late chunks and usage callbacks cannot replace a terminal result.
+  const finished = { ...call, finishedAt: Date.now(), usage }
+  if (signal.aborted) {
+    record(runId, { ...finished, status: 'cancelled', routing: { interrupted: 'shutdown' } })
+  } else if (deadline.aborted || !intent) {
+    record(runId, {
+      ...finished,
+      status: 'failed',
+      routing: { fallback: deadline.aborted ? 'timeout' : failure },
+    })
+  } else {
+    record(runId, { ...finished, status: 'completed', routing: { intent } })
+    return intent
+  }
+  return 'review'
 }

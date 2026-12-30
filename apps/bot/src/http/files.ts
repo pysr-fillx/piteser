@@ -107,7 +107,12 @@ export async function fileRequest(
   const member = /^(GET|DELETE) \/api\/attachments\/([a-f0-9-]+)(\?inline=1)?$/.exec(route)
   if (member) {
     const id = z.uuid().parse(member[2])
-    if (member[1] === 'GET') return binary(res, agent.files.read(id, session), Boolean(member[3]))
+    if (member[1] === 'GET') {
+      const content = agent.files.read(id, session, (kind, target) =>
+        agent.scope.canRead(kind, target),
+      )
+      return binary(res, content, Boolean(member[3]))
+    }
     if (member[3]) throw new AgentError('Invalid file operation.')
     agent.files.remove(id, session)
     return json(res, { ok: true })

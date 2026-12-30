@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import { id } from './contracts.ts'
+import { projectKey } from './projects.ts'
 
 export const slackReplyLimit = 3000
 export const slackIntent = z.enum([
@@ -43,6 +44,7 @@ const scope = {
   channelLabel: z.string().min(1).max(100).optional(),
 }
 const timestamp = z.string().regex(/^\d{1,16}\.\d{1,9}$/)
+const observationKind = z.enum(['direct', 'owner', 'name', 'thread'])
 const message = {
   ...scope,
   threadTs: timestamp,
@@ -50,13 +52,28 @@ const message = {
   text: z.string().max(40000),
   // Provenance is set by the read-only history adapter, never by a Slack
   // sender. An observed request always requires approval for an external reply.
-  observed: z.enum(['direct', 'owner', 'name', 'thread']).optional(),
+  observed: observationKind.optional(),
   recovered: z.boolean().optional(),
   followupContext: z.string().max(4000).optional(),
 }
 export const slackMention = z.strictObject({
   ...message,
   eventId: id,
+  // Transient, same-author observations verified by the history adapter.
+  // Missing text marks a gap that private context may never cross.
+  historyContext: z
+    .array(
+      z.strictObject({
+        messageTs: timestamp,
+        observed: observationKind,
+        text: z.string().max(4000).optional(),
+      }),
+    )
+    .max(32)
+    .optional(),
+  // The paired operator can inspect the admitted source independently of the
+  // normalized task text. Never persist the transport envelope or credentials.
+  originalText: message.text.optional(),
   reviewOnly: z.literal(true).optional(),
   researchOnly: z.literal(true).optional(),
 })
@@ -125,9 +142,52 @@ export const slackResearch = z.strictObject({
     .optional(),
 })
 export type SlackResearch = z.infer<typeof slackResearch>
+// The receipt itself supplies the current message and native conversation.
+// A history observation outside the admitted window has a timestamp but no
+// local receipt. Never manufacture an Intake link for one.
+const slackRoute = z.strictObject({
+  workId: id,
+  decision: z.enum(['create', 'continue', 'split', 'hold']),
+  reason: z.enum([
+    'root',
+    'missing-root',
+    'explicit',
+    'project',
+    'thread',
+    'context-limit',
+    'unavailable',
+  ]),
+  project: projectKey.optional(),
+  projectSource: z.enum(['message', 'context', 'channel', 'assignment']).optional(),
+  context: z
+    .array(
+      z.strictObject({
+        id: id.optional(),
+        messageTs: timestamp,
+        // Earlier history-only receipts had no fingerprint. They cannot
+        // establish that a fresh replay still has the original scope.
+        fingerprint: z
+          .string()
+          .regex(/^[a-f0-9]{64}$/)
+          .optional(),
+        // Locate this history-only turn within the already screened
+        // followupContext. Message text may itself contain blank lines.
+        excerpt: z
+          .strictObject({
+            observed: observationKind,
+            start: z.int().min(0).max(3999),
+            end: z.int().positive().max(4000),
+          })
+          .optional(),
+      }),
+    )
+    .max(32),
+})
+export type SlackRoute = z.infer<typeof slackRoute>
 export const slackRequest = z.strictObject({
   ...message,
   id,
+  routing: slackRoute.optional(),
   version,
   createdAt: z.number(),
   updatedAt: z.number(),

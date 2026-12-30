@@ -99,15 +99,25 @@ export class Files {
     return file
   }
 
-  read(id: string, owner: string): AttachmentContent {
+  read(
+    id: string,
+    owner: string,
+    canRead?: (kind: Destination, id: string) => boolean,
+  ): AttachmentContent {
     if (!owner) return notFound()
     const row = this.db
       .prepare(`
-      SELECT id,name,type,size,bytes FROM files
+      SELECT id,name,type,size,bytes,kind,entity FROM files
       WHERE id=? AND (kind IS NOT NULL OR (owner=? AND expires>?))
     `)
       .get(id, owner, Date.now())
     if (!(row?.bytes instanceof Uint8Array)) return notFound()
+    if (
+      canRead &&
+      (row.kind === 'thread' || row.kind === 'discussion') &&
+      !canRead(row.kind, String(row.entity))
+    )
+      return notFound()
     return { attachment: attachment.parse(row), bytes: row.bytes }
   }
 

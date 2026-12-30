@@ -1,4 +1,6 @@
+import { deadlineSignal } from '@piteser/core/deadlines'
 import { slackMention, slackUserTag, type SlackHistory, type SlackMention } from '@piteser/core'
+import { slackOrder } from '@piteser/core/operations/routing'
 import type { webApi } from '@slack/bolt'
 import { z } from 'zod'
 import type { SlackSettings } from './config.ts'
@@ -81,8 +83,9 @@ function dateKey(ms: number, end: boolean) {
   )
 }
 
-// Only a qualifying message can leave the adapter. Historical context is
-// confined to an earlier, directly addressed request by this same sender.
+// Provide the coordinator with a bounded sequence of this sender's earlier
+// receipts in this thread. The adapter verifies authorship and visibility.
+// The coordinator owns decisions about splits, continuity and delegation.
 function select(
   posts: Post[],
   room: Room,
@@ -96,13 +99,13 @@ function select(
   // Participation is explicit. A Piteser reply in a busy thread doesn't
   // establish that the immediately preceding participant was its recipient.
   const participants = new Set<string>()
-  const previousDirect = new Map<string, SlackMention>()
+  const context = new Map<string, NonNullable<SlackMention['historyContext']>>()
   let botRoot = false
   const { teamId, appId, ownerId, botUserId } = identity
-  for (const raw of posts.sort((a, b) => Number(a.ts) - Number(b.ts))) {
+  for (const raw of posts.sort((a, b) => slackOrder(a.ts).localeCompare(slackOrder(b.ts)))) {
     if (
-      Number(raw.ts) < Number(threadTs) ||
-      Number(raw.ts) > Number(through) ||
+      slackOrder(raw.ts) < slackOrder(threadTs) ||
+      slackOrder(raw.ts) > slackOrder(through) ||
       (raw.thread_ts ?? raw.ts) !== threadTs
     )
       continue
@@ -119,8 +122,9 @@ function select(
     if (!text.trim()) continue
     const tags = [...text.matchAll(slackUserTag)]
     const direct = tags.find((tag) => tag[1] === botUserId)
-    const prior = previousDirect.get(sender.senderId)
-    const addressed = botRoot || participants.has(sender.senderId)
+    const author = sender.sender + ':' + sender.senderId
+    const prior = context.get(author) ?? []
+    const addressed = botRoot || participants.has(author)
     let observed: SlackMention['observed']
     if (direct) observed = 'direct'
     else if (tags.some((tag) => tag[1] === ownerId)) observed = 'owner'
@@ -141,24 +145,33 @@ function select(
       channelId: room.id,
       channelLabel: room.name,
       eventId: 'history:' + room.id + ':' + m.ts,
+      originalText: m.text,
       messageTs: m.ts,
       threadTs,
       observed,
       recovered: recovered || observed === 'direct',
       reviewOnly: true,
       ...(eligible ? { researchOnly: true } : {}),
-      ...(prior?.researchOnly && observed !== 'direct' && prior.text.length <= 4000
-        ? { followupContext: prior.text }
-        : {}),
+      // An inspected empty window must not fall back to stale stored text.
+      historyContext: prior,
       text: (direct ? text.replace(direct[0], '').trim() : text)
         .replaceAll('&lt;', '<')
         .replaceAll('&gt;', '>')
         .replaceAll('&amp;', '&'),
     }).data
+    // An ineligible message is an explicit boundary. Dropping it entirely
+    // would let an unrelated earlier question become the new context.
+    const entry = {
+      messageTs: m.ts,
+      observed,
+      ...(normalized?.researchOnly && normalized.text.length <= 4000
+        ? { text: normalized.text }
+        : {}),
+    }
+    context.set(author, [...prior.slice(-31), entry])
     if (!normalized) continue
-    if (normalized.researchOnly && observed !== 'thread') participants.add(sender.senderId)
-    if (direct) previousDirect.set(sender.senderId, normalized)
-    if (Number(m.ts) >= Number(from)) matches.push(normalized)
+    if (normalized.researchOnly && observed !== 'thread') participants.add(author)
+    if (slackOrder(m.ts) >= slackOrder(from)) matches.push(normalized)
   }
   return matches
 }
@@ -185,7 +198,7 @@ export function slackHistory(
         'https://slack.com/api/' + method + '?' + new URLSearchParams(params),
         {
           method: 'GET',
-          signal: AbortSignal.any([lifetime, signal, AbortSignal.timeout(12000)]),
+          signal: AbortSignal.any([lifetime, signal, deadlineSignal(12000)]),
           redirect: 'error',
           headers: { authorization: 'Bearer ' + botToken },
         },
@@ -284,7 +297,8 @@ export function slackHistory(
     let reachedWindow = false
     for await (const result of pages('conversations.replies', params, messages, signal)) {
       count++
-      if (Number(result.messages.at(-1)?.ts) >= Number(from)) reachedWindow = true
+      if (result.messages.length && slackOrder(result.messages.at(-1)!.ts) >= slackOrder(from))
+        reachedWindow = true
       for (const msg of result.messages) posts.set(msg.ts, msg)
       // Replies arrive oldest first. Jump over very long backlogs to avoid
       // letting old traffic block new mentions or an exact replay. Never
@@ -302,7 +316,7 @@ export function slackHistory(
           signal,
         )) {
           for (const msg of current.messages) {
-            if (Number(msg.ts) >= Number(from)) posts.set(msg.ts, msg)
+            if (slackOrder(msg.ts) >= slackOrder(from)) posts.set(msg.ts, msg)
           }
         }
         break
@@ -341,19 +355,20 @@ export function slackHistory(
         signal,
       )) {
         count++
-        if (Number(result.messages.at(-1)?.ts) < Number(from)) reachedOlder = true
+        if (result.messages.length && slackOrder(result.messages.at(-1)!.ts) < slackOrder(from))
+          reachedOlder = true
         for (const msg of result.messages) {
           if (
             (msg.thread_ts && msg.thread_ts !== msg.ts) ||
-            Number(msg.ts) < Number(oldest) ||
-            Number(msg.ts) > Number(through)
+            slackOrder(msg.ts) < slackOrder(oldest) ||
+            slackOrder(msg.ts) > slackOrder(through)
           )
             continue
-          if (++roots > discoveryRoots && Number(msg.ts) < Number(from)) break history
+          if (++roots > discoveryRoots && slackOrder(msg.ts) < slackOrder(from)) break history
           tracked.delete(msg.ts)
-          if (msg.latest_reply ? Number(msg.latest_reply) >= Number(from) : msg.reply_count)
+          if (msg.latest_reply ? slackOrder(msg.latest_reply) >= slackOrder(from) : msg.reply_count)
             active.add(msg.ts)
-          if (Number(msg.ts) < Number(from)) continue
+          if (slackOrder(msg.ts) < slackOrder(from)) continue
           for (const item of select([msg], member, identity, msg.ts, from, through, recovered))
             matches.set(item.messageTs, item)
         }
@@ -361,18 +376,22 @@ export function slackHistory(
       }
       // Existing threads beyond discovery have no latest_reply summary.
       // Check the 24 most recent separately, independent of active parents.
-      const older = [...tracked].sort((a, b) => Number(b) - Number(a)).slice(0, olderThreads)
+      const older = [...tracked]
+        .sort((a, b) => slackOrder(b).localeCompare(slackOrder(a)))
+        .slice(0, olderThreads)
       for (const ts of [...active, ...older]) {
         for (const item of await thread(member, ts, from, through, recovered, signal))
           matches.set(item.messageTs, item)
       }
-      return [...matches.values()].sort((a, b) => Number(a.messageTs) - Number(b.messageTs))
+      return [...matches.values()].sort((a, b) =>
+        slackOrder(a.messageTs).localeCompare(slackOrder(b.messageTs)),
+      )
     },
     async replay({ channelId, threadTs, messageTs }, signal) {
       if (
         !timestamp.safeParse(threadTs).success ||
         !timestamp.safeParse(messageTs).success ||
-        Number(messageTs) < Number(threadTs)
+        slackOrder(messageTs) < slackOrder(threadTs)
       )
         return
       const member = await joined(channelId, signal, true)

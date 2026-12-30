@@ -1,3 +1,4 @@
+import { deadlineSignal } from '@piteser/core/deadlines'
 import { z } from 'zod'
 import type { SlackSettings } from '@piteser/slack'
 import { normalizeAttachment } from '@piteser/core/file-check'
@@ -24,7 +25,7 @@ function transport(fetchImpl: typeof fetch, signal: AbortSignal) {
     fetchImpl(url, {
       ...init,
       redirect: 'error',
-      signal: AbortSignal.any([signal, AbortSignal.timeout(30000)]),
+      signal: AbortSignal.any([signal, deadlineSignal(30000)]),
     })
 }
 

@@ -1,8 +1,10 @@
+import { deadlineSignal } from '@piteser/core/deadlines'
 import { randomUUID } from 'node:crypto'
 import { activeTask, taskGraph } from '@piteser/core'
 import type { Approval, Bot, ChatContext, Source, Task, TaskWork } from '@piteser/core'
 import type { Models } from './index.ts'
 import { AgentError, type DomainEvent, type Store } from './store.ts'
+import type { CommandReceipt } from './task-commands.ts'
 
 export const busy = activeTask
 
@@ -33,14 +35,21 @@ export class Assignments {
   private readonly store: Store
   private readonly models: Models
   private readonly shutdown: AbortSignal
+  private readonly hiddenTasks: () => ReadonlySet<string>
   private readonly active = new Map<string, Job>()
   private readonly pending = new Set<Promise<void>>()
   private readonly detach: () => void
 
-  constructor(store: Store, models: Models, shutdown: AbortSignal) {
+  constructor(
+    store: Store,
+    models: Models,
+    shutdown: AbortSignal,
+    hiddenTasks: () => ReadonlySet<string>,
+  ) {
     this.store = store
     this.models = models
     this.shutdown = shutdown
+    this.hiddenTasks = hiddenTasks
     for (const task of store.list('task')) {
       if (task.work && busy(task))
         this.end(
@@ -70,9 +79,19 @@ export class Assignments {
     return this.active.size
   }
 
-  start(key: string, source: Source, task: Task, bot: Bot, create: boolean, approval?: Approval) {
+  start(
+    key: string,
+    source: Source,
+    task: Task,
+    bot: Bot,
+    create?: { approval?: Approval; origin?: CommandReceipt | undefined },
+  ) {
+    const approval = create?.approval
     if (this.active.has(task.id)) throw new AgentError('This task is already running.', 409)
-    if (task.dependsOn?.length && taskGraph(this.store.list('task')).blocked(task))
+    if (
+      task.dependsOn?.length &&
+      taskGraph(this.store.list('task'), this.hiddenTasks()).blocked(task)
+    )
       throw new AgentError('Complete all dependencies before running this task.', 409)
     const work: TaskWork = {
       id: randomUUID(),
@@ -89,7 +108,12 @@ export class Assignments {
         approval: { ...approval, taskId: task.id, status: 'running' },
       })
     if (create) {
-      facts.push({ type: 'task.created', task })
+      facts.push({
+        type: 'task.created',
+        fromThread: approval?.threadId,
+        task,
+        origin: create.origin && { ...create.origin, recipient: { id: bot.id, name: bot.name } },
+      })
       facts.push({ type: 'task.assigned', task: assigned })
     }
     facts.push({ type: 'task.work_requested', task: { ...assigned, work } })
@@ -123,20 +147,21 @@ export class Assignments {
     return 'Stopping work on this task.'
   }
 
+  private unavailable(task: Task) {
+    const hidden = this.hiddenTasks()
+    return hidden.has(task.id) || task.dependsOn?.some((id) => hidden.has(id))
+  }
+
   private async claim(id: string, runId: string) {
     const job = this.active.get(id)
     if (job?.id !== runId) return
     const task = this.store.read('task', id)
     const receipt = 'assignment:' + runId
     if (!task || task.work?.id !== runId || !busy(task) || this.store.has(receipt)) return
-    if (this.shutdown.aborted || task.work.status === 'stopping')
+    if (this.shutdown.aborted || task.work.status === 'stopping' || this.unavailable(task))
       return this.end(task, { status: 'cancelled' })
     const { bot } = task.work
-    const signal = AbortSignal.any([
-      job.controller.signal,
-      this.shutdown,
-      AbortSignal.timeout(120000),
-    ])
+    const signal = AbortSignal.any([job.controller.signal, this.shutdown, deadlineSignal(120000)])
     const context: ChatContext = {
       bot,
       assignment: { taskId: id },
@@ -150,6 +175,7 @@ export class Assignments {
       memories: [],
     }
     this.store.commit(receipt, { type: 'task.work_started', task })
+    if (this.unavailable(task)) return this.end(task, { status: 'cancelled' })
     let report = ''
     try {
       signal.throwIfAborted()
@@ -178,6 +204,7 @@ export class Assignments {
       )
     }
     // Specialist text is a report, never an action or another delegation.
+    if (this.unavailable(task)) return this.end(task, { status: 'cancelled' })
     this.end(task, { status: 'completed', report })
   }
 
@@ -229,7 +256,7 @@ export class Assignments {
     const job = this.active.get(id)
     if (job?.id !== runId) return
     this.active.delete(id)
-    job.finish(reply)
+    job.finish(this.hiddenTasks().has(id) ? 'Task no longer available.' : reply)
   }
 
   async close() {

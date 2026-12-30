@@ -20,6 +20,16 @@ For an installed iPhone app, first open your **HTTPS** site in Safari. Open the 
 - The app checks for updates on launch, on return to the foreground and every five minutes while visible. Settings shows the build and **Check for updates**. **Update now** reloads the app and restores the active chat and drafts. **Later** keeps your current version open. No reinstall is needed.
 - Only the app shell is available offline. Private API responses bypass the service worker cache. The app briefly uses tab-local storage to carry drafts through an explicit update. A failed shell download leaves the previous build usable.
 
+## Operations
+
+Go to `/console` on the same host as chat. If this device needs pairing, choose **Open Piteser** and enter the one-time code to return to the selected dashboard.
+
+Open **Operations** in the paired web app. **Work** shows the same outcomes on a Kanban board or a timeline. **Automations** shows their triggers. Follow a work item into **Intake** for the original fields, conversation and routing decision, **Agents** for assignments, **Tools** for access checks or **Activity** for model calls and delivery receipts. A review link opens the exact request in the paired app. **Review delivery** records whether you found an unconfirmed direct reply at its destination. It never sends another message.
+
+Run `npm run demo:operations` for a separate local workspace with synthetic Slack threads, Telegram messages, scheduled checks and assignments. Pair with the address and code printed by that command. The **Demo** badge identifies simulated data. Press Ctrl+C to remove the temporary workspace.
+
+See the [operations guide](docs/operations.md) for the architecture, sample requests, scope of each check and deterministic replay commands.
+
 ## Your private briefing
 
 Home brings together decisions, unanswered questions, unread results and work in progress. Select a row to review it or start a private chat in the composer. Tap **+** to attach files, pick a model or open more tools. Use the sidebar to switch workspaces and find chats. Open **Settings** for updates and [per-device quiet hours and morning digests](docs/notifications.md).
@@ -27,14 +37,14 @@ Home brings together decisions, unanswered questions, unread results and work in
 - **Inbox** ranks decisions and shows why each one needs you. Uncertain Slack deliveries stay first. Snooze an ordinary decision, check **Following up** for work in progress or open **Handled** for recent outcomes. **Review mention → Agent discussion** shows private findings. A Slack acknowledgment can leave an investigation waiting for review. [Review work, approvals and receipts](docs/review.md).
 - **Since you left** opens unread answers and Board results on any paired device. Reading a result leaves decisions open. Search the text of private chats from the sidebar, quote a match into the original chat, or queue one editable text follow-up during a reply. [Resume private work](docs/private-chats.md).
 - **Projects** groups the team, chats, tasks, decisions, Board work and reusable briefs for CashMine, FillX, NEP2 and Fanvo. Choose the project before you begin a chat to include its brief and keep personal memory off. [Set up a project](docs/projects.md).
-- **Workflows** lets you save a Board brief, collect answers across devices and review the recipients before starting. **Schedules** can prepare a draft at a local time or after a matching event. Starting the work always takes a separate review. [Create workflows and reminders](docs/workflows.md).
+- **Workflows** lets you save a Board brief, collect answers across devices and review the recipients before starting. **Schedules** can automatically run private research at a local time or after a matching event. Workflows with required inputs or live checks wait in Inbox. [Create workflows and schedules](docs/workflows.md).
 - **Timeline** shows active runs, available slots, outcomes, model calls and reported usage. Open a run to inspect its source. **Tools → Tasks** lets you link prerequisites and review reports. [Trace runs and inspect private patches](docs/review.md#trace-a-run).
 - **Inbox → Channel activity** keeps Slack and Telegram bot exchanges separate from web chats. Filter or search history and use **Discuss privately** to stage an editable excerpt. Sending the draft shares it with the selected model. Personal Telegram rooms and individual sends live in **Tools → Telegram · Scribe**.
 - **Agents** shows each agent’s role, model and knowledge. **Tools** collects tasks, memory, approvals, connected apps and files. Search either directory to see who can use a tool and when approval is required. Browsing grants no access.
 
 ## Models and replies
 
-Open the T3-style model picker to search by model or provider. The filters group models by family, such as OpenAI or Anthropic. Search for `cod` or `codeo` to distinguish providers offering the same model. Select a star to add or remove a model and provider pair from **Favorites** in this browser.
+Open the model picker to search by model or provider. The filters group models by family, such as OpenAI or Anthropic. Search for `cod` or `codeo` to distinguish providers offering the same model. Select a star to add or remove a model and provider pair from **Favorites** in this browser.
 
 Each private chat reopens with the model and provider used for its last message. If you choose a different model before sending, that choice stays with the chat in the current tab, including across reloads. New chats start with the last model you chose in this browser. If the selected model or provider is unavailable, choose another before sending. You can also assign a model to each discussion participant.
 
@@ -112,14 +122,14 @@ Direct mentions arrive through Socket Mode. **Inbox → Channel activity → Sla
 
 - **Enable follow-ups** starts from the time of consent. Every 90 seconds Piteser reads [recent history](https://docs.slack.dev/reference/methods/conversations.history/) and [replies](https://docs.slack.dev/reference/methods/conversations.replies/), giving live mentions 30 seconds to arrive first. Each channel resumes at its own saved position after an outage. Repeated delivery of a message creates a single request. Turn monitoring off in the same panel to cancel reads. Existing items remain available.
 - Piteser looks for your Slack tag, its name in plain text, missed bot mentions and relevant replies in threads involving the bot. It discards unrelated channel traffic. Piteser looks for active threads among the last 14 days of parent messages, up to 600 messages or 10 pages. It also checks up to 24 older followed threads per channel. A reply in an older, untracked thread can be missed. The panel shows the last check, channel count and any read failure.
-- **Review follow-up** explains the match. An earlier direct request by the same sender in that thread can accompany the current message. With automatic Board research and model decisions enabled, an eligible request can start private work. Informational updates can go directly to **Handled**, where you can still reply or delegate. **Every reply to an indirect or recovered message needs your approval**, even when automatic replies are enabled for live mentions.
+- **Review follow-up** explains the match. Screened earlier messages from the same sender can accompany a follow-up. A separate request or a project change can start new work inside the same thread. With automatic Board research and model decisions enabled, an eligible request can start private work. Informational updates can go directly to **Handled**, where you can still reply or delegate. **Every reply to an indirect or recovered message needs your approval**, even when automatic replies are enabled for live mentions.
 - To recover a specific older request, a paired owner can use the `slack.recover` command with `channelId`, `threadTs`, `messageTs` and the current `slackMonitoring.expected` value. Use the parent timestamp for both timestamps for a top-level message. Monitoring must be enabled. The server rechecks membership and reads the message from Slack. The command accepts no text or sender and never resends a reply.
 
 #### Automatic Board research
 
 Set `PITESER_SLACK_AUTO_BOARD=1` in the combined Slack and web service and restart it. This enables private decisions for new mentions from people and bots. Leave it unset for manual handoffs. On upgrade, existing installations with automatic research enabled will send eligible mention text to the coordinator model for classification. To keep the previous local keyword rules and disable workspace replies, set `PITESER_SLACK_DECISIONS=0`.
 
-The classifier receives the visible request with Slack user tags and URLs removed. For a follow-up it may also receive one screened earlier request from that sender. It gets no other history, personal memory, files or tools. Piteser checks that formatted sections agree with Slack’s fallback text. External channels, shared messages, unverified formatting and detected sensitive requests stay with the owner. A missing or invalid model result also goes to review.
+The classifier receives the visible request with Slack user tags and URLs removed. For a follow-up it can receive screened earlier messages from the same sender and work item, up to 32 references and 4,000 characters. Missing, changed or conflicting context can put the request on hold for review. It gets no other history, personal memory, files or tools. Piteser checks that formatted sections agree with Slack’s fallback text. External channels, shared messages, unverified formatting and detected sensitive requests stay with the owner. A missing or invalid model result also goes to review.
 
 **Inbox → Channel activity → Slack → Automatic replies → Enable workspace replies** authorizes fixed public answers to new mentions across internal channels. This setting starts off. It is separate from individual sender rules for `ping` and `help`. The same panel lets you revoke it. A new grant never authorizes older messages or an answer still waiting under a revoked grant.
 
@@ -237,6 +247,8 @@ Each approved search returns up to five results. These connectors cannot send ma
 
 ## Architecture
 
+For the proposed work automation system, see the [design principles and component contracts](docs/architecture.md) and [interactive system map](docs/factory-map.html). The diagram below describes the current application.
+
 ```mermaid
 flowchart TD
   UI[Custom UI or iPhone PWA] -->|AG-UI and commands| Agent
@@ -256,6 +268,8 @@ flowchart TD
   Review --> Apps[GitHub · Notion · Gmail]
   Agent --> State[Tasks · Memory · Conversations]
   State --> Store[(SQLite)]
+  Store -->|Scoped projections| Operations[Work and Automations]
+  Operations --> Inspect[Intake · Agents · Tools · Activity]
   Review --> Store
   Agent -->|Board commands| Board[Private discussions]
   Board --> Store
@@ -302,7 +316,7 @@ npm run test:browser
 node --test e2e/combined.ts
 ```
 
-Husky runs `npm run check` before commits. It checks strict TypeScript with tsrs, runs type-aware Oxlint and Oxfmt, and executes offline Node tests. Use `npm run format` to apply formatting. Browser and combined-channel tests use isolated databases and synthetic providers.
+Husky runs `npm run check` before commits. It checks strict TypeScript with tsrs, runs type-aware Oxlint and Oxfmt, replays deterministic simulations (`npm test`) and runs boundary checks (`npm run test:integration`). Use `npm run format` to apply formatting. Browser and combined-channel tests use isolated databases and synthetic providers.
 
 Follow the [installed iOS PWA checks](e2e/ios/README.md) to test the Home Screen app on iPhone and iPhone Duo simulators.
 

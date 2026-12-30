@@ -8,6 +8,7 @@ import {
   Ellipsis,
   LayoutList,
   Inbox,
+  PanelsTopLeft,
   PanelLeftClose,
   Pencil,
   Pin,
@@ -28,6 +29,7 @@ import {
   type ThreadSummary,
   type Workspace,
 } from '@piteser/core'
+import { domainPath } from '@piteser/core/operations'
 import { Button, cn, Menu, Panel } from '@piteser/ui'
 import { Orb } from './welcome.tsx'
 import { BotAvatar, BotShortcuts, botDraft, coordinator } from './bots.tsx'
@@ -298,6 +300,11 @@ export function Sidebar({
                   <Icon /> {label}
                 </Button>
               ))}
+              <Button variant="ghost" className="sidebar-action" asChild>
+                <a href={domainPath('work')}>
+                  <PanelsTopLeft /> Operations
+                </a>
+              </Button>
             </nav>
             <BotShortcuts
               bots={state.bots}

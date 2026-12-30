@@ -70,7 +70,9 @@ export function updateInbox(store: Store, key: string, cmd: InboxCommand, state:
       store.commit(
         key,
         { type: 'inbox.search_closed', inbox },
-        ...(approval ? [{ type: 'approval.requested' as const, approval }] : []),
+        ...(approval
+          ? [{ type: 'approval.requested' as const, approval, replacementOf: item.value.id }]
+          : []),
       )
       return approval ? 'New search ready for review.' : 'Search follow-up closed.'
     }

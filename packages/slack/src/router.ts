@@ -26,8 +26,15 @@ export type SlackMessage = Readonly<{
   files?: Array<{ ref: string; name: string; type: string; size: number }>
 }>
 
-export type MessageHandler = (message: SlackMessage) => string | null | Promise<string | null>
+type ReplyObserver = (status: 'sending' | 'sent' | 'failed' | 'unknown') => boolean
+export type MessageHandler = (
+  message: SlackMessage,
+  capture?: (observe: ReplyObserver) => void,
+) => string | null | Promise<string | null>
 export type MentionHandler = (message: SlackMention) => Promise<void>
+
+// Explicit rejection is different from losing the provider response.
+export class SlackReplyRejected extends Error {}
 
 export type Reply = {
   channel: string
@@ -478,6 +485,7 @@ export function normalizeMention(body: unknown, identity: Identity): SlackMentio
     (!verifiedInline && (sectionsText ? stripSlackStatusMarkup(sectionsText) : text).includes('`'))
   const normalized = slackMention.safeParse({
     eventId: event_id,
+    originalText: event.text,
     teamId,
     appId,
     channelId: event.channel,
@@ -509,7 +517,7 @@ function incoming(body: unknown, identity: Identity, withMentions: boolean) {
 export function makeRouter(
   identity: Identity,
   handler: MessageHandler,
-  send: (reply: Reply) => void | Promise<void>,
+  send: (reply: Reply, tracked: boolean) => void | Promise<void>,
   report: (message: string) => void = console.error,
   onMention?: MentionHandler,
 ) {
@@ -528,17 +536,30 @@ export function makeRouter(
         await onMention?.(message)
         return 'received'
       }
-      const text = await handler(message)
+      let observe: ReplyObserver | undefined
+      const text = await handler(message, (record) => {
+        observe = record
+      })
       if (text == null) return 'ignored'
       if (typeof text !== 'string' || !text.trim()) throw new Error('Expected non-empty text')
-      await send({
-        channel: message.channelId,
-        thread_ts: message.threadTs,
-        text,
-        mrkdwn: false,
-        unfurl_links: false,
-        unfurl_media: false,
-      })
+      if (observe && !observe('sending')) return 'ignored'
+      try {
+        await send(
+          {
+            channel: message.channelId,
+            thread_ts: message.threadTs,
+            text,
+            mrkdwn: false,
+            unfurl_links: false,
+            unfurl_media: false,
+          },
+          !!observe,
+        )
+      } catch (error) {
+        observe?.(error instanceof SlackReplyRejected ? 'failed' : 'unknown')
+        throw error
+      }
+      observe?.('sent')
       return 'sent'
     } catch {
       // An ambiguous timeout may mean Slack accepted the message.

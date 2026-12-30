@@ -1,3 +1,4 @@
+import { deadlineSignal } from '@piteser/core/deadlines'
 import { randomUUID } from 'node:crypto'
 import {
   ask,
@@ -30,11 +31,13 @@ import { decide, parseProposal, propose } from './actions.ts'
 import { DiscussionBoard } from './board.ts'
 import { Workflows } from './workflows.ts'
 import { Schedules } from './schedules.ts'
+import { privateRuns } from './private-schedules.ts'
 import { resultKey, searchHistory } from './continuity.ts'
 import type { HistoryQuery } from '@piteser/core'
 import type { Connectors } from './connectors.ts'
 import { checkSupport, type Files } from './files.ts'
 import { SlackInbox } from './mentions.ts'
+import { recoverDirectReplies } from './delivery.ts'
 import { updateInbox } from './inbox.ts'
 import { readTimeline, withTimeline } from './timeline.ts'
 import { SlackMonitor } from './slack-monitor.ts'
@@ -42,11 +45,15 @@ import { PersonalMemory } from './memories.ts'
 import { FollowUps } from './follow-ups.ts'
 import { AgentError, Store, preview, type DomainEvent } from './store.ts'
 import { coordinator, Team } from './team.ts'
+import { WorkspaceScope } from './workspace-scope.ts'
+import type { DirectSource } from './task-commands.ts'
 
 export { AgentError, Store, type DomainEvent, type Notice } from './store.ts'
 export { connectors, type Connectors } from './connectors.ts'
 export { projectResearch, type ResearchSource } from './research.ts'
 export { taskReport } from './work.ts'
+export { accountKey } from './task-commands.ts'
+export { recordDirectReply, type DirectReply, type ReplyObserver } from './delivery.ts'
 export { specialistContext, type SpecialistContext } from './specialist-context.ts'
 export { readSlackTargets } from './slack-targets.ts'
 
@@ -96,6 +103,7 @@ export class Agent {
   readonly services: Connectors
   readonly channels: MessagingChannels
   readonly slackInbox: SlackInbox
+  readonly scope: WorkspaceScope
   private monitor?: SlackMonitor
   readonly shutdown = new AbortController()
   private readonly memories: PersonalMemory
@@ -121,12 +129,28 @@ export class Agent {
     channels: MessagingChannels = { slack: false, telegram: false },
   ) {
     store.acquireRuntime()
+    recoverDirectReplies(store)
     this.store = store
     this.files = store.files
     this.models = withProjects(withTimeline(models, store.db), services.specialists)
     this.services = services
     this.channels = { slack: channels.slack, telegram: channels.telegram }
-    this.memories = new PersonalMemory(store)
+    const maintainer = services.specialists?.scopes['cashmine-maintainer']
+    this.slackInbox = new SlackInbox(
+      store,
+      this.shutdown.signal,
+      (request) => this.board.fromSlack(request, this.running.size + this.team.assignments.running),
+      services.research,
+      models,
+      !!(maintainer?.privateResearch && (maintainer.github || maintainer.aws)),
+      () => this.schedules.scopeChanged(),
+    )
+    this.scope = new WorkspaceScope(store, this.slackInbox, () => this.schedules.scopeChanged())
+    this.memories = new PersonalMemory(
+      store,
+      () => this.scope.hiddenThreads(),
+      () => this.scope.hiddenMemories(),
+    )
     this.followUps = new FollowUps(store, this.models, (input, session, revision) => {
       // A retry returns as soon as the private turn owns its text. Later
       // output, cancellation and failures arrive through normal chat state.
@@ -139,18 +163,32 @@ export class Agent {
       ).catch(started.reject)
       return started.promise
     })
-    this.board = new DiscussionBoard(store, this.models, this.shutdown.signal, services)
-    this.team = new Team(store, this.models, this.shutdown.signal, Boolean(services.specialists))
-    this.workflows = new Workflows(store, services, this.board)
-    this.schedules = new Schedules(store, this.workflows)
-    const maintainer = services.specialists?.scopes['cashmine-maintainer']
-    this.slackInbox = new SlackInbox(
+    this.board = new DiscussionBoard(
       store,
+      this.models,
       this.shutdown.signal,
-      (request) => this.board.fromSlack(request, this.running.size + this.team.assignments.running),
-      services.research,
-      models,
-      !!(maintainer?.privateResearch && (maintainer.github || maintainer.aws)),
+      services,
+      (post, project) => this.slackInbox.assignProject(post, project),
+      (id) => this.scope.canRead('discussion', id),
+    )
+    this.team = new Team(
+      store,
+      this.models,
+      this.shutdown.signal,
+      () => this.scope.commands().hidden,
+      Boolean(services.specialists),
+    )
+    this.workflows = new Workflows(store, services, this.board)
+    this.schedules = new Schedules(
+      store,
+      this.workflows,
+      privateRuns(
+        store,
+        services.specialists,
+        this.board,
+        () => this.running.size + this.team.assignments.running,
+      ),
+      (kind) => this.scope.hiddenTriggers(kind),
     )
     // A terminated process cannot confirm a partially completed action.
     for (const approval of store.list('approval')) {
@@ -189,32 +227,28 @@ export class Agent {
     )
   }
 
+  onScheduleUnavailable(listener: () => void) {
+    return this.schedules.onUnavailable(listener)
+  }
+
   snapshot(): Workspace {
-    const discussions = this.store.discussions()
+    const hidden = this.scope.hiddenThreads()
     const projects = this.store.list('project')
     return {
       revision: this.store.revision,
       projects,
       bots: this.team.list(),
       ...this.workflows.snapshot(),
-      schedules: this.store.list('schedule'),
+      schedules: this.schedules.snapshot(),
       ...(this.services.specialists ? { specialistScopes: this.services.specialists.scopes } : {}),
       ...(this.services.slackVerification ? { slackVerificationEnabled: true } : {}),
-      tasks: this.store.list('task'),
-      memories: this.store.list('memory'),
+      ...this.scope.snapshot(hidden),
       automaticMemory: this.memories.automatic,
       memoryHistory: true,
-      memoryConflicts: this.memories.conflicts(),
-      approvals: this.store.list('approval'),
-      inbox: this.store.list('inbox'),
-      threads: this.store.summaries(),
-      unread: this.store.list('unread'),
-      followUps: this.store.list('followUp'),
-      discussions,
+      memoryConflicts: this.memories.conflicts(hidden),
       providers: this.models.providers(),
       connections: this.services.connections,
       ...this.channels,
-      ...this.slackInbox.snapshot(discussions),
       ...(this.monitor ? { slackMonitoring: this.monitor.snapshot() } : {}),
     }
   }
@@ -228,7 +262,38 @@ export class Agent {
   }
 
   timeline(before?: number) {
-    return readTimeline(this.store.db, before)
+    const thread = this.scope.hiddenThreads()
+    return readTimeline(
+      this.store.db,
+      {
+        thread,
+        task: this.scope.commands(thread).hidden,
+        discussion: this.scope.hiddenDiscussions(thread),
+      },
+      before,
+    )
+  }
+
+  readThread(id: string) {
+    if (!this.scope.canRead('thread', id)) return
+    const thread = this.store.read('thread', id)
+    if (!thread) return
+    // A note initially learned here can have been corrected in a private
+    // conversation. Keep the original receipt in SQLite for history review.
+    const hidden = this.scope.hiddenMemories()
+    if (hidden.size) {
+      for (const turn of thread.turns) {
+        if (!turn.learnedMemoryIds) continue
+        const visible = turn.learnedMemoryIds.filter((memory) => !hidden.has(memory))
+        if (visible.length) turn.learnedMemoryIds = visible
+        else delete turn.learnedMemoryIds
+      }
+    }
+    return thread
+  }
+
+  readDiscussion(id: string) {
+    if (this.scope.canRead('discussion', id)) return this.store.read('discussion', id)
   }
 
   private track<T>(operation: Promise<T>) {
@@ -239,15 +304,31 @@ export class Agent {
   async dispatch(
     requestId: string,
     input: Command,
-    source: Source,
+    caller: Source | DirectSource,
     session?: string,
     active: () => boolean = () => true,
   ) {
+    const source = typeof caller === 'string' ? caller : caller.source
+    const direct = typeof caller === 'string' ? undefined : caller
+    if (direct && this.scope.commandAccounts[direct.source] !== direct.accountKey)
+      throw new AgentError('Account changed.', 409)
     const cmd = command.parse(input)
     const key = source + ':' + id.parse(requestId)
     if (this.shutdown.signal.aborted) throw new AgentError('Stopping.', 503)
     if (this.store.has(key)) throw new AgentError('Already processed.', 409)
     switch (cmd.type) {
+      case 'delivery.assess': {
+        if (caller !== 'web' || !session || !active())
+          throw new AgentError('Review direct replies in the paired app.', 403)
+        const { id, threadId, source, revision, observation } = cmd
+        if (this.scope.hiddenThreads().has(threadId))
+          throw new AgentError('This reply is no longer available. Refresh and try again.', 409)
+        this.store.commit(key, {
+          type: 'delivery.assessed',
+          directAssessment: { id, threadId, source, revision, observation, at: Date.now() },
+        })
+        return 'Your delivery check was recorded. Nothing was sent.'
+      }
       case 'followUp.queue':
       case 'followUp.edit':
       case 'followUp.cancel':
@@ -319,6 +400,7 @@ export class Agent {
       case 'result.seen': {
         if (source !== 'web' || !session)
           throw new AgentError('Open this result in the paired app.', 403)
+        if (!this.scope.canRead(cmd.kind, cmd.id)) throw new AgentError('Result not found.', 404)
         const target = resultKey(cmd)
         // A stale phone can acknowledge only the exact result it displayed.
         if (this.store.read('unread', target)?.revision === cmd.revision)
@@ -385,21 +467,14 @@ export class Agent {
       case 'task.stop':
       case 'task.set':
       case 'task.delete':
-        if (
-          (source !== 'web' || !session) &&
-          (cmd.type === 'task.dependencies' ||
-            (cmd.type === 'task.create' && cmd.dependsOn?.length))
+        return this.team.dispatch(
+          key,
+          cmd,
+          source,
+          this.running.size + this.board.running,
+          source === 'web' && Boolean(session),
+          direct && { ...direct, requestId },
         )
-          throw new AgentError('Change dependencies in the paired app.', 403)
-        if (
-          (source !== 'web' || !session) &&
-          (('project' in cmd && cmd.project) ||
-            ('id' in cmd &&
-              cmd.type.startsWith('task.') &&
-              this.store.read('task', cmd.id)?.project))
-        )
-          throw new AgentError('Manage project tasks in the paired app.', 403)
-        return this.team.dispatch(key, cmd, source, this.running.size + this.board.running)
       case 'memory.resolve':
         if (source !== 'web' || !session)
           throw new AgentError('Review memory in the paired app.', 403)
@@ -412,14 +487,16 @@ export class Agent {
       case 'memory.update':
       case 'memory.forget':
       case 'memory.automatic':
-        return this.memories.dispatch(key, cmd)
+        return this.memories.dispatch(key, cmd, direct)
       case 'lookup.request': {
         const approval = propose({ kind: 'search', service: cmd.service, query: cmd.query }, source)
-        this.store.commit(key, { type: 'approval.requested', approval })
+        this.store.commit(key, { type: 'approval.requested', approval, direct })
         return this.review(approval)
       }
-      case 'approval.decide':
-        if ((source !== 'web' || !session) && this.store.read('approval', cmd.id)?.project)
+      case 'approval.decide': {
+        const approval = this.scope.visibleApprovals().find((item) => item.id === cmd.id)
+        if (!approval) throw new AgentError('This request is no longer pending.', 409)
+        if ((source !== 'web' || !session) && approval.project)
           throw new AgentError('Review project requests in the paired app.', 403)
         return this.track(
           decide(
@@ -438,10 +515,14 @@ export class Agent {
                 cmd.confirmDelegation === true,
                 this.running.size + this.board.running,
               ),
+            () => active() && this.scope.visibleApprovals().some((item) => item.id === cmd.id),
           ),
         )
+      }
       case 'thread.rename':
       case 'thread.pin': {
+        if (this.scope.hiddenThreads().has(cmd.id))
+          throw new AgentError('Conversation not found.', 404)
         const thread = this.store.read('thread', cmd.id)
         if (!thread) throw new AgentError('Conversation not found.', 404)
         if (thread.project && (source !== 'web' || !session))
@@ -458,6 +539,8 @@ export class Agent {
         return cmd.pinned ? 'Conversation pinned.' : 'Conversation unpinned.'
       }
       case 'thread.delete': {
+        if (this.scope.hiddenThreads().has(cmd.id))
+          throw new AgentError('Conversation not found.', 404)
         const thread = this.store.read('thread', cmd.id)
         if (thread?.project && (source !== 'web' || !session))
           throw new AgentError('Manage project chats in the paired app.', 403)
@@ -479,7 +562,11 @@ export class Agent {
       }
       case 'run.cancel': {
         const active = this.running.get(cmd.id)
-        if (!active || active.controller.signal.aborted)
+        if (
+          !active ||
+          active.controller.signal.aborted ||
+          this.scope.hiddenThreads().has(active.thread.id)
+        )
           throw new AgentError('This run has already stopped.', 409)
         if (active.thread.project && (source !== 'web' || !session))
           throw new AgentError('Manage project chats in the paired app.', 403)
@@ -500,18 +587,18 @@ export class Agent {
 
   run(
     input: Ask,
-    source: Source,
+    caller: Source | DirectSource,
     send: (delta: string) => void,
     signal?: AbortSignal,
     session?: string,
     allowLearning = true,
   ) {
-    return this.track(this.generate(ask.parse(input), source, send, signal, session, allowLearning))
+    return this.track(this.generate(ask.parse(input), caller, send, signal, session, allowLearning))
   }
 
   private async generate(
     input: Ask,
-    source: Source,
+    caller: Source | DirectSource,
     send: (delta: string) => void,
     signal: AbortSignal | undefined,
     session: string | undefined,
@@ -519,6 +606,16 @@ export class Agent {
     followUp?: { revision: string; started: () => void },
   ) {
     const { threadId, runId, prompt, provider, model } = input
+    const source = typeof caller === 'string' ? caller : caller.source
+    const direct = typeof caller === 'string' ? undefined : caller
+    if (
+      direct &&
+      (direct.threadId !== threadId ||
+        this.scope.commandAccounts[direct.source] !== direct.accountKey)
+    )
+      throw new AgentError('Conversation not found.', 404)
+    if (this.scope.hiddenThreads().has(threadId))
+      throw new AgentError('Conversation not found.', 404)
     if (signal?.aborted) throw new AgentError('Run stopped.', 409)
     const selected = this.models.providers().find((p) => p.id === provider)
     if (!selected?.available || !selected.models.includes(model))
@@ -530,6 +627,8 @@ export class Agent {
     if (this.shutdown.signal.aborted) throw new AgentError('Stopping.', 503)
     const now = Date.now()
     const previous = this.store.read('thread', threadId)
+    if (direct && previous && previous.source !== source)
+      throw new AgentError('Conversation not found.', 404)
     const botId = input.botId ?? previous?.botId ?? coordinator
     if (previous && botId !== (previous.botId ?? coordinator))
       throw new AgentError('Start a new room to chat with a different bot.', 409)
@@ -587,14 +686,20 @@ export class Agent {
     const abort = AbortSignal.any([
       controller.signal,
       this.shutdown.signal,
-      AbortSignal.timeout(120000),
+      deadlineSignal(120000),
       ...(signal ? [signal] : []),
     ])
     if (followUp && this.store.read('followUp', threadId)?.revision !== followUp.revision)
       throw new AgentError('This follow-up changed. Review it again.', 409)
+    const account = thread.source === 'web' ? undefined : this.scope.commandAccounts[thread.source]
+    const ensureCurrent = () => {
+      if (thread.source !== 'web' && this.scope.commandAccounts[thread.source] !== account)
+        controller.abort()
+      abort.throwIfAborted()
+    }
     this.store.commit(
       key,
-      { type: 'run.started', thread, files },
+      { type: 'run.started', thread, files, ...(direct ? { accountKey: direct.accountKey } : {}) },
       ...(followUp ? [{ type: 'followUp.started' as const, id: threadId }] : []),
     )
     this.running.set(runId, {
@@ -607,18 +712,32 @@ export class Agent {
     followUp?.started()
     let hold: FollowUp['held'] = 'failed'
     try {
+      // A subscriber to run.started can bind a replacement account. Check
+      // before combining an existing conversation with tasks or memories.
+      ensureCurrent()
       const search = this.services.connections.filter((c) => c.available).map((c) => c.id)
       const specialists = (bot.coordinator ? roster : []).filter(
         (candidate) => !candidate.coordinator && this.team.available(candidate),
       )
       const tasks = bot.coordinator
-        ? this.store
-            .list('task')
+        ? this.scope
+            .visibleTasks()
             .filter((t) => !t.done && t.project === project)
             .slice(0, 30)
         : []
+      // Legacy clients could append private web turns to a channel chat.
+      // Only turns with a unique receipt from this channel can be sent back.
+      const admitted =
+        direct && previous
+          ? new Set(
+              this.store.db
+                .prepare('SELECT entry FROM turn_work WHERE thread=? AND source=?')
+                .all(threadId, source)
+                .map((row) => String(row.entry)),
+            )
+          : undefined
       const history = (previous?.turns ?? [])
-        .filter((t) => t.status === 'completed')
+        .filter((t) => t.status === 'completed' && (!admitted || admitted.has(t.id)))
         .slice(-10)
         .map((t) => ({ prompt: t.prompt.slice(0, 4000), reply: t.reply.slice(0, 6000) }))
       const learn =
@@ -661,8 +780,9 @@ export class Agent {
       }
       let output = ''
       let streamed = false
+      ensureCurrent()
       for await (const delta of this.models.generate(context, abort)) {
-        abort.throwIfAborted()
+        ensureCurrent()
         if (!delta) continue
         output += delta
         if (output.length > 64000) throw new Error('Response too large')
@@ -673,7 +793,7 @@ export class Agent {
           send(output)
         }
       }
-      abort.throwIfAborted()
+      ensureCurrent()
       if (!output.trim()) throw new Error('Empty response')
       const suggestion = bot.coordinator ? parseProposal(output) : undefined
       let approval: Approval | undefined

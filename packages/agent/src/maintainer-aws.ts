@@ -1,3 +1,4 @@
+import { deadlineSignal } from '@piteser/core/deadlines'
 import { spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { constants, fstatSync, readFileSync, openSync, closeSync } from 'node:fs'
@@ -132,7 +133,7 @@ export async function verifyCup(
   signal: AbortSignal,
 ) {
   signal.throwIfAborted()
-  const deadline = AbortSignal.any([signal, AbortSignal.timeout(25000)])
+  const deadline = AbortSignal.any([signal, deadlineSignal(25000)])
   const base = { campaign: 'Coinbase Champions Cup', settlementMonth: '2026-11' }
   let stage = 'identity'
   try {

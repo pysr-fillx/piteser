@@ -234,4 +234,4 @@ export function brief(state: Inputs, now = Date.now()) {
   }
 }
 
-export { itemState as inboxState }
+export { itemState as inboxState, lane as inboxLane }

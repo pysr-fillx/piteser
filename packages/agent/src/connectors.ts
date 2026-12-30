@@ -1,3 +1,4 @@
+import { deadlineSignal } from '@piteser/core/deadlines'
 import { z } from 'zod'
 import type { Service, Connection, ResultItem, SlackVerifier } from '@piteser/core'
 import type { SlackTargetSelector } from './slack-targets.ts'
@@ -41,15 +42,79 @@ const gmailMessage = z.object({
   payload: z.object({ headers: z.array(z.object({ name: z.string(), value: z.string() })) }),
 })
 
-// Scope the transports to a small set of read operations. Query text is data,
-// never a hostname, method, credential, or arbitrary provider request.
-export function connectors(env: NodeJS.ProcessEnv, transport: typeof fetch = fetch): Connectors {
+const notionVersion = '2026-12-01'
+
+// Keep both reads on the same credential and refresh path. Only the fixed
+// HTTP requests below can consume the selected credential.
+function accounts(env: NodeJS.ProcessEnv, transport: typeof fetch) {
   const github = env.PITESER_GITHUB_TOKEN?.trim()
   const notion = env.PITESER_NOTION_TOKEN?.trim()
   const gmail = env.PITESER_GMAIL_ACCESS_TOKEN?.trim()
   const refresh = env.PITESER_GMAIL_REFRESH_TOKEN?.trim()
   const clientId = env.PITESER_GOOGLE_CLIENT_ID?.trim()
   const secret = env.PITESER_GOOGLE_CLIENT_SECRET?.trim()
+  async function gmailToken(signal: AbortSignal) {
+    let credential = gmail
+    if (!credential && refresh && clientId && secret) {
+      const token = await transport('https://oauth2.googleapis.com/token', {
+        method: 'POST',
+        redirect: 'error',
+        signal,
+        body: new URLSearchParams({
+          client_id: clientId,
+          client_secret: secret,
+          refresh_token: refresh,
+          grant_type: 'refresh_token',
+        }),
+      })
+      if (!token.ok) throw new AgentError('Gmail authorization failed.')
+      credential = z
+        .object({ access_token: z.string().min(1) })
+        .parse(await token.json()).access_token
+    }
+    if (!credential) throw new AgentError('Gmail is not connected.')
+    return credential
+  }
+  return { github, notion, gmailToken, hasGmail: Boolean(gmail || (refresh && clientId && secret)) }
+}
+
+// Package-internal. No browser input controls these endpoints. In particular,
+// a Gmail check never lists or reads messages, even when a refresh is needed.
+export function accountRequests(env: NodeJS.ProcessEnv, transport: typeof fetch) {
+  const { github, notion, gmailToken, hasGmail } = accounts(env, transport)
+  const get = (url: string, signal: AbortSignal, token?: string, version?: string) =>
+    transport(url, {
+      signal,
+      redirect: 'error',
+      headers: {
+        accept: 'application/json',
+        ...(token ? { authorization: 'Bearer ' + token } : {}),
+        ...(version ? { 'Notion-Version': version } : {}),
+      },
+    })
+  return {
+    publicGitHub: !github,
+    github: (signal: AbortSignal) =>
+      get('https://api.github.com/' + (github ? 'user' : 'rate_limit'), signal, github),
+    notion: notion
+      ? (signal: AbortSignal) =>
+          get('https://api.notion.com/v1/users/me', signal, notion, notionVersion)
+      : undefined,
+    gmail: hasGmail
+      ? async (signal: AbortSignal) =>
+          get(
+            'https://gmail.googleapis.com/gmail/v1/users/me/profile',
+            signal,
+            await gmailToken(signal),
+          )
+      : undefined,
+  }
+}
+
+// Scope the transports to a small set of read operations. Query text is data,
+// never a hostname, method, credential, or arbitrary provider request.
+export function connectors(env: NodeJS.ProcessEnv, transport: typeof fetch = fetch): Connectors {
+  const { github, notion, hasGmail, gmailToken } = accounts(env, transport)
   const connections: Connection[] = [
     {
       id: 'github',
@@ -59,7 +124,7 @@ export function connectors(env: NodeJS.ProcessEnv, transport: typeof fetch = fet
     { id: 'notion', available: Boolean(notion), description: 'Shared pages by title' },
     {
       id: 'gmail',
-      available: Boolean(gmail || (refresh && clientId && secret)),
+      available: hasGmail,
       description: 'Message subjects and senders',
     },
   ]
@@ -69,13 +134,13 @@ export function connectors(env: NodeJS.ProcessEnv, transport: typeof fetch = fet
     query: string,
     signal: AbortSignal,
   ): Promise<ResultItem[]> {
-    const timeout = AbortSignal.any([signal, AbortSignal.timeout(20000)])
+    const timeout = AbortSignal.any([signal, deadlineSignal(20000)])
     async function read(url: string, token?: string, body?: object) {
       const response = await transport(url, {
         headers: {
           accept: 'application/json',
           ...(token ? { authorization: 'Bearer ' + token } : {}),
-          ...(body ? { 'content-type': 'application/json', 'Notion-Version': '2026-12-01' } : {}),
+          ...(body ? { 'content-type': 'application/json', 'Notion-Version': notionVersion } : {}),
         },
         ...(body ? { method: 'POST', body: JSON.stringify(body) } : {}),
         signal: timeout,
@@ -108,25 +173,7 @@ export function connectors(env: NodeJS.ProcessEnv, transport: typeof fetch = fet
       })
     }
 
-    let credential = gmail
-    if (!credential && refresh && clientId && secret) {
-      const token = await transport('https://oauth2.googleapis.com/token', {
-        method: 'POST',
-        redirect: 'error',
-        signal: timeout,
-        body: new URLSearchParams({
-          client_id: clientId,
-          client_secret: secret,
-          refresh_token: refresh,
-          grant_type: 'refresh_token',
-        }),
-      })
-      if (!token.ok) throw new AgentError('Gmail authorization failed.')
-      credential = z
-        .object({ access_token: z.string().min(1) })
-        .parse(await token.json()).access_token
-    }
-    if (!credential) throw new AgentError('Gmail is not connected.')
+    const credential = await gmailToken(timeout)
     const base = 'https://gmail.googleapis.com/gmail/v1/users/me/messages'
     const response = gmailList.parse(
       await read(base + '?' + new URLSearchParams({ q: query, maxResults: '5' }), credential),
