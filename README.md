@@ -161,3 +161,7 @@ PITESER_SIM_SEED=42 PITESER_SIM_REPLAYS=3 npm test -- ingestion
 ```
 
 The runner compares observations across replays. The full check also runs type checking, lint, formatting and integration tests.
+
+## Agent tools
+
+[Configure scoped read tools and run a private investigation](docs/tools.md). Tool access is opt-in and independent of Slack replies. Use `npm run tools -- list` to inspect the configured grants without contacting any provider.
