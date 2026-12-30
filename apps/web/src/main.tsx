@@ -11,9 +11,7 @@ import {
   useNavigate,
 } from '@tanstack/react-router'
 import {
-  BookMarked,
   CalendarDays,
-  Cloud,
   ChevronDown,
   Database,
   ListFilter,
@@ -257,6 +255,13 @@ function SourceFeed({ active, onHelp }: { active: View; onHelp: () => void }) {
     messagesOnly && group !== 'conversation' && (secondary || picker),
   )
   const data = feed.data?.pages[0]
+  // The repository list is independent of timeline filters. Keep the groups
+  // mounted while a new query loads so they retain their scroll and open state.
+  const [lastRepositories, setLastRepositories] = useState(data?.repositories)
+  useEffect(() => {
+    if (data?.repositories) setLastRepositories(data.repositories)
+  }, [data?.repositories])
+  const repositories = feed.isPending ? lastRepositories : data?.repositories
   const rows = feed.data?.pages.flatMap((page) => page.messages) ?? []
   const index = group === 'conversation' ? feed : directory
   const rooms = index.data?.pages.flatMap((page) => page.messages) ?? []
@@ -312,11 +317,8 @@ function SourceFeed({ active, onHelp }: { active: View; onHelp: () => void }) {
     />
   ) : github || aws ? (
     <ActivitySidebar
-      title={aws ? 'Accounts & regions' : 'Repositories'}
-      label={aws ? 'AWS accounts and regions' : 'GitHub repositories'}
-      all={aws ? 'All accounts' : 'All repositories'}
-      icon={aws ? Cloud : BookMarked}
-      choices={aws ? [...new Set(data?.awsFeeds?.map((feed) => feed.target))] : data?.repositories}
+      source={active}
+      choices={aws ? [...new Set(data?.awsFeeds?.map((feed) => feed.target))] : repositories}
       selected={repo ?? target}
       onChoose={(name) => {
         change(aws ? { target: name } : { repo: name })

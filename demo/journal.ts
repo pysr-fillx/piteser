@@ -266,6 +266,8 @@ export async function seedJournal(directory: string, now: number) {
         attachments: [],
       })
     }
+    // A second organization has a same-named repository with no recent events.
+    store.checkpoints('github').write('github.com', 'Northwind/web', '3:issues', { at: now })
     for (const [minutes, repo, kind, senderId, text, github] of activity) {
       received = now - minutes * 60_000
       sink.ingest({
