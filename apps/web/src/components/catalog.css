@@ -10,7 +10,7 @@
 :is(.catalog, .catalog-inspect) strong {
   font-weight: 550;
 }
-.dark :is(.catalog, .catalog-inspect) :is([data-mark='github'], [data-mark='aws']) {
+.dark :is([data-mark='github'], [data-mark='aws']) {
   filter: invert(1) hue-rotate(180deg);
 }
 .catalog-line {

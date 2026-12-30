@@ -6,7 +6,7 @@ import claudeIcon from '@lobehub/icons-static-svg/icons/claude-color.svg'
 import { Check, Copy, RefreshCw } from 'lucide-react'
 import type { Availability } from '../../contract.ts'
 import { useProviders } from '../data.ts'
-import { PageTitle } from './page-title.tsx'
+import { Directory } from './directory.tsx'
 import { Button, cn } from './ui/button.tsx'
 
 const providers = [
@@ -187,32 +187,23 @@ export function Providers() {
   const navigate = useNavigate({ from: '/providers' })
   const status = (id: Provider['id']): Status => (isError ? 'unknown' : (data?.[id] ?? 'pending'))
   return (
-    <Tabs.Root
-      orientation="vertical"
-      className="providers"
-      value={provider}
-      onValueChange={(id) => {
-        if (id === 'codex' || id === 'eopay')
-          void navigate({ search: { provider: id }, replace: true, resetScroll: false })
-      }}
-    >
-      <aside className="provider-sidebar" aria-label="Provider list">
-        <div className="page-head">
-          <PageTitle title="Providers" sample={!!data?.sample} />
-        </div>
-        <Tabs.List className="provider-list" aria-label="Providers" activateOnFocus>
-          {providers.map((item) => (
-            <Tabs.Tab key={item.id} value={item.id} className="provider-option">
-              <ProviderIcon provider={item} />
-              <span>
-                <span className="block font-medium">{item.name}</span>
-                <span className="mt-0.5 block text-xs text-muted">{labels[status(item.id)]}</span>
-              </span>
-            </Tabs.Tab>
-          ))}
-        </Tabs.List>
+    <Directory
+      title="Providers"
+      label="Provider list"
+      sample={!!data?.sample}
+      selected={provider}
+      select={(id) =>
+        void navigate({ search: { provider: id }, replace: true, resetScroll: false })
+      }
+      entries={providers.map((item) => ({
+        id: item.id,
+        name: item.name,
+        icon: <ProviderIcon provider={item} />,
+        detail: labels[status(item.id)],
+      }))}
+      refresh={
         <Button
-          className="provider-refresh"
+          className="directory-refresh"
           size="small"
           variant="ghost"
           aria-label="Refresh provider status"
@@ -229,7 +220,8 @@ export function Providers() {
             <span>Refresh</span>
           )}
         </Button>
-      </aside>
+      }
+    >
       <div className="provider-body">
         {isError && (
           <div role="alert" className="notice">
@@ -245,6 +237,6 @@ export function Providers() {
           />
         ))}
       </div>
-    </Tabs.Root>
+    </Directory>
   )
 }

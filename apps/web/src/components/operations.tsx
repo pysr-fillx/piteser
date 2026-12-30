@@ -1,5 +1,6 @@
 import { useState } from 'react'
-import { Link } from '@tanstack/react-router'
+import { Link, useNavigate, useSearch } from '@tanstack/react-router'
+import { Tabs } from '@base-ui/react/tabs'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   ArrowUp,
@@ -7,6 +8,8 @@ import {
   Check,
   ChevronRight,
   CircleAlert,
+  GitBranch,
+  MessagesSquare,
   LockKeyhole,
   RefreshCw,
   Search,
@@ -14,6 +17,10 @@ import {
   Wrench,
 } from 'lucide-react'
 import { createAuthorizer } from '@piteser/core/authorization'
+import { agent, agents, type Agent } from '../../agents.ts'
+import type { ToolDefinition } from '@piteser/core/tools'
+import { Mark, platforms, titles } from './tool-labels.tsx'
+import { Directory } from './directory.tsx'
 import type { Operation, OperationResult, Overview } from '../../server/operations.ts'
 import { sections, type Section } from '../sections.ts'
 import { Button } from './ui/button.tsx'
@@ -52,29 +59,113 @@ type Props = {
   pending: boolean
 }
 
-function Investigator({ data, perform, pending }: Props) {
-  const [prompt, setPrompt] = useState(data.sample ? 'Why did the staging deployment fail?' : '')
-  const [report, setReport] = useState<Extract<OperationResult, { answer: string }>>()
+const icons = { investigator: Bot, workflow: GitBranch, thread: MessagesSquare }
+
+function Agents({
+  selected,
+  refresh,
+  fetching,
+  running,
+  error,
+  ...props
+}: Props & {
+  selected: Agent
+  refresh: () => void
+  error: string | undefined
+  fetching: boolean
+  running: Agent | undefined
+}) {
+  const navigate = useNavigate({ from: '/operations' })
+  const { data } = props
   const check = createAuthorizer(data.policy)
-  const tools = data.definitions.filter(
-    (tool) =>
-      tool.effect === 'read' &&
-      check(
-        { runId: 'preview', agentId: 'investigator', actorId: 'owner', audience: 'private' },
-        tool,
-      ).allowed,
+  const entries = agent.options
+    .filter((id) => data.policy.principals.some((p) => p.kind === 'agent' && p.id === id))
+    .map((id) => {
+      const Icon = icons[id]
+      const tools = data.definitions.filter(
+        (tool) =>
+          tool.effect === 'read' &&
+          check({ runId: 'preview', agentId: id, actorId: 'owner', audience: 'private' }, tool)
+            .allowed,
+      )
+      return {
+        id,
+        name: agents[id].name,
+        icon: (
+          <span className="agent-icon" data-agent={id}>
+            <Icon size={17} />
+          </span>
+        ),
+        detail: tools.length + (tools.length === 1 ? ' read tool' : ' read tools'),
+        tools,
+      }
+    })
+  return (
+    <Directory
+      title="Agents"
+      label="Agent list"
+      sample={data.sample}
+      entries={entries}
+      selected={selected}
+      select={(id) =>
+        void navigate({ search: { tab: 'agents', agent: id }, replace: true, resetScroll: false })
+      }
+      refresh={
+        <Button
+          size="small"
+          variant="ghost"
+          className="directory-refresh"
+          aria-label="Refresh operations"
+          title="Refresh agents"
+          disabled={props.pending || fetching}
+          onClick={refresh}
+        >
+          <RefreshCw size={14} />
+          <span>Refresh agents</span>
+        </Button>
+      }
+    >
+      <div className="agent-body">
+        <div className="workspace ops">
+          {error && (
+            <p role="alert" className="op-error">
+              {error}
+            </p>
+          )}
+          {entries.map(({ id, tools }) => (
+            <Tabs.Panel key={id} value={id} keepMounted hidden={id !== selected}>
+              <Investigator {...props} id={id} tools={tools} running={id === running} />
+            </Tabs.Panel>
+          ))}
+        </div>
+      </div>
+    </Directory>
   )
+}
+
+function Investigator({
+  data,
+  perform,
+  pending,
+  id,
+  tools,
+  running,
+}: Props & { id: Agent; tools: ToolDefinition[]; running: boolean }) {
+  const Icon = icons[id]
+  const [prompt, setPrompt] = useState(data.sample ? agents[id].question : '')
+  const [report, setReport] = useState<Extract<OperationResult, { answer: string }>>()
   const calls = data.calls.filter((c) => c.runId === report?.runId).reverse()
   const ready = data.model && !!tools.length
+  const groups = Map.groupBy(tools, (tool) => tool.resource.connection.integration)
   return (
     <div className="ops-grid">
       <section className="min-w-0">
         <div className="op-flex">
-          <span className="op-bot">
-            <Bot size={22} />
+          <span className="agent-icon" data-agent={id}>
+            <Icon size={22} />
           </span>
           <div>
-            <h2>Deployment investigator</h2>
+            <h2>{agents[id].name}</h2>
             <p className="text-muted">Private · Read-only</p>
           </div>
         </div>
@@ -85,7 +176,11 @@ function Investigator({ data, perform, pending }: Props) {
             if (!ready || pending || !prompt.trim()) return
             setReport(undefined)
             try {
-              const result = await perform({ action: 'ask', prompt: prompt.trim() })
+              const result = await perform(
+                id === 'investigator'
+                  ? { action: 'ask', prompt: prompt.trim() }
+                  : { action: 'example', profile: id },
+              )
               if ('answer' in result) setReport(result)
             } catch {
               /* The workspace displays the operation error. */
@@ -115,15 +210,14 @@ function Investigator({ data, perform, pending }: Props) {
               size="small"
               disabled={pending || !ready || !prompt.trim()}
             >
-              {pending ? 'Investigating…' : data.sample ? 'Run example' : 'Investigate'}
+              {running ? 'Investigating…' : data.sample ? 'Run example' : 'Investigate'}
               <ArrowUp size={15} />
             </Button>
           </div>
         </form>
         {!ready && (
           <p className="text-muted">
-            Configure the private model and grant the owner and investigator a shared read
-            permission.
+            Configure the private model and grant the owner and agent a shared read permission.
           </p>
         )}
         {report && (
@@ -138,33 +232,56 @@ function Investigator({ data, perform, pending }: Props) {
             <h3>Tool calls</h3>
             {calls.map((call) => (
               <div key={call.seq} className="op-call">
+                {call.resource ? (
+                  <Mark source={call.resource.connection.integration} />
+                ) : (
+                  <Wrench size={16} />
+                )}
+                <div>
+                  <span title={call.tool}>{titles.get(call.tool) ?? call.tool}</span>
+                  <small>{call.resource?.id}</small>
+                </div>
                 <Status status={call.outcome} />
-                <code>{call.tool}</code>
-                <span>{call.resource?.id}</span>
               </div>
             ))}
           </div>
         )}
       </section>
-      <aside>
-        <div className="op-flex">
-          <ShieldCheck size={16} />
-          <h3>Available tools</h3>
-          <span className="op-quiet">{tools.length}</span>
-        </div>
-        <p className="text-muted">Granted to both owner and investigator for private answers.</p>
-        {tools.map((tool) => (
-          <div className="op-scope" key={tool.name}>
-            <Wrench size={13} />
-            <div>
-              <code>{tool.name}</code>
-              <p>{tool.resource.id}</p>
-            </div>
-          </div>
+      <aside className="agent-tools" aria-label="Available tools">
+        <h3>
+          Available tools <span className="op-quiet">{tools.length}</span>
+        </h3>
+        <p className="text-muted">
+          {tools.length
+            ? 'You and this agent both have read access.'
+            : 'No shared read permissions.'}
+        </p>
+        {Array.from(groups, ([source, items]) => (
+          <section key={source} aria-label={platforms[source]}>
+            <h4>
+              <Mark source={source} />
+              {platforms[source]}
+            </h4>
+            {items.map((tool) => (
+              <details key={tool.name}>
+                <summary>
+                  {titles.get(tool.name) ?? tool.name}
+                  <ChevronRight size={14} />
+                </summary>
+                <div>
+                  <code>{tool.name}</code>
+                  <p>{tool.description}</p>
+                  <span>Resource</span>
+                  <code>{tool.resource.id}</code>
+                </div>
+              </details>
+            ))}
+          </section>
         ))}
-        <Link to="/operations" search={{ tab: 'access' }} className="op-hint text-accent mt-4">
+        <Link to="/operations" search={{ tab: 'access', agent: id }} className="op-hint mt-4">
+          <ShieldCheck size={15} />
           Inspect access
-          <ChevronRight size={13} />
+          <ChevronRight size={14} className="ml-auto" />
         </Link>
       </aside>
     </div>
@@ -247,13 +364,15 @@ function Activity({ data }: { data: Overview }) {
   )
 }
 
-function Content({ active, ...props }: Props & { active: Section }) {
+function Content({
+  active,
+  selected,
+  ...props
+}: Props & { active: Exclude<Section, 'agents'>; selected: Agent }) {
   const { data } = props
   switch (active) {
-    case 'agents':
-      return <Investigator {...props} />
     case 'access':
-      return <Permissions policy={data.policy} definitions={data.definitions} />
+      return <Permissions policy={data.policy} definitions={data.definitions} agentId={selected} />
     case 'automations':
       return <Automations events={data.events} rules={data.rules} />
     case 'activity':
@@ -268,6 +387,7 @@ function Content({ active, ...props }: Props & { active: Section }) {
 }
 
 export function Operations({ active }: { active: Section }) {
+  const { agent: requested } = useSearch({ from: '/operations' })
   const client = useQueryClient()
   const overview = useQuery({
     queryKey: key,
@@ -283,6 +403,37 @@ export function Operations({ active }: { active: Section }) {
   })
   const data = overview.data
   const enabled = data && !('disabled' in data)
+  const selected =
+    enabled &&
+    requested &&
+    data.policy.principals.some((p) => p.kind === 'agent' && p.id === requested)
+      ? requested
+      : 'investigator'
+  const refresh = () => {
+    mutation.reset()
+    void overview.refetch()
+  }
+  if (active === 'agents' && enabled && !overview.isError) {
+    const action = mutation.variables
+    const requestAgent =
+      action?.action === 'ask'
+        ? 'investigator'
+        : action?.action === 'example'
+          ? action.profile
+          : undefined
+    return (
+      <Agents
+        data={data}
+        perform={mutation.mutateAsync}
+        pending={mutation.isPending}
+        selected={selected}
+        refresh={refresh}
+        fetching={overview.isFetching}
+        running={mutation.isPending ? requestAgent : undefined}
+        error={requestAgent === selected ? mutation.error?.message : undefined}
+      />
+    )
+  }
   return (
     <div className="workspace ops">
       <header className="page-head">
@@ -292,10 +443,7 @@ export function Operations({ active }: { active: Section }) {
           aria-label="Refresh operations"
           title="Refresh"
           disabled={overview.isFetching || mutation.isPending}
-          onClick={() => {
-            mutation.reset()
-            void overview.refetch()
-          }}
+          onClick={refresh}
         >
           <RefreshCw size={15} />
         </Button>
@@ -311,12 +459,15 @@ export function Operations({ active }: { active: Section }) {
               {mutation.error.message}
             </p>
           )}
-          <Content
-            active={active}
-            data={data}
-            perform={mutation.mutateAsync}
-            pending={mutation.isPending}
-          />
+          {active !== 'agents' && (
+            <Content
+              active={active}
+              selected={selected}
+              data={data}
+              perform={mutation.mutateAsync}
+              pending={mutation.isPending}
+            />
+          )}
         </>
       ) : (
         <section className="op-off">

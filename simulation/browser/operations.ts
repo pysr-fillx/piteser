@@ -116,10 +116,67 @@ export default scenario(
         await page.keyboard.press('Escape')
         await page.getByRole('dialog').waitFor({ state: 'hidden' })
         await navigate('Agents')
+        const agentList = main.getByRole('complementary', { name: 'Agent list' })
+        const agentPanel = main.getByRole('tabpanel')
+        const deployment = agentList.getByRole('tab', { name: /Deployment investigator/ })
+        const workflow = agentList.getByRole('tab', { name: /Workflow reviewer/ })
+        const thread = agentList.getByRole('tab', { name: /Thread summarizer/ })
+        await deployment.waitFor()
+        assert.equal(await agentList.getByRole('tab').count(), 3)
+        assert.equal(await deployment.getAttribute('aria-selected'), 'true')
+        const listBox = (await agentList.boundingBox())!
+        const panelBox = (await agentPanel.boundingBox())!
+        if (mobile) {
+          assert.ok(panelBox.y >= listBox.y + listBox.height)
+        } else {
+          const primary = (await page.locator('aside[data-slot="sidebar"]').boundingBox())!
+          assert.equal(listBox.x, primary.x + primary.width)
+          assert.equal(listBox.height, primary.height)
+          assert.ok(panelBox.x >= listBox.x + listBox.width)
+        }
         await button('Run example').click()
         await main.getByText(/port 3000/).waitFor()
         await main.getByText('4 tool calls', { exact: true }).waitFor()
         await observe('investigation')
+        await deployment.press('ArrowDown')
+        await agentPanel.getByRole('heading', { name: 'Workflow reviewer' }).waitFor()
+        assert.equal(await workflow.getAttribute('aria-selected'), 'true')
+        assert.equal(new URL(page.url()).searchParams.get('agent'), 'workflow')
+        assert.equal(await agentPanel.getByRole('status').count(), 0)
+        assert.deepEqual(await agentPanel.locator('aside summary').allTextContents(), [
+          'Workflow runs',
+          'Failed jobs',
+          'Commit checks',
+        ])
+        await button('Run example').click()
+        await agentPanel.getByText('2 tool calls', { exact: true }).waitFor()
+        const failedJobs = agentPanel.locator('aside').getByText('Failed jobs', { exact: true })
+        await failedJobs.press('Enter')
+        await agentPanel.locator('aside').getByText('github_failed_jobs', { exact: true }).waitFor()
+        await agentPanel
+          .locator('details[open]')
+          .getByText('example/staging-api', { exact: true })
+          .waitFor()
+        await observe('agent-workflow')
+        await thread.click()
+        await agentPanel.getByRole('heading', { name: 'Thread summarizer' }).waitFor()
+        assert.deepEqual(await agentPanel.locator('aside summary').allTextContents(), [
+          'Read thread',
+          'Search messages',
+        ])
+        await button('Run example').click()
+        await agentPanel.getByText('1 tool call', { exact: true }).waitFor()
+        await observe('agent-thread')
+        await deployment.click()
+        await agentPanel.getByText(/port 3000/).waitFor()
+        await thread.click()
+        await agentPanel.getByText('1 tool call', { exact: true }).waitFor()
+        await page.reload()
+        await agentPanel.getByRole('heading', { name: 'Thread summarizer' }).waitFor()
+        assert.equal(await thread.getAttribute('aria-selected'), 'true')
+        await agentPanel.getByRole('link', { name: 'Inspect access' }).click()
+        await main.getByRole('status').getByText('Thread summarizer', { exact: true }).waitFor()
+        assert.equal(await decisions.getByText('Allowed', { exact: true }).count(), 2)
         await navigate('Activity')
         await main.getByText('aws_logs', { exact: true }).waitFor()
         await observe('activity')

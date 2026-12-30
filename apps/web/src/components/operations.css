@@ -21,8 +21,6 @@
 .op-flex,
 .op-hint,
 .op-filter,
-.op-scope,
-.op-call,
 .op-outcome {
   display: flex;
   align-items: center;
@@ -32,23 +30,106 @@
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(260px, 30%);
   gap: 32px;
-  margin-top: 28px;
 }
 .ops-grid aside {
   border-left: 1px solid var(--line);
   padding-left: 24px;
   min-width: 0;
 }
-.ops-grid aside > p {
-  margin: 6px 0 16px;
-  max-width: 320px;
+.agent-tools {
+  overflow-wrap: anywhere;
 }
-.op-bot {
-  background: color-mix(in srgb, var(--violet) 10%, var(--panel));
-  border-radius: 10px;
-  color: var(--accent);
+.agent-tools :is(h3, h4, summary) {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+.agent-tools h3 {
+  margin: 0;
+  font-size: 15px;
+}
+.agent-tools h3 span {
+  font-weight: 500;
+}
+.agent-tools > p {
+  margin-top: 4px;
+  font-size: 12px;
+}
+.agent-tools h4 {
+  margin: 14px 0 4px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+  font-weight: 560;
+}
+.agent-tools summary,
+.agent-tools > a {
+  padding: 7px 8px;
+  margin-inline: -8px;
+  border-radius: 6px;
+  cursor: pointer;
+  color: var(--quiet);
+}
+.agent-tools summary {
+  padding-left: 35px;
+  justify-content: space-between;
+  list-style: none;
+}
+.agent-tools summary::-webkit-details-marker {
+  display: none;
+}
+.agent-tools summary:focus-visible {
+  outline: 2px solid var(--accent);
+}
+.agent-tools summary:hover,
+.agent-tools details[open] summary,
+.agent-tools > a:hover {
+  background: var(--hover);
+  color: var(--ink);
+}
+.agent-tools details[open] summary svg {
+  transform: rotate(90deg);
+}
+.agent-tools details > div {
+  margin: 8px 0 12px 9px;
+  padding-left: 16px;
+  border-left: 1px solid var(--line);
+  font-size: 12px;
+  color: var(--muted);
+}
+.agent-tools details p {
+  margin-block: 6px;
+}
+.agent-tools code {
+  display: block;
+  font-size: 11px;
+  color: var(--ink);
+}
+.agent-body {
+  container-type: inline-size;
+  min-width: 0;
+}
+.agent-body .ops-grid {
+  margin-top: 8px;
+}
+.agent-icon {
+  --tone: var(--accent);
+  color: var(--tone);
+  background: color-mix(in srgb, var(--tone) 10%, var(--panel));
+  flex: none;
+  border-radius: 8px;
   display: grid;
   place-items: center;
+  width: 30px;
+  height: 30px;
+}
+.agent-icon[data-agent='workflow'] {
+  --tone: light-dark(#16705d, #65d9b4);
+}
+.agent-icon[data-agent='thread'] {
+  --tone: light-dark(#2660ad, #83b8fb);
+}
+.ops .agent-icon {
+  border-radius: 10px;
   width: 42px;
   height: 42px;
 }
@@ -76,9 +157,8 @@
 }
 .op-hint,
 .op-quiet,
-.op-scope p,
 .op-log small,
-.op-call > span:last-child,
+.op-call small,
 .op-more {
   color: var(--muted);
   font-size: 12px;
@@ -86,23 +166,18 @@
 a.op-hint {
   color: var(--accent);
 }
-.op-call,
-.op-scope {
+.op-call {
+  display: grid;
+  grid-template-columns: 18px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
   padding-block: 10px;
   border-bottom: 1px solid var(--line);
   overflow-wrap: anywhere;
 }
-.op-call {
-  flex-wrap: wrap;
+.op-call small {
+  display: block;
 }
-.op-scope {
-  align-items: baseline;
-}
-.op-scope svg {
-  color: var(--muted);
-}
-.op-scope code,
-.op-call code,
 .op-log code {
   font:
     12px/1.4 'Geist Mono',
@@ -195,6 +270,9 @@ a.op-hint {
   .ops-grid {
     grid-template-columns: 1fr;
     gap: 24px;
+  }
+  .agent-tools summary {
+    min-height: 42px;
   }
   .ops-grid aside {
     border-left: none;

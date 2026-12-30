@@ -18,13 +18,16 @@ import {
 import github from '@lobehub/icons-static-svg/icons/github.svg'
 import aws from '@lobehub/icons-static-svg/icons/aws-color.svg'
 import slack from '../slack.png'
+import { agents, type Agent } from '../../agents.ts'
 import './permissions.css'
 
-type Props = { policy: Policy; definitions: readonly ToolDefinition[] }
+type Props = { agentId: Agent; policy: Policy; definitions: readonly ToolDefinition[] }
 const actors = new Map([
   ['owner', { title: 'Owner', icon: UserRound }],
   ['monitor', { title: 'Monitor', icon: Radio }],
   ['investigator', { title: 'Investigator', icon: Bot }],
+  ['workflow', { title: agents.workflow.name, icon: Bot }],
+  ['thread', { title: agents.thread.name, icon: Bot }],
 ])
 const systems = { slack: 'Slack', github: 'GitHub', telegram: 'Telegram', aws: 'AWS' }
 const marks = { slack, github, aws }
@@ -58,11 +61,11 @@ function ResourceCell({ resource }: { resource: Resource }) {
   )
 }
 
-function Simulator({ policy, definitions }: Props) {
+function Simulator({ policy, definitions, agentId }: Props) {
   const [actorId, setActor] = useState<'owner' | 'monitor'>('owner')
   const [audience, setAudience] = useState<Audience>('private')
   const authorize = createAuthorizer(policy)
-  const context = { actorId, audience, agentId: 'investigator', runId: 'simulation' }
+  const context = { actorId, audience, agentId, runId: 'simulation' }
   const totals = { allowed: 0, approval: 0, denied: 0 }
   const decisions = definitions.map((tool) => {
     const decision = authorize(context, tool)
@@ -104,7 +107,7 @@ function Simulator({ policy, definitions }: Props) {
         <div className="iam-summary" role="status">
           <div className="flex items-center gap-1.5">
             <Bot size={15} />
-            Investigator
+            {agents[agentId].name}
           </div>
           <div className="flex flex-wrap gap-x-3 tabular-nums">
             <span>{totals.allowed} allowed</span>
@@ -201,8 +204,7 @@ function Grants({ policy }: { policy: Policy }) {
   return (
     <>
       <p className="my-4 text-[13px] text-muted">
-        Both the caller and Investigator need a grant for the same permission, resource and
-        audience.
+        Both the caller and agent need a grant for the same permission, resource and audience.
       </p>
       <div className="messages-panel">
         <table className="iam-table iam-grants" aria-label="Role grants">
@@ -254,7 +256,7 @@ function Grants({ policy }: { policy: Policy }) {
   )
 }
 
-export function Permissions({ policy, definitions }: Props) {
+export function Permissions({ policy, definitions, agentId }: Props) {
   return (
     <Tabs.Root defaultValue="simulator" className="iam">
       <div className="iam-tabs">
@@ -271,7 +273,7 @@ export function Permissions({ policy, definitions }: Props) {
         <span className="text-xs text-muted">No tools run</span>
       </div>
       <Tabs.Panel value="simulator" keepMounted>
-        <Simulator policy={policy} definitions={definitions} />
+        <Simulator agentId={agentId} policy={policy} definitions={definitions} />
       </Tabs.Panel>
       <Tabs.Panel value="grants">
         <Grants policy={policy} />
