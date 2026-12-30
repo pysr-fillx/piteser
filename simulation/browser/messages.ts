@@ -156,16 +156,73 @@ export default scenario(
       await observe('detail')
       await page.keyboard.press('Escape')
       await page.getByRole('dialog').waitFor({ state: 'hidden' })
-      await deliver(mention)
+      const endpoint = 'GET /org/teams/by/:workspace/:uid/review-history'
+      const formatted = [
+        '<@UBOT> *Release accepted.* See <#CTEST|updates> &amp; <https://example.org/?a=1&amp;b=2|notes>.',
+        '',
+        '*What changed*',
+        '• Added `' + endpoint + '`.',
+        '• Based on `7e183ad`; _ready_ for ~another~ review.',
+        '&gt; Keep `*this*` literal.',
+        '```\n*raw* &lt;@UBOT&gt;\n  • not a list\n```',
+        '3. Check &lt;b&gt; &amp;lt; &lt;@UBOT&gt; and api_key_name.',
+        '4. <custom://example|Plain text> and *unfinished',
+      ].join('\n')
+      await deliver({
+        ...mention,
+        event: {
+          ...mention.event,
+          user: 'UREVIEW',
+          user_profile: { display_name: 'Avery Park', name: 'avery' },
+          text: formatted,
+        },
+      })
       await advance(5000)
-      await slackBar.getByTitle('@UBOT ping').waitFor()
-      await messageRows.getByText('@UBOT', { exact: true }).waitFor()
+      await slackBar.getByTitle('@Piteser Release accepted. See #updates & notes.').waitFor()
+      const preview = messageRows.locator('.snippet').first()
+      await preview.getByText('@Piteser', { exact: true }).waitFor()
+      assert.equal(await preview.locator('.tag').first().getAttribute('title'), 'UBOT')
+      assert.equal(await preview.locator('a, ul, pre').count(), 0)
+      assert.equal(await preview.locator('strong').first().textContent(), 'Release accepted.')
       assert.equal(acks, 4)
       assert.deepEqual(await page.locator('.message-row .slack-context').allTextContents(), [
         '#CTEST',
         'Direct message',
       ])
       await observe('receipts')
+      await preview.click()
+      const body = page.getByRole('dialog').locator('.message-text')
+      await body.waitFor()
+      assert.match(await page.locator('.sender-line').innerText(), /Avery Park @avery/)
+      assert.deepEqual(await body.locator('strong').allTextContents(), [
+        'Release accepted.',
+        'What changed',
+      ])
+      assert.deepEqual(await body.locator('.tag').allTextContents(), ['@Piteser', '#updates'])
+      assert.deepEqual(await body.locator('ul li code').allTextContents(), [endpoint, '7e183ad'])
+      assert.equal(await body.locator('em').textContent(), 'ready')
+      assert.equal(await body.locator('s').textContent(), 'another')
+      assert.equal(await body.locator('blockquote code').textContent(), '*this*')
+      assert.equal(await body.locator('pre code').textContent(), '*raw* <@UBOT>\n  • not a list')
+      assert.equal(await body.locator('ol li').first().getAttribute('value'), '3')
+      assert.match(await body.innerText(), /Check <b> &lt; <@UBOT> and api_key_name/)
+      assert.match(await body.innerText(), /Plain text and \*unfinished/)
+      assert.equal(await body.locator('b, img, button').count(), 0)
+      const link = body.getByRole('link')
+      assert.equal(await link.textContent(), 'notes')
+      assert.equal(await link.getAttribute('href'), 'https://example.org/?a=1&b=2')
+      assert.equal(await link.getAttribute('rel'), 'noopener noreferrer')
+      await observe('slack-details')
+      await page.setViewportSize({ width: 320, height: 780 })
+      await page.locator('.source-layout .slack-sidebar').waitFor({ state: 'detached' })
+      assert.ok(await body.evaluate((el) => el.scrollWidth <= el.clientWidth))
+      await observe('slack-details-mobile')
+      await page.getByRole('button', { name: 'Copy text' }).click()
+      assert.equal(await page.evaluate(() => navigator.clipboard.readText()), formatted)
+      await page.keyboard.press('Escape')
+      await page.getByRole('dialog').waitFor({ state: 'hidden' })
+      await page.setViewportSize({ width: 1440, height: 1024 })
+      await slackBar.waitFor()
       offline = true
       await advance(5000)
       await page.getByRole('alert').waitFor()
@@ -174,11 +231,12 @@ export default scenario(
       await page.getByRole('button', { name: 'Try again' }).click()
       await page.getByRole('alert').waitFor({ state: 'hidden' })
       await chooseMenu(/Auto-refresh/, 'Paused')
-      await deliver(message({ text: 'Manual refresh only' }, { event_id: 'EvLater' }))
+      await deliver(message({ text: 'Manual refresh only <@WOTHER>' }, { event_id: 'EvLater' }))
       await advance(6000)
       assert.equal(await page.locator('.message-row').count(), 2)
       await page.getByRole('button', { name: 'Refresh now' }).click()
       await messageRows.getByText('Manual refresh only').waitFor()
+      await messageRows.getByText('@WOTHER', { exact: true }).waitFor()
       await chooseMenu(/Auto-refresh/, 'Every 5 seconds')
       await seedJournal(shots, sim.now())
       app = sample
@@ -319,6 +377,22 @@ export default scenario(
       assert.equal(await planning.locator('.telegram-name > span').innerText(), 'Piteser')
       assert.ok((await planning.boundingBox())!.height <= 52)
       await observe('telegram')
+      const telegramPost = messageRows.first()
+      assert.equal(await telegramPost.locator('strong em').textContent(), 'review')
+      assert.doesNotMatch(await telegramPost.innerText(), /Friday/)
+      await telegramPost.click()
+      await body.waitFor()
+      assert.match(await page.locator('.sender-line').innerText(), /Alex Morgan @alex_morgan/)
+      assert.equal(await body.locator('strong').textContent(), 'Mobile review')
+      assert.equal(await body.locator('.tag').textContent(), '@ira_patel')
+      assert.equal(await body.locator('li code').textContent(), '/settings/profile')
+      assert.equal(await body.getByRole('link').getAttribute('href'), 'https://example.org/notes')
+      assert.doesNotMatch(await body.innerText(), /Friday/)
+      await observe('telegram-details')
+      await body.getByRole('button', { name: 'Reveal spoiler' }).click()
+      assert.match(await body.innerText(), /Launch date: Friday/)
+      await page.keyboard.press('Escape')
+      await page.getByRole('dialog').waitFor({ state: 'hidden' })
       const group = async (name: 'Day' | 'Content' | 'Conversation') => {
         const picker = page.getByRole('group', { name: 'Group by' })
         await picker.getByRole('button', { name, exact: true }).click()
@@ -352,6 +426,8 @@ export default scenario(
         .getByRole('dialog')
         .getByText(/image\/jpeg/)
         .waitFor()
+      assert.equal(await body.locator('strong').textContent(), 'workshop room')
+      assert.equal(await body.locator('u').textContent(), 'Thursday')
       await page.keyboard.press('Escape')
       await page.getByRole('dialog').waitFor({ state: 'hidden' })
       await category('Messages')
@@ -484,6 +560,12 @@ export default scenario(
       await history.locator('article').nth(2).waitFor()
       assert.equal(await history.locator('article').count(), 3)
       assert.match(await history.locator('article').first().innerText(), /onboarding flow together/)
+      const reply = history.locator('article').last()
+      assert.equal(await reply.locator('strong').last().textContent(), 'onboarding mockups')
+      assert.deepEqual(await reply.locator('.message-list .tag').allTextContents(), [
+        '@Ira Patel',
+        '#design',
+      ])
       await observe('slack-thread')
       // A newer DM reorders the list without taking the reader out of a thread.
       const incoming = new EventStore(shots)
@@ -635,7 +717,15 @@ export default scenario(
       await observe('telegram-list-mobile')
       await rooms.getByRole('button', { name: /^Piteser/ }).click()
       await history.getByText('Usability-notes.pdf').waitFor()
+      assert.equal(await history.locator('strong em').textContent(), 'review')
+      assert.equal(await history.locator('.chat-text a, .chat-text button').count(), 0)
       await observe('telegram-mobile')
+      await history.locator('strong em').click()
+      await body.waitFor()
+      assert.ok(await body.evaluate((el) => el.scrollWidth <= el.clientWidth))
+      await observe('telegram-details-mobile')
+      await page.keyboard.press('Escape')
+      await page.getByRole('dialog').waitFor({ state: 'hidden' })
       await toggle.click()
       await select('Timer')
       await page.getByRole('button', { name: 'All timers' }).click()

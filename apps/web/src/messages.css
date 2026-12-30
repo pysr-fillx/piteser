@@ -227,6 +227,7 @@
   margin-top: 2px;
 }
 .room-title strong,
+.chat-author strong,
 .file-label > span,
 .telegram-name > :not(time),
 .slack-context,
@@ -506,12 +507,102 @@
   height: 22px;
   margin: 0;
 }
-.slack .tag {
-  color: var(--link);
-  background: color-mix(in srgb, var(--link) 9%, transparent);
+.slack .tag,
+.message-text .tag {
+  color: var(--link, var(--accent));
+  background: color-mix(in srgb, currentColor 10%, transparent);
   font-weight: 450;
-  border-radius: 3px;
-  padding-inline: 2px;
+  border-radius: 4px;
+  padding: 0.02em 0.2em;
+  box-decoration-break: clone;
+}
+.message-text,
+.message-text > * {
+  display: block;
+  overflow-wrap: anywhere;
+}
+.message-text > * + * {
+  margin-top: 0.9em;
+}
+.full-message > .message-text {
+  line-height: 1.55;
+  text-wrap: pretty;
+}
+.message-text strong,
+.snippet strong {
+  font-weight: 650;
+}
+.message-text a {
+  color: var(--accent);
+  text-decoration: underline;
+  text-underline-offset: 0.16em;
+}
+.spoiler {
+  background: var(--faint);
+  color: var(--quiet);
+  font-size: 0.88em;
+  padding-inline: 0.5em;
+  border-radius: 4px;
+}
+.message-text code,
+.snippet code {
+  font-size: 0.88em;
+  color: light-dark(#a33843, #ffaaa7);
+}
+.message-text :not(.message-pre) > code {
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  padding: 0.04em 0.26em;
+  background: var(--hover);
+  box-decoration-break: clone;
+}
+.message-token {
+  display: inline-block;
+  max-width: 100%;
+  line-height: 1.35;
+}
+.message-pre {
+  white-space: pre-wrap;
+  background: var(--hover);
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  padding: 0.6em 0.8em;
+  line-height: 1.45;
+  tab-size: 2;
+}
+.message-pre code {
+  color: inherit;
+}
+.message-quote {
+  border-inline-start: 3px solid var(--line);
+  padding-inline-start: 0.8em;
+  color: var(--quiet);
+}
+.message-text > * + .message-list {
+  margin-top: 0.4em;
+}
+ul.message-list {
+  list-style: disc;
+  padding-inline-start: 1.2em;
+}
+ol.message-list {
+  list-style: decimal;
+  padding-inline-start: 1.7em;
+}
+.message-list > * + * {
+  margin-top: 0.6em;
+}
+.message-list > li::marker {
+  color: var(--muted);
+}
+.message-list > span {
+  display: grid;
+  grid-template-columns: minmax(0.75em, max-content) minmax(0, 1fr);
+  column-gap: 0.65em;
+}
+.message-list > span > span:first-child {
+  white-space: nowrap;
+  color: var(--muted);
 }
 .slack-context {
   font-size: 12px;
@@ -611,7 +702,7 @@
   max-width: 100%;
 }
 .telegram-room[aria-current]
-  :is(.telegram-name span, time, .telegram-snippet, .telegram-snippet svg) {
+  :is(.telegram-name span, time, .telegram-snippet, .telegram-snippet svg, .tag, code) {
   color: #f1f8ff;
 }
 .telegram-chat {

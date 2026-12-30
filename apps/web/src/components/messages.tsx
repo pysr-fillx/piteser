@@ -18,12 +18,12 @@ import {
   type Receipt,
 } from '../../contract.ts'
 import { SourceIcon } from './workspace-sidebar.tsx'
+import { Content } from './message-text.tsx'
 import { Button, cn } from './ui/button.tsx'
 import { Panel } from './ui/controls.tsx'
 
 import {
   Avatar,
-  Content,
   continuesSlackGroup,
   DayDivider,
   FilePreview,
@@ -31,6 +31,7 @@ import {
   relative,
   roomName,
   sender,
+  senderHandle,
   TelegramPreview,
   type Names,
 } from './message-parts.tsx'
@@ -261,6 +262,7 @@ export function Detail({
 }) {
   const [copy, setCopy] = useState('Copy text')
   const name = sender(message, sample)
+  const handle = senderHandle(message)
   const local = message.source === 'manual' || message.source === 'timer'
   const fields = [
     ['Source', viewNames[message.source]],
@@ -298,15 +300,14 @@ export function Detail({
         {local ? <SourceIcon value={message.source} /> : <Avatar name={name} />}
         <div>
           <strong>{name}</strong>
+          {handle && handle !== name && <span className="sender-handle"> {handle}</span>}
           <p>{channel(message, sample)}</p>
         </div>
         {message.kind === 'mention' && <Kind message={message} />}
       </div>
       {message.text && (
         <div className="full-message">
-          <p>
-            <Content message={message} sample={sample} />
-          </p>
+          <Content message={message} sample={sample} view="detail" />
           <Button
             size="small"
             onClick={() => {

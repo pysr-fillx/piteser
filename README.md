@@ -24,11 +24,15 @@ In the secondary sidebar, expand **Channels** or **Direct messages** in Slack, o
 
 Slack groups consecutive messages from the same sender in five-minute intervals. Telegram shows topic names alongside their parent chat. Piteser shows only messages it has received. It never fetches conversation history or file contents.
 
+Message details render [Slack mrkdwn](https://docs.slack.dev/messaging/formatting-message-text/) and [Telegram message and caption entities](https://core.telegram.org/bots/api#messageentity). Open a message to follow links or reveal spoilers. **Copy text** copies the original text or caption, including Slack markup. Older Telegram receipts without formatting ranges stay plain.
+
+Sender names and @usernames come from accepted deliveries and the existing bot identity checks. Piteser reuses the latest known name for that ID within the same installation, including on older receipts and Slack mentions. Unknown senders keep their IDs. Original sender IDs remain in **Ingestion details**. No directory access is required.
+
 ### Local events and demo
 
 Manual and Timer work without Slack or Telegram credentials. They write local events only and cannot start an agent or send messages. To receive messages, [start the listener](#start-the-listener) separately. Both processes must see the same `PITESER_DATA_DIR`. The web app reads that setting from the environment or the root `.env`. Set `PITESER_WEB_PORT` in the shell for a different port.
 
-Search each source by text, sender ID, channel ID or filename. The time range uses receipt time. Open a row for details. Auto-refresh reads the journal every five seconds by default and cannot check the external connection.
+Search each source by text, sender name, @username, sender ID, channel ID or filename. The time range uses receipt time. Open a row for details. Auto-refresh reads the journal every five seconds by default and cannot check the external connection.
 
 For a disposable journal, run `npm run demo:web` and open [the sample inbox](http://127.0.0.1:4174). It opens on **All** with synthetic Slack conversations, Telegram messages and file metadata, manual entries and completed timers. **Timer** also has a pending reminder you can cancel. Ctrl+C stops the demo and removes its data, including any entries you added.
 
@@ -114,13 +118,17 @@ A write failure leaves the affected delivery unacknowledged and uncounted. A red
 
 ### Adding a source
 
-Implement the [connector interface](packages/core/src/index.ts) and register the configured connector in the [CLI](apps/bot/src/main.ts). Validate incoming data inside the connector and call `ingest` with an allowlisted event, `ignored` or `invalid`. Confirm delivery only after that call returns. On `stop()`, finish or cancel outstanding reads before the listener closes SQLite. The [listener](apps/bot/src/listener.ts) handles storage and counts for every connector.
+Implement the [connector interface](packages/core/src/index.ts) and register the configured connector in the [CLI](apps/bot/src/main.ts). Validate incoming data inside the connector and call `ingest` with a normalized event, `ignored` or `invalid`. Keep provider JSON in `raw` and exclude transport credentials. Confirm delivery only after that call returns. On `stop()`, finish or cancel outstanding reads before the listener closes SQLite. The [listener](apps/bot/src/listener.ts) handles storage and counts for every connector.
 
 ### Storage
 
 The default file is `~/.local/share/piteser/ingest/events.sqlite`. Set `PITESER_DATA_DIR` to choose a private directory. The journal is separate from any legacy `piteser.sqlite`. Device pairing defaults to `pairing.sqlite` in the same directory. To retain paired devices during an upgrade, set `PITESER_PAIRING_DB` to the absolute path of the previous database. Only the pairing and sessions tables are used. Old tasks and messages stay in the old database.
 
 The [events table](apps/bot/src/store.ts) records source, account, provider event ID, message and thread IDs, sender, original text, attachment metadata and timestamps in Unix milliseconds. `seq` is local insertion order. Pending timers live in the same database. Recording a timer event and removing it from the queue share one transaction. Treat the database and its journals as private message data. Rows are retained until you remove them. Use SQLite-aware backups.
+
+For each accepted Slack or Telegram delivery, `events.raw` stores the Slack event callback or individual Telegram update as JSON. Slack token fields, response URLs and private file URLs are omitted. This JSON can include profiles, blocks, attachment details and other fields beyond those shown in the app. The web API, logs and reply prompts exclude `raw`. Retries preserve the first stored payload.
+
+The writer upgrades the journal on open. Older rows and local events have `NULL` in `raw`. Telegram formatting ranges live in `events.entities`, and `profiles` stores display names and usernames by source, account and user ID. Names never determine who can send a message.
 
 To check counts without printing message text, use the following query with the path adjusted for any custom directory.
 

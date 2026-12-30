@@ -6,7 +6,6 @@ import { RoomList, type RoomListProps } from './chat-list.tsx'
 import {
   Avatar,
   botName,
-  Content,
   continuesSlackGroup,
   DayDivider,
   FileLabel,
@@ -16,6 +15,7 @@ import {
   TelegramAvatar,
   type Names,
 } from './message-parts.tsx'
+import { Content } from './message-text.tsx'
 import { Button, cn } from './ui/button.tsx'
 
 type TimelineProps = {
@@ -210,7 +210,7 @@ function Timeline({
                     {(!slack || continuation) && <span className="sr-only">{name}</span>}
                     {message.text && (
                       <span className="chat-copy">
-                        <Content message={message} sample={sample} />
+                        <Content message={message} sample={sample} view="conversation" />
                       </span>
                     )}
                     {message.attachments.map((file, i) => (
