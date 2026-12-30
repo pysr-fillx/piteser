@@ -23,7 +23,7 @@
     "format": "oxfmt --write",
     "format:check": "oxfmt --check",
     "check": "npm run typecheck && npm run lint && npm run format:check && npm test && npm run test:integration",
-    "build": "npm run build -w @piteser/web && npm run build -w @piteser/dashboard",
+    "build": "npm run build -w @piteser/web && npm run build -w @piteser/console",
     "test:browser": "playwright test",
     "agent": "npm run build && node --env-file-if-exists=.env src/main.js --web-only",
     "unpair-all": "node --env-file-if-exists=.env src/main.js --unpair-all",

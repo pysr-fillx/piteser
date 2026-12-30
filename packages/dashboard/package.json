@@ -5,11 +5,10 @@
   "type": "module",
   "exports": {
     ".": "./src/index.tsx",
-    "./mount": "./src/mount.tsx"
+    "./shell": "./src/shell.tsx"
   },
   "scripts": {
-    "build": "vite build",
-    "typecheck": "tsrs --noEmit && tsrs --noEmit -p tsconfig.tools.json"
+    "typecheck": "tsrs --noEmit"
   },
   "dependencies": {
     "@fontsource-variable/geist": "5.3.1",
@@ -22,7 +21,6 @@
     "zod": "4.6.7"
   },
   "devDependencies": {
-    "@tailwindcss/vite": "4.3.5",
     "@types/react": "19.3.4",
     "@types/react-dom": "19.3.0",
     "tailwindcss": "4.3.5",

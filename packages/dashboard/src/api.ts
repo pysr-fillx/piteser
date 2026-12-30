@@ -44,11 +44,12 @@ export function useDomain<T>(
   domain: Endpoint,
   schema: z.ZodType<T>,
   input: object,
-  options?: { enabled?: boolean },
+  options?: { enabled?: boolean; refetchOnMount?: 'always' },
 ) {
   return useQuery({
     queryKey: ['operations', domain, input],
     queryFn: ({ signal }) => postDomain(domain, schema, input, signal),
     enabled: options?.enabled ?? true,
+    refetchOnMount: options?.refetchOnMount ?? true,
   })
 }

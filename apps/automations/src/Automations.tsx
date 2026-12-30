@@ -11,6 +11,7 @@ import {
   EmptyState,
   Input,
   QueryState,
+  replaceSearch,
   SourceIcon,
   ToolIcon,
   useDomain,
@@ -101,11 +102,7 @@ export default function Automations() {
   const job = selected?.kind === 'workflow' && workflows.find((item) => item.id === selected.id)
 
   function inspect(focus: AutomationFocus) {
-    const url = new URL(location.href)
-    url.searchParams.set('kind', focus.kind)
-    if (focus.kind === 'slack') url.searchParams.delete('id')
-    else url.searchParams.set('id', focus.id)
-    history.replaceState(history.state, '', url)
+    replaceSearch({ kind: focus.kind, id: focus.kind === 'slack' ? undefined : focus.id })
     setInput({ focus })
   }
   const page = {

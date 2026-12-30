@@ -41,6 +41,93 @@ test('pairing from a console link returns to the requested view and shares the c
   await expect(page.getByRole('link', { name: 'Operations', exact: true })).toBeVisible()
 })
 
+test('one document and one live stream cover lazy views, selections and history', async ({
+  app,
+  page,
+}) => {
+  await paired(page, app)
+  const requests: string[] = []
+  page.on('request', (request) => {
+    const path = new URL(request.url()).pathname
+    if (
+      request.isNavigationRequest() ||
+      path === '/api/events' ||
+      path.startsWith('/console/assets/')
+    )
+      requests.push(path)
+  })
+  const entry = app.origin + '/console/agents/?id=cashmine-engineer'
+  await page.goto(entry)
+  const navigation = page.getByRole('navigation', { name: 'Operations' })
+  const agent = page.getByRole('region', { name: 'Agent details' })
+  await expect(agent.getByRole('link', { name: 'Tools for CashMine Engineer' })).toBeVisible()
+  await expect(page.locator('header').first()).toContainText('Live')
+  const shell = await navigation.elementHandle()
+  expect(requests.some((path) => path.includes('/Tools-'))).toBe(false)
+
+  await agent
+    .getByRole('region', { name: 'Assignments' })
+    .getByRole('link', { name: /CashMine Maintainer/ })
+    .first()
+    .click()
+  await expect(page).toHaveURL(/agents\/\?id=cashmine-maintainer$/)
+  await expect(agent.getByRole('link', { name: 'Tools for CashMine Maintainer' })).toBeVisible()
+  await page.goBack()
+  await expect(page).toHaveURL(entry)
+  await expect(agent.getByRole('link', { name: 'Tools for CashMine Engineer' })).toBeVisible()
+  await page.goForward()
+  await expect(agent.getByRole('link', { name: 'Tools for CashMine Maintainer' })).toBeVisible()
+
+  await navigation.getByRole('link', { name: 'Tools', exact: true }).press('Enter')
+  await expect(page).toHaveTitle('Tools · Piteser')
+  await expect(page.getByRole('heading', { level: 1, name: 'Tools' })).toBeFocused()
+  await page.getByRole('button', { name: 'Inspect Telegram bot', exact: true }).click()
+  await expect(page).toHaveURL(/tools\/\?id=telegram$/)
+  await navigation.getByRole('link', { name: 'Work', exact: true }).click()
+  await page.getByRole('button', { name: 'Timeline', exact: true }).click()
+  await page.goBack()
+  await expect(page.getByRole('region', { name: 'Tool details' })).toContainText('Auth rejected')
+  await page.goForward()
+  await expect(page.getByRole('button', { name: 'Timeline', exact: true })).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  )
+  await navigation.getByRole('link', { name: 'Work', exact: true }).click()
+  await expect(page.getByRole('button', { name: 'Kanban', exact: true })).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  )
+  expect(await shell.evaluate((node) => node.isConnected)).toBe(true)
+  expect(requests.filter((path) => path.includes('/Tools-'))).toHaveLength(1)
+  expect(requests.filter((path) => !path.startsWith('/console/assets/'))).toEqual([
+    '/console/agents/',
+    '/api/events',
+  ])
+})
+
+test('a missing view bundle leaves navigation and deep link recovery available', async ({
+  app,
+  page,
+}) => {
+  await paired(page, app)
+  await page.goto(app.origin + '/console')
+  const navigation = page.getByRole('navigation', { name: 'Operations' })
+  await expect(page.getByRole('button', { name: 'Timeline', exact: true })).toBeVisible()
+  await page.route('**/console/assets/Intake-*.js', (route) => route.fulfill({ status: 404 }), {
+    times: 1,
+  })
+  const intake = navigation.getByRole('link', { name: 'Intake' })
+  await intake.click()
+  const retry = page.getByRole('link', { name: 'Reload console' })
+  await expect(retry).toHaveAttribute('href', app.origin + '/console/intake/')
+  await navigation.getByRole('link', { name: 'Work', exact: true }).click()
+  await expect(page.getByRole('button', { name: 'Timeline', exact: true })).toBeVisible()
+  await intake.click()
+  await retry.click()
+  await expect(page).toHaveURL(app.origin + '/console/intake/')
+  await expect(page.getByRole('navigation', { name: 'Arrivals' })).toBeVisible()
+})
+
 test('a paired device can trace two Slack requests as one item in both work views', async ({
   app,
   page,
@@ -55,6 +142,7 @@ test('a paired device can trace two Slack requests as one item in both work view
   })
   await page.getByRole('link', { name: 'Operations', exact: true }).click()
   await expect(page).toHaveURL(app.origin + '/console')
+  const shell = await page.getByRole('navigation', { name: 'Operations' }).elementHandle()
   const card = page.getByRole('button', { name: /Why didn’t the agent answer the A4/ })
   await expect(card).toHaveCount(1)
   await expect(card).toContainText('2 pending')
@@ -132,6 +220,7 @@ test('a paired device can trace two Slack requests as one item in both work view
     'href',
     '/console/tools/?id=cod',
   )
+  expect(await shell.evaluate((node) => node.isConnected)).toBe(true)
   const retained = await page.evaluate(async () => {
     const urls = await Promise.all(
       (await caches.keys()).map(async (name) =>
@@ -207,9 +296,19 @@ test('new work refreshes over the revision stream and revocation clears private 
   })
   expect(created.status()).toBe(200)
   await expect(page.getByText(title, { exact: true })).toBeVisible()
+  const nav = page.getByRole('navigation', { name: 'Operations' })
+  await nav.getByRole('link', { name: 'Agents', exact: true }).click()
+  await expect(page.getByRole('region', { name: 'Agent roster' })).toBeVisible()
   const ended = await page.request.delete(app.origin + '/api/session', { headers })
   expect(ended.status()).toBe(200)
   await expect(page.getByText('Pair this device', { exact: true })).toBeVisible()
+  await page.goBack()
+  await expect(page).toHaveURL(app.origin + '/console')
+  await expect(page.getByText('Pair this device', { exact: true })).toBeVisible()
+  await expect(page.getByRole('link', { name: 'Open Piteser' })).toHaveAttribute(
+    'href',
+    '/#console/work',
+  )
   await expect(page.getByText(title)).toHaveCount(0)
   await expect(page.getByText(/Coinbase/)).toHaveCount(0)
 })
@@ -222,13 +321,13 @@ test('dashboard navigation, thread source and detail panels fit narrow screens',
   page.on('pageerror', (error) => errors.push(error.message))
   await paired(page, app)
   await page.emulateMedia({ colorScheme: 'dark' })
+  await page.goto(app.origin + '/console')
+  const navigation = page.getByRole('navigation', { name: 'Operations' })
   for (const width of [320, 390, 1024]) {
     await page.setViewportSize({ width, height: 820 })
     for (const key of domains) {
-      await page.goto(app.origin + domainPath(key))
-      const active = page
-        .getByRole('navigation', { name: 'Operations' })
-        .locator('[aria-current="page"]')
+      await navigation.getByRole('link', { name: new RegExp('^' + key + '$', 'i') }).click()
+      const active = navigation.locator('[aria-current="page"]')
       await expect(active).toHaveAttribute('href', domainPath(key))
       await expect(page.getByRole('button', { name: 'Refresh data' })).toBeEnabled()
       await expect(page.getByRole('main')).not.toContainText('Loading')
@@ -254,6 +353,8 @@ test('dashboard navigation, thread source and detail panels fit narrow screens',
         await expect(details).toContainText('1 confirmed')
         await expect(details.getByRole('link', { name: /Delivery events · [1-9]/ })).toBeVisible()
         await fit(page)
+        await details.getByRole('button', { name: 'Close', exact: true }).click()
+        await expect(details).toBeHidden()
       }
     }
   }

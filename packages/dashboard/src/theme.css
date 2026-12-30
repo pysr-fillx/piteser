@@ -2,6 +2,7 @@
 @import 'tw-animate-css';
 @source "./";
 @source "../../ui/src";
+@source "../../../apps/console/src";
 @source "../../../apps/work/src";
 @source "../../../apps/intake/src";
 @source "../../../apps/agents/src";

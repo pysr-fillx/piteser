@@ -13,13 +13,14 @@ import {
   EmptyState,
   Input,
   QueryState,
+  replaceSearch,
   useDomain,
   statusLabels,
   sourceLabels,
 } from '@piteser/dashboard'
 import { Button, Panel } from '@piteser/ui'
 import { ChevronLeft, ChevronRight, Columns3, ListTree, Search, X } from 'lucide-react'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Insights } from './Insights.tsx'
 import { Kanban, Timeline, WorkDetail } from './items.tsx'
 import { Replies } from './Replies.tsx'
@@ -40,20 +41,15 @@ export default function Work() {
   }))
   // Keep filters and the current work reference shareable. Search can contain
   // message text, so never include it in the URL.
-  useEffect(() => {
-    const url = new URL(location.href)
-    for (const [key, value] of Object.entries({
+  useLayoutEffect(() => {
+    replaceSearch({
       view: timeline ? 'timeline' : undefined,
       kind: selection?.kind,
       id: selection?.id,
       agent: input.agent,
       source: input.source,
       status: input.status,
-    })) {
-      if (value) url.searchParams.set(key, value)
-      else url.searchParams.delete(key)
-    }
-    history.replaceState(history.state, '', url)
+    })
   }, [timeline, selection, input.agent, input.source, input.status])
   useEffect(() => {
     if ((input.search ?? '') === search.trim()) return

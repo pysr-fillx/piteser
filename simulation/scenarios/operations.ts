@@ -52,10 +52,9 @@ export default scenario('operations', async (sim) => {
   const assetRequest = (path: string) =>
     fetch(app.origin + path, { headers: { connection: 'close' } })
   const directory = join(app.directory, 'console')
-  for (const domain of [...domains, 'assets'])
-    await mkdir(join(directory, domain), { recursive: true })
-  for (const domain of domains)
-    await writeFile(join(directory, domain, 'index.html'), '<main>' + domain + '</main>')
+  await mkdir(join(directory, 'assets'), { recursive: true })
+  const shell = '<main>Operations</main>'
+  await writeFile(join(directory, 'index.html'), shell)
   await writeFile(join(directory, 'assets', 'app-12.js'), 'void 0')
   for (const domain of domains) {
     const page = await assetRequest(domainPath(domain) + '?id=unknown')
@@ -63,19 +62,26 @@ export default scenario('operations', async (sim) => {
     assert.equal(page.headers.get('cache-control'), 'no-store')
     assert.equal(page.headers.get('referrer-policy'), 'no-referrer')
     assert.match(page.headers.get('content-security-policy')!, /frame-ancestors 'none'/)
-    assert.equal(await page.text(), '<main>' + domain + '</main>')
+    assert.equal(await page.text(), shell)
   }
-  for (const path of ['/console', '/console/?view=timeline', '/console/work/']) {
+  for (const path of [
+    '/console',
+    '/console/?view=timeline',
+    '/console/work/',
+    '/console/intake?id=x',
+  ]) {
     const root = await assetRequest(path)
     assert.equal(root.status, 200)
     assert.equal(root.redirected, false)
-    assert.equal(await root.text(), '<main>work</main>')
+    assert.equal(await root.text(), shell)
   }
   const asset = await assetRequest('/console/assets/app-12.js')
   assert.equal(await asset.text(), 'void 0')
   assert.match(asset.headers.get('cache-control')!, /immutable/)
   for (const path of [
     '/console/unknown/',
+    '/console/index.html',
+    '/console/assets/missing.js',
     '/console/tools/index.html',
     '/console/work/extra',
     '/consoleextra',
