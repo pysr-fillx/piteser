@@ -379,6 +379,7 @@ export function Conversation({
   // A queued resize can run after a scroll event but before React commits
   // the Latest button. Stop following immediately when the reader scrolls up.
   const reading = useRef(false)
+  const followedTop = useRef<number | null>(null)
   const [scrolled, setScrolled] = useState(false)
   // Link receipts from the current provenance. Reviewing a previous message
   // must not rewrite that conversation or move it to the top of the inbox.
@@ -402,7 +403,10 @@ export function Conversation({
   }
   const last = messages.at(-1)
   function bottom() {
-    if (pane.current) pane.current.scrollTop = pane.current.scrollHeight
+    const node = pane.current
+    if (!node) return
+    node.scrollTop = node.scrollHeight
+    followedTop.current = node.scrollTop
   }
   function follow() {
     if (!reading.current) bottom()
@@ -433,6 +437,10 @@ export function Conversation({
         ref={pane}
         onScroll={(event) => {
           const { scrollTop, scrollHeight, clientHeight } = event.currentTarget
+          // A report can grow the pane before the previous scroll event
+          // arrives. At the same offset the reader hasn't moved.
+          if (!reading.current && scrollTop === followedTop.current) return
+          followedTop.current = null
           reading.current = scrollHeight - scrollTop - clientHeight > 80
           setScrolled(reading.current)
         }}
