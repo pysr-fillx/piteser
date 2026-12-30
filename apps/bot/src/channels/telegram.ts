@@ -1,4 +1,6 @@
+import { deadlineSignal } from '@piteser/core/deadlines'
 import { setTimeout as delay } from 'node:timers/promises'
+import type { ReplyObserver } from '@piteser/agent'
 import { SetupError } from '@piteser/core'
 import { z } from 'zod'
 import { replyText, type Channel, type ChannelHandler } from './handler.ts'
@@ -55,7 +57,19 @@ const direct = z.object({
   business_connection_id: z.never().optional(),
 })
 const result = z.object({ ok: z.literal(true), result: z.unknown() })
+const rejection = z.object({
+  ok: z.literal(false),
+  error_code: z
+    .int()
+    .gte(400)
+    .lt(500)
+    .refine((code) => code !== 408),
+})
 const rateLimit = z.object({ parameters: z.object({ retry_after: z.int().positive() }) })
+const receipt = direct.pick({ chat: true, message_id: true, message_thread_id: true }).extend({
+  reply_to_message: z.object({ message_id: telegramId }).optional(),
+})
+class TelegramRejected extends Error {}
 
 type Options = {
   fetchImpl?: typeof fetch
@@ -84,10 +98,7 @@ export function createTelegramChannel(
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify(body),
         redirect: 'error',
-        signal: AbortSignal.any([
-          signal,
-          AbortSignal.timeout(method === 'getUpdates' ? 35000 : 12000),
-        ]),
+        signal: AbortSignal.any([signal, deadlineSignal(method === 'getUpdates' ? 35000 : 12000)]),
       },
     )
     if (response.status === 429) {
@@ -95,8 +106,12 @@ export function createTelegramChannel(
       const seconds = failure.success ? failure.data.parameters.retry_after : 30
       resumeAt = Date.now() + Math.min(seconds, 86400) * 1000
     }
+    if (response.status >= 400 && response.status < 500 && response.status !== 408)
+      throw new TelegramRejected()
     if (!response.ok) throw new Error('Telegram request failed.')
-    return result.parse(await response.json()).result
+    const payload: unknown = await response.json()
+    if (rejection.safeParse(payload).success) throw new TelegramRejected()
+    return result.parse(payload).result
   }
 
   async function receive(botId: number, id: number, message: unknown) {
@@ -128,6 +143,7 @@ export function createTelegramChannel(
         ({ type }) =>
           type === 'blockquote' || type === 'expandable_blockquote' || type === 'spoiler',
       )
+    let observe: ReplyObserver | undefined
     const reply = await handle(
       {
         source: 'telegram',
@@ -138,15 +154,35 @@ export function createTelegramChannel(
         ...(sharedOrQuoted ? { allowLearning: false } : {}),
       },
       signal,
+      (record) => {
+        observe = record
+      },
     )
     if (!reply || signal.aborted) return
-    await call('sendMessage', {
-      chat_id: chat.id,
-      message_thread_id,
-      reply_parameters: { message_id },
-      link_preview_options: { is_disabled: true },
-      text: replyText(reply),
-    })
+    if (observe && !observe('sending')) return
+    try {
+      const sent = await call('sendMessage', {
+        chat_id: chat.id,
+        message_thread_id,
+        reply_parameters: { message_id },
+        link_preview_options: { is_disabled: true },
+        text: replyText(reply),
+      })
+      if (observe) {
+        const ack = receipt.safeParse(sent)
+        if (
+          !ack.success ||
+          ack.data.chat.id !== chat.id ||
+          ack.data.message_thread_id !== message_thread_id ||
+          (ack.data.reply_to_message && ack.data.reply_to_message.message_id !== message_id)
+        )
+          throw new Error('Telegram did not confirm the destination.')
+      }
+    } catch (error) {
+      observe?.(error instanceof TelegramRejected ? 'failed' : 'unknown')
+      throw error
+    }
+    observe?.('sent')
   }
 
   async function poll(botId: number) {
@@ -183,6 +219,10 @@ export function createTelegramChannel(
     try {
       const bot = identity.parse(await call('getMe', {}))
       if (bot.id === settings.ownerId) throw new Error('Expected a human owner.')
+      // Restore access to this installation's retained commands before
+      // receiving any new updates, including after a quiet restart.
+      if (!signal.aborted)
+        handle.bindAccount?.('telegram', [String(bot.id), String(settings.ownerId)])
       if (!signal.aborted) files?.bind(telegramTransfer(settings, bot.id, signal, fetchImpl))
       if (!signal.aborted) polling = poll(bot.id)
     } catch {

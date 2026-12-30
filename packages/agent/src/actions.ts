@@ -50,6 +50,7 @@ export async function decide(
   decidedVia: Source,
   signal: AbortSignal,
   delegate: (record: Approval) => string | Promise<string>,
+  canAccess: () => boolean,
 ) {
   const pending = store.read('approval', id)
   if (!pending || pending.status !== 'pending')
@@ -75,6 +76,7 @@ export async function decide(
       value.kind === 'task'
         ? {
             type: 'task.created',
+            fromThread: record.threadId,
             task: {
               ...created,
               ...(record.project ? { project: record.project } : {}),
@@ -84,7 +86,11 @@ export async function decide(
               botName: 'Piteser',
             },
           }
-        : { type: 'memory.saved', memory: { ...created, text: value.text } }
+        : {
+            type: 'memory.saved',
+            fromThread: record.threadId,
+            memory: { ...created, text: value.text },
+          }
     completed.finishedAt = created.createdAt
     if (value.kind === 'task') completed.taskId = created.id
     store.commit(requestId, accepted, change, { type: 'action.completed', approval: completed })
@@ -94,6 +100,9 @@ export async function decide(
   // approve the same request and a restart never silently retries it.
   store.commit(requestId, accepted)
   try {
+    // The claim is observable. Recheck the current owner after it commits
+    // and before sharing the query with a connector.
+    if (!canAccess()) throw new AgentError('This request is no longer available.', 409)
     completed.results = await services.lookup(value.service, value.query, signal)
   } catch {
     const error = 'Search failed. Check the connection and submit a new request.'
@@ -105,6 +114,7 @@ export async function decide(
   }
   completed.finishedAt = Date.now()
   store.commit(null, { type: 'action.completed', approval: completed })
+  if (!canAccess()) throw new AgentError('This request is no longer available.', 409)
   return (
     completed.results
       .map((result) => [result.title, result.detail, result.url].filter(Boolean).join(' · '))

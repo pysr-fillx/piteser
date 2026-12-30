@@ -1,3 +1,4 @@
+import { deadlineSignal } from '@piteser/core/deadlines'
 import {
   slackReportPeriod,
   slackVerification,
@@ -90,7 +91,7 @@ export function slackVerifier(
     const target = slackVerificationTarget.parse(input)
     const { channelId, channel, botId, title, date, offsetMinutes } = target
     const period = slackReportPeriod(target)
-    const deadline = AbortSignal.any([signal, AbortSignal.timeout(12000)])
+    const deadline = AbortSignal.any([signal, deadlineSignal(12000)])
     async function get(
       method: 'conversations.info' | 'conversations.history' | 'chat.getPermalink',
       params: Record<string, string> = {},

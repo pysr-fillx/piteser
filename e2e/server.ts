@@ -8,6 +8,8 @@ import { listen } from '../apps/bot/src/http/web.ts'
 import { syntheticMentions } from './mention-fixture.ts'
 import { syntheticScribe } from './telegram-fixture.ts'
 import { syntheticChannels } from './channel-files-fixture.ts'
+import { syntheticOperations } from '../demo/operations/seed.ts'
+import { createChannelHandler } from '../apps/bot/src/channels/handler.ts'
 
 const failedOnce = new Set<string>()
 const checkpoints = new EventEmitter()
@@ -213,6 +215,48 @@ const models: Models = {
 }
 const directory = process.env.PITESER_TEST_DIR
 if (!directory) throw new Error('Set a temporary PITESER_TEST_DIR.')
+const operations = process.env.PITESER_TEST_OPERATIONS
+if (operations === '1' || operations === 'replies') {
+  const demo = await syntheticOperations(directory)
+  if (operations === 'replies') {
+    const handle = createChannelHandler(demo.agent)
+    for (let i = 1; i <= 8; i++)
+      await handle(
+        {
+          source: 'telegram',
+          account: ['42', '202'],
+          conversation: ['202', 'main'],
+          deliveryId: 'reply-' + i,
+          text: 'ask Check receipt ' + i,
+        },
+        undefined,
+        (observe) => {
+          observe('sending')
+          observe(i === 1 ? 'failed' : i === 8 ? 'sent' : 'unknown')
+        },
+      )
+    for (let i = 0; i < 60; i++)
+      await demo.agent.dispatch(
+        'extra-' + i,
+        { type: 'task.create', title: 'Extra task ' + i },
+        'web',
+        'device',
+      )
+  }
+  const server = await listen(demo.agent, {
+    ...demo.options,
+    ...(process.env.PITESER_TEST_BUILD ? { directory: process.env.PITESER_TEST_BUILD } : {}),
+    port: Number(process.env.PITESER_TEST_PORT ?? 0),
+  })
+  const end = Promise.withResolvers<void>()
+  process.once('SIGTERM', () => end.resolve())
+  process.once('SIGINT', () => end.resolve())
+  console.log(server.origin)
+  await end.promise
+  await server.stop()
+  await demo.close()
+  process.exit(0)
+}
 const mode = process.env.PITESER_TEST_CHANNEL_FILES
 const channelFiles =
   mode === '1' || mode === 'limited' || mode === 'followup'

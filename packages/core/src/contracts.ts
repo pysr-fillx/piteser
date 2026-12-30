@@ -56,6 +56,8 @@ const dependencyVersion = z.union([z.literal('initial'), z.uuid()])
 export const task = z.object({
   id,
   dependsOn: dependencyIds.optional(),
+  // A workspace projection can withhold a private prerequisite's identity.
+  unavailableDependencyCount: z.int().positive().max(32).optional(),
   dependencyVersion: z.uuid().optional(),
   project: projectKey.optional(),
   title: text(300),
@@ -239,6 +241,18 @@ export const teamCommand = z.discriminatedUnion('type', [
   }),
 ])
 export type TeamCommand = z.infer<typeof teamCommand>
+// The channel adapter has already scoped and hashed both identifiers.
+export const directTarget = z.strictObject({
+  id: z.string().regex(/^[a-f0-9]{64}$/),
+  threadId: z.string().regex(/^[a-f0-9]{64}$/),
+  source: z.enum(['slack', 'telegram']),
+})
+export const deliveryObservation = z.enum(['found', 'absent'])
+export const deliveryAssess = directTarget.extend({
+  type: z.literal('delivery.assess'),
+  revision: z.int().positive(),
+  observation: deliveryObservation,
+})
 export const memoryReviewSize = 100
 const memorySelection = {
   revision: z.int().nonnegative(),
@@ -246,6 +260,7 @@ const memorySelection = {
 }
 export const agentCommand = z.discriminatedUnion('type', [
   projectUpdate,
+  deliveryAssess,
   ...teamCommand.options,
   z.object({ type: z.literal('memory.save'), text: memory.shape.text }),
   z.object({

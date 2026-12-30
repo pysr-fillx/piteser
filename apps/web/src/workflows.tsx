@@ -269,9 +269,17 @@ export function SaveWorkflow({ post, ...props }: Props & { post: Discussion }) {
   )
 }
 
-function Brief({ job, state, dispatch, close }: Props & { job: Workflow; close: () => void }) {
+export function Brief({
+  job,
+  questionId,
+  state,
+  dispatch,
+  close,
+}: Props & { job: Workflow; questionId?: string; close: () => void }) {
   const openBoard = useContext(OpenBoard)
-  const current = state.questions?.find((q) => q.workflow.id === job.id)
+  const current = state.questions?.find(
+    (q) => q.workflow.id === job.id && (!questionId || q.id === questionId),
+  )
   const [original] = useState(current)
   const [editing, edit] = useState(!current || !readyForReview(current))
   const [answers, set] = useState(() => current?.answers ?? job.inputs.map(() => ''))
@@ -304,6 +312,7 @@ function Brief({ job, state, dispatch, close }: Props & { job: Workflow; close: 
     else setBusy(false)
   }
   if (
+    (questionId && current?.id !== questionId) ||
     (original && current?.id !== original.id) ||
     (!current && !editing) ||
     (editing && !busy && expected !== current?.version)
@@ -457,7 +466,9 @@ export function QuestionRow({
           <ArrowRight className="size-4 shrink-0" />
         </button>
       )}
-      {open && <Brief {...props} job={item.workflow} close={() => show(false)} />}
+      {open && (
+        <Brief {...props} job={item.workflow} questionId={item.id} close={() => show(false)} />
+      )}
     </>
   )
 }

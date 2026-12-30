@@ -1,0 +1,3488 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Piteser · Work across sources</title>
+    <style>
+      :root {
+        color-scheme: light dark;
+        --ink: var(--foreground, light-dark(#1d293a, #e4e9f3));
+        --subtle: color-mix(
+          in srgb,
+          var(--muted-foreground, light-dark(#556477, #a9b5c8)) 72%,
+          var(--ink)
+        );
+        --edge: var(--border, light-dark(#d4dce7, #3b465b));
+        --panel: var(--card, light-dark(#fff, #202735));
+        --blue: var(--chart-1, light-dark(#3569ba, #82b6ff));
+        --teal: var(--chart-2, light-dark(#087d72, #4dd6bc));
+        --gold: var(--chart-3, light-dark(#a65c13, #f7b460));
+        --violet: var(--chart-4, light-dark(#735aba, #bdacff));
+        --wire: color-mix(in srgb, var(--ink) 45%, var(--edge));
+        --corner: var(--radius, 12px);
+        --gap: 6px;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        font: 14px/1.4 var(--font-sans, system-ui, sans-serif);
+        color: var(--ink);
+      }
+      main {
+        max-width: 920px;
+        margin: 0 auto;
+      }
+      nav,
+      .row,
+      .name,
+      .choices {
+        display: flex;
+        align-items: center;
+      }
+      nav {
+        justify-content: space-between;
+        gap: 8px;
+      }
+      nav {
+        margin-bottom: 20px;
+      }
+      .choices {
+        padding: 3px;
+        background: color-mix(in srgb, var(--edge) 48%, transparent);
+        border-radius: var(--corner);
+        gap: 2px;
+      }
+      button {
+        color: var(--subtle);
+        font: inherit;
+        font-size: 13px;
+        font-weight: 550;
+        cursor: pointer;
+        border: 1px solid transparent;
+        padding: 6px 14px;
+        border-radius: calc(var(--corner) - 3px);
+        background: none;
+      }
+      button:hover {
+        color: var(--ink);
+      }
+      button[aria-pressed='true'] {
+        color: var(--ink);
+        background: var(--panel);
+        border-color: var(--edge);
+        box-shadow: 0 1px 3px color-mix(in srgb, var(--ink) 7%, transparent);
+      }
+      button:focus-visible {
+        outline: 2px solid var(--blue);
+      }
+      .name {
+        gap: 7px;
+        font-size: 13px;
+        font-weight: 650;
+        letter-spacing: -0.02em;
+      }
+      .name svg {
+        color: var(--teal);
+      }
+      svg {
+        width: 19px;
+        height: 19px;
+        flex: none;
+        stroke: currentColor;
+        fill: none;
+        stroke-width: 1.7;
+        stroke-linejoin: round;
+        stroke-linecap: round;
+      }
+      .symbols {
+        position: absolute;
+        width: 0;
+        height: 0;
+      }
+      strong {
+        font-weight: 640;
+        letter-spacing: -0.015em;
+      }
+      small,
+      p {
+        font-size: 12.5px;
+        color: var(--subtle);
+      }
+      small {
+        display: block;
+        margin-top: 3px;
+        line-height: 1.4;
+      }
+      .inputs {
+        display: grid;
+        grid-template-columns: repeat(5, minmax(0, 1fr));
+        margin-inline: calc(-1 * var(--gap));
+      }
+      .node {
+        --tone: var(--blue);
+        border: 1px solid color-mix(in srgb, var(--tone) 35%, var(--edge));
+        background: color-mix(in srgb, var(--tone) 6%, var(--panel));
+        border-radius: var(--corner);
+        padding: 16px;
+        text-align: center;
+      }
+      .inputs > .node {
+        margin-inline: var(--gap);
+      }
+      .row {
+        gap: 8px;
+        justify-content: center;
+      }
+      .row svg {
+        color: color-mix(in srgb, var(--tone) 82%, var(--ink));
+      }
+      .fan {
+        position: relative;
+        height: 54px;
+        margin-inline: calc(-1 * var(--gap));
+        color: var(--wire);
+      }
+      .fan::before {
+        content: '';
+        position: absolute;
+        width: 80%;
+        height: 20px;
+        left: 10%;
+        top: 0;
+        box-sizing: border-box;
+        border: 1.5px solid;
+        border-top: none;
+        border-radius: 0 0 8px 8px;
+      }
+      .inputs .trigger {
+        padding: 12px 4px;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+      }
+      .inputs .row {
+        flex-direction: column;
+        gap: 4px;
+      }
+      .fan::after {
+        content: '';
+        position: absolute;
+        top: 0;
+        left: 30%;
+        width: 40%;
+        height: 20px;
+        border-inline: 1.5px solid;
+        box-sizing: border-box;
+      }
+      .fan > i,
+      .stem > i {
+        position: absolute;
+        width: 1.5px;
+        left: 50%;
+        transform: translateX(-50%);
+        top: 0;
+        bottom: 5px;
+        background: currentColor;
+      }
+      .fan > i::after,
+      .stem > i::after {
+        content: '';
+        position: absolute;
+        width: 0;
+        height: 0;
+        border: 5px solid transparent;
+        border-top: 7px solid currentColor;
+        border-bottom: 0;
+        bottom: -5px;
+        left: 50%;
+        transform: translateX(-50%);
+      }
+      .fan > span {
+        position: absolute;
+        left: calc(50% + 10px);
+        top: 24px;
+        color: var(--subtle);
+        font-size: 12px;
+      }
+      .stem {
+        height: 36px;
+        position: relative;
+        color: var(--wire);
+      }
+      .intro {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        gap: 8px;
+        margin: 0 0 12px;
+        flex-wrap: wrap;
+      }
+      .intro small {
+        margin: 0;
+      }
+      .trigger {
+        --tone: var(--subtle);
+        color: var(--ink);
+        font-size: 14px;
+        font-weight: 400;
+        background: var(--panel);
+        border-color: var(--edge);
+      }
+      .trigger:hover,
+      .trigger[aria-pressed='true'] {
+        --tone: var(--blue);
+        border-color: var(--tone);
+        background: color-mix(in srgb, var(--tone) 7%, var(--panel));
+      }
+      .intake {
+        --tone: var(--blue);
+        display: flex;
+        align-items: center;
+        text-align: left;
+        gap: 14px;
+      }
+      .intake svg {
+        color: var(--tone);
+        height: 23px;
+        width: 23px;
+      }
+      .runner {
+        --tone: var(--teal);
+        text-align: left;
+        border-color: color-mix(in srgb, var(--tone) 70%, var(--edge));
+      }
+      .runner header {
+        display: flex;
+        gap: 8px;
+        align-items: center;
+        flex-wrap: wrap;
+        color: color-mix(in srgb, var(--tone) 70%, var(--ink));
+      }
+      .runner code {
+        font: 600 13px var(--font-mono, monospace);
+      }
+      .runner header small {
+        margin: 0 0 0 auto;
+      }
+      .runner h2 {
+        font-size: clamp(17px, 2.6vw, 21px);
+        letter-spacing: -0.02em;
+        margin: 12px 0 2px;
+      }
+      .steps {
+        display: grid;
+        grid-template-columns: 1fr 22px 1fr 22px 1fr;
+        align-items: center;
+        margin-top: 16px;
+        text-align: center;
+      }
+      .step {
+        padding: 12px 4px;
+        border-radius: var(--corner);
+        border: 1px solid color-mix(in srgb, var(--tone) 22%, var(--edge));
+        background: var(--panel);
+        align-self: stretch;
+        font-size: 13px;
+      }
+      .step small {
+        font-size: 12px;
+      }
+      .steps svg {
+        color: var(--tone);
+        justify-self: center;
+      }
+      .fork {
+        height: 42px;
+        position: relative;
+        color: var(--wire);
+      }
+      .fork:before {
+        content: '';
+        position: absolute;
+        left: 50%;
+        height: 20px;
+        border-left: 1.5px solid;
+      }
+      .fork:after {
+        content: '';
+        position: absolute;
+        top: 19px;
+        bottom: 0;
+        left: 25%;
+        right: 25%;
+        border: 1.5px solid;
+        border-bottom: 0;
+        border-radius: 8px 8px 0 0;
+      }
+      .outcomes {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 12px;
+      }
+      .outcomes .node {
+        text-align: left;
+        background: var(--panel);
+        border-color: var(--edge);
+      }
+      .outcomes .row {
+        justify-content: flex-start;
+      }
+      .outcomes .node[data-selected='true'] {
+        border-color: var(--tone);
+        background: color-mix(in srgb, var(--tone) 7%, var(--panel));
+      }
+      .outcomes small {
+        margin-top: 7px;
+      }
+      .outcomes .node:first-child {
+        --tone: var(--teal);
+      }
+      .outcomes .node:last-child {
+        --tone: var(--gold);
+      }
+      .demo-actions {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        flex-wrap: wrap;
+        margin-top: 16px;
+      }
+      .demo-actions button {
+        border: 1px solid var(--edge);
+        border-radius: var(--corner);
+        background: var(--panel);
+        color: var(--ink);
+      }
+      .demo-actions button:hover {
+        border-color: var(--blue);
+      }
+      .demo-actions button:first-child {
+        background: color-mix(in srgb, var(--blue) 8%, var(--panel));
+        border-color: color-mix(in srgb, var(--blue) 55%, var(--edge));
+      }
+      #replay-note {
+        margin: 0;
+        flex: 1;
+        min-width: 150px;
+      }
+      @media (max-width: 590px) {
+        .intro {
+          font-size: 13px;
+        }
+        .intro small {
+          font-size: 11.5px;
+        }
+        .steps {
+          grid-template-columns: 1fr 14px 1fr 14px 1fr;
+        }
+        .steps svg {
+          width: 14px;
+        }
+        .step {
+          padding: 10px 2px;
+          font-size: 12px;
+        }
+        .step small {
+          font-size: 11px;
+        }
+        .outcomes {
+          gap: 8px;
+        }
+        .outcomes .row {
+          font-size: 12.5px;
+        }
+        .outcomes .node {
+          padding: 12px;
+        }
+        .outcomes svg {
+          width: 16px;
+        }
+        .runner header small {
+          margin-left: 0;
+        }
+        .demo-actions button {
+          padding: 7px 10px;
+        }
+        #replay-note {
+          flex-basis: 100%;
+        }
+      }
+
+      [hidden] {
+        display: none !important;
+      }
+      .work-head,
+      .review-actions,
+      .entry-foot,
+      .status,
+      .filter {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+      }
+      .work-head,
+      .entry-foot {
+        justify-content: space-between;
+      }
+      .work-head {
+        margin-bottom: 12px;
+        flex-wrap: wrap;
+      }
+      .filter {
+        font-size: 13px;
+        cursor: pointer;
+        gap: 6px;
+      }
+      .filter input {
+        width: 15px;
+        height: 15px;
+        accent-color: var(--blue);
+        margin: 0;
+      }
+      #count {
+        font: 600 12px var(--font-mono, monospace);
+        color: color-mix(in srgb, var(--gold) 70%, var(--ink));
+      }
+      .work-list {
+        display: grid;
+        gap: 10px;
+      }
+      .entry {
+        border-radius: var(--corner);
+        border: 1px solid var(--edge);
+        background: var(--panel);
+        overflow: hidden;
+      }
+      .entry:has(.summary[aria-expanded='true']) {
+        border-color: color-mix(in srgb, var(--blue) 40%, var(--edge));
+      }
+      .summary {
+        color: var(--ink);
+        font-size: 14px;
+        text-align: left;
+        width: 100%;
+        display: grid;
+        grid-template-columns: auto 1fr auto auto;
+        align-items: center;
+        gap: 12px;
+        padding: 15px 16px;
+        border: 0;
+        border-radius: 0;
+      }
+      .summary:hover {
+        background: color-mix(in srgb, var(--edge) 25%, transparent);
+      }
+      .summary:focus-visible {
+        outline-offset: -3px;
+      }
+      .summary small {
+        font-weight: 400;
+      }
+      .symbol {
+        color: color-mix(in srgb, var(--tone) 80%, var(--ink));
+        padding: 9px;
+        background: color-mix(in srgb, var(--tone) 9%, var(--panel));
+        display: flex;
+        border-radius: var(--corner);
+      }
+      .summary .chevron {
+        color: var(--subtle);
+        width: 16px;
+      }
+      .summary[aria-expanded='true'] .chevron {
+        transform: rotate(180deg);
+      }
+      .status {
+        font-size: 12px;
+        gap: 6px;
+        white-space: nowrap;
+        color: color-mix(in srgb, var(--tone) 62%, var(--ink));
+      }
+      .status::before {
+        content: '';
+        width: 7px;
+        height: 7px;
+        border-radius: 50%;
+        background: var(--tone);
+      }
+      .body {
+        border-top: 1px solid var(--edge);
+        padding: 16px;
+      }
+      .request {
+        font-size: 13px;
+        color: var(--subtle);
+        margin: 0 0 12px;
+      }
+
+      .simulation {
+        font-size: 12px;
+        font-weight: 550;
+        color: var(--subtle);
+        margin: 0 0 12px;
+        display: flex;
+        gap: 7px;
+        align-items: center;
+      }
+      .simulation svg {
+        color: var(--teal);
+        width: 16px;
+      }
+      .action-list {
+        border-top: 1px solid var(--edge);
+      }
+      .action {
+        border-bottom: 1px solid var(--edge);
+        --tone: var(--blue);
+        overflow-wrap: anywhere;
+      }
+      .action > summary {
+        list-style: none;
+        display: grid;
+        grid-template-columns: auto 1fr auto auto;
+        gap: 10px;
+        align-items: center;
+        padding: 12px 4px;
+        cursor: pointer;
+      }
+      .action > summary::-webkit-details-marker {
+        display: none;
+      }
+      .action > summary:hover {
+        background: color-mix(in srgb, var(--edge) 20%, transparent);
+      }
+      .action > summary strong {
+        font-size: 13.5px;
+      }
+      .action > summary small {
+        font-size: 12.5px;
+        margin: 2px 0 0;
+      }
+      .action > summary .chevron {
+        width: 15px;
+        color: var(--subtle);
+      }
+      .action[open] > summary .chevron {
+        transform: rotate(180deg);
+      }
+      .action-icon {
+        display: flex;
+        width: 30px;
+        height: 30px;
+        align-items: center;
+        justify-content: center;
+        color: color-mix(in srgb, var(--tone) 80%, var(--ink));
+        border-radius: 9px;
+        background: color-mix(in srgb, var(--tone) 9%, transparent);
+      }
+      .action .status {
+        font-weight: 550;
+      }
+      .surface {
+        margin: 0 0 14px 44px;
+        padding: 16px;
+        background: color-mix(in srgb, var(--edge) 19%, transparent);
+        border-radius: var(--corner);
+      }
+      .surface dl {
+        display: grid;
+        grid-template-columns: auto 1fr;
+        gap: 6px 14px;
+        font-size: 12.5px;
+        margin: 0;
+      }
+      .surface dt {
+        color: var(--subtle);
+      }
+      .surface dd {
+        margin: 0;
+        white-space: pre-wrap;
+      }
+      .payload {
+        margin-top: 12px;
+        border-left: 2px solid var(--tone);
+        padding-left: 12px;
+      }
+      .payload strong {
+        font-size: 12px;
+        color: var(--subtle);
+      }
+      .payload p {
+        font-size: 14px;
+        line-height: 1.45;
+        color: var(--ink);
+        margin: 4px 0 0;
+        white-space: pre-wrap;
+      }
+      .receipt {
+        font-size: 12.5px;
+        margin: 12px 0 0;
+        color: var(--ink);
+      }
+      .action-list + .entry-foot {
+        margin-top: 8px;
+      }
+      .action-rule {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        margin-top: 12px;
+        font-size: 12px;
+        color: var(--subtle);
+      }
+      .action-rule strong {
+        color: var(--ink);
+      }
+      .action-rule svg {
+        width: 16px;
+      }
+      .rule-picker {
+        font: inherit;
+        font-size: 13px;
+        background: var(--panel);
+        color: var(--ink);
+        padding: 6px 8px;
+        max-width: 100%;
+        border: 1px solid var(--edge);
+        border-radius: var(--corner);
+      }
+      .trigger:disabled {
+        opacity: 0.48;
+        cursor: default;
+      }
+      .trigger:disabled:hover {
+        background: var(--panel);
+        border-color: var(--edge);
+      }
+      .intro label {
+        font-size: 13px;
+        display: flex;
+        align-items: center;
+        gap: 9px;
+      }
+      .trigger:only-child {
+        grid-column: 2;
+      }
+      @media (max-width: 590px) {
+        .action > summary {
+          grid-template-columns: auto 1fr auto;
+          gap: 5px 8px;
+          padding: 12px 0;
+        }
+        .action > summary .status {
+          grid-row: 2;
+          grid-column: 2;
+        }
+        .action .action-icon,
+        .action .chevron {
+          grid-row: 1/3;
+        }
+        .action > summary .chevron {
+          grid-column: 3;
+        }
+        .surface {
+          margin-left: 0;
+          padding: 13px;
+        }
+        .surface dl {
+          gap: 6px 9px;
+          font-size: 12px;
+        }
+        .action > summary small {
+          font-size: 12px;
+        }
+        .action .review-actions button {
+          padding: 7px 10px;
+        }
+        .simulation {
+          font-size: 11.5px;
+        }
+      }
+      .review-actions {
+        margin-top: 14px;
+        flex-wrap: wrap;
+      }
+      .review-actions button {
+        border: 1px solid var(--edge);
+        border-radius: var(--corner);
+        color: var(--ink);
+        background: var(--panel);
+        padding: 8px 12px;
+      }
+      .review-actions button:first-child {
+        border-color: var(--blue);
+        background: color-mix(in srgb, var(--blue) 9%, var(--panel));
+      }
+      .review-actions button:hover {
+        border-color: var(--ink);
+      }
+      .entry-foot {
+        margin-top: 14px;
+        flex-wrap: wrap;
+      }
+      .entry-foot small {
+        margin: 0;
+      }
+      .entry-foot button {
+        padding: 4px 0;
+        color: color-mix(in srgb, var(--blue) 70%, var(--ink));
+      }
+      .activity {
+        margin-top: 12px;
+        padding-top: 12px;
+        border-top: 1px solid var(--edge);
+      }
+      .activity summary {
+        font-weight: 550;
+        font-size: 13px;
+        cursor: pointer;
+      }
+      .activity ol {
+        margin: 12px 0 0;
+        padding: 0;
+        font-size: 13px;
+        color: var(--subtle);
+      }
+      .activity li + li {
+        margin-top: 6px;
+      }
+      #notice {
+        font-size: 13px;
+        color: var(--subtle);
+      }
+      #notice:not(:empty) {
+        margin-bottom: 12px;
+      }
+      #reset {
+        padding: 6px 0;
+        text-decoration: underline;
+      }
+      @media (max-width: 590px) {
+        :root {
+          --gap: 3px;
+        }
+        nav {
+          margin-bottom: 15px;
+        }
+        .name {
+          font-size: 12px;
+          gap: 4px;
+        }
+        button {
+          font-size: 12px;
+          padding: 6px 9px;
+        }
+        .inputs .node {
+          padding: 12px 3px;
+          font-size: 12px;
+        }
+        .inputs .row {
+          flex-direction: column;
+          gap: 4px;
+        }
+        .row {
+          gap: 6px;
+        }
+        .node small {
+          font-size: 11.5px;
+        }
+        .fan > span {
+          left: calc(50% + 7px);
+          font-size: 11px;
+        }
+        .runner header {
+          font-size: 13px;
+        }
+        .summary {
+          padding: 13px;
+          gap: 5px 9px;
+          grid-template-columns: auto 1fr auto;
+        }
+        .summary small {
+          font-size: 12px;
+        }
+        .symbol,
+        .chevron {
+          grid-row: 1/3;
+        }
+        .chevron {
+          grid-column: 3;
+        }
+        .status {
+          grid-row: 2;
+          grid-column: 2;
+        }
+        .work-head,
+        .filter {
+          font-size: 12px;
+        }
+        .body {
+          padding: 13px;
+        }
+        .review-actions button {
+          padding: 8px;
+        }
+      }
+      @media (max-width: 390px) {
+        .name svg {
+          display: none;
+        }
+        .demo-actions button {
+          padding: 6px;
+        }
+        .symbol {
+          padding: 6px;
+        }
+        .runner header {
+          gap: 6px;
+        }
+        .intro small {
+          font-size: 11px;
+        }
+      }
+
+      .links {
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: 8px;
+        margin-bottom: 12px;
+      }
+      .links:empty {
+        display: none;
+      }
+      .link-note {
+        margin: 12px 0 8px;
+        font-size: 12px;
+        color: var(--subtle);
+      }
+      .link-note:empty {
+        display: none;
+      }
+      .linked:not([open]) {
+        display: none;
+      }
+      .source-only {
+        margin: 12px 0;
+      }
+      .source-only summary {
+        cursor: pointer;
+        font-size: 13px;
+      }
+      .mode {
+        display: flex;
+        gap: 8px 14px;
+        flex-wrap: wrap;
+        align-items: center;
+        background: color-mix(in srgb, var(--teal) 6%, var(--panel));
+        border: 1px solid color-mix(in srgb, var(--teal) 35%, var(--edge));
+        border-radius: var(--corner);
+        margin-top: 12px;
+        padding: 10px 12px;
+      }
+      .mode label {
+        font-size: 13px;
+        font-weight: 600;
+      }
+      .mode small {
+        flex: 1 1 290px;
+        margin: 0;
+      }
+      .mode button,
+      .simulate button {
+        border-color: var(--edge);
+        background: var(--panel);
+        color: var(--ink);
+        padding: 5px 9px;
+      }
+      .simulate {
+        display: flex;
+        gap: 6px;
+        flex-wrap: wrap;
+        margin-top: 10px;
+      }
+      .simulate:empty {
+        display: none;
+      }
+      .link-card {
+        display: flex;
+        flex-direction: column;
+        align-items: stretch;
+        min-width: 0;
+        padding: 11px 10px;
+        text-align: left;
+        color: var(--ink);
+        border: 1px solid var(--edge);
+        border-radius: var(--corner);
+        overflow-wrap: anywhere;
+      }
+      .link-card .row {
+        justify-content: flex-start;
+        color: color-mix(in srgb, var(--tone) 70%, var(--ink));
+        gap: 6px;
+      }
+      .link-card svg {
+        width: 16px;
+        height: 16px;
+      }
+      .link-card small {
+        font-weight: 400;
+        color: var(--subtle);
+        font-size: 12px;
+      }
+      .link-card:hover,
+      .link-card[aria-pressed='true'] {
+        border-color: var(--tone);
+        background: color-mix(in srgb, var(--tone) 6%, var(--panel));
+        box-shadow: none;
+      }
+      .link-card .where {
+        font-weight: 600;
+        color: var(--ink);
+        margin-block: 6px 2px;
+      }
+      .link-card .route {
+        display: block;
+        margin-top: auto;
+        padding-top: 7px;
+        font-size: 12px;
+        color: color-mix(in srgb, var(--tone) 65%, var(--ink));
+      }
+      .links.single {
+        grid-template-columns: 1fr;
+      }
+      #match-detail,
+      #match-label {
+        overflow-wrap: anywhere;
+      }
+      #match-detail {
+        line-height: 1.5;
+      }
+      .demo-actions button[hidden] {
+        display: none;
+      }
+      @media (max-width: 590px) {
+        .links {
+          grid-template-columns: 1fr;
+          gap: 6px;
+        }
+        .link-card {
+          display: grid;
+          grid-template-columns: 106px 1fr;
+          gap: 2px 8px;
+          padding: 9px;
+        }
+        .link-card .row,
+        .link-card .route {
+          grid-column: 1;
+          align-self: start;
+          margin: 0;
+        }
+        .link-card .route {
+          padding-top: 0;
+          grid-row: 2;
+          font-size: 11px;
+        }
+        .link-card small,
+        .link-card .where {
+          grid-column: 2;
+          margin: 0;
+          font-size: 11.5px;
+        }
+        .inputs .trigger {
+          margin-inline: 2px;
+          padding-inline: 1px;
+          font-size: 11px;
+          overflow-wrap: anywhere;
+        }
+        .inputs .trigger small {
+          font-size: 10.5px;
+        }
+        .inputs .row {
+          font-size: clamp(10px, 2.85vw, 12px);
+        }
+        .inputs,
+        .fan {
+          margin-inline: -2px;
+        }
+        .fan > span {
+          white-space: nowrap;
+        }
+        .intake {
+          padding: 12px;
+          gap: 8px;
+        }
+      }
+
+      .coordinator-heading,
+      .case-head,
+      .plan-head,
+      .plan-footer {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        flex-wrap: wrap;
+      }
+      .coordinator-heading h2 {
+        font-size: 20px;
+        letter-spacing: -0.03em;
+        margin: 0;
+      }
+      .case-head {
+        margin: 14px 0 10px;
+      }
+      .case-head label,
+      .evidence label {
+        font-size: 13px;
+        font-weight: 550;
+      }
+      .router,
+      .plan {
+        text-align: left;
+        padding: 14px 16px;
+        overflow-wrap: anywhere;
+      }
+      .choices button,
+      .review-actions button,
+      .plan .next,
+      .evidence label,
+      .payload strong,
+      .plan-footer button,
+      .platform,
+      .context-tag,
+      .original-top,
+      .original-author,
+      .source-picker,
+      .source-picker button,
+      .origin-details summary {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+      }
+      .choices svg,
+      .review-actions svg,
+      .evidence label svg,
+      .payload strong svg,
+      .plan-footer svg,
+      .activity summary svg,
+      #workflows > summary svg {
+        width: 15px;
+        height: 15px;
+        vertical-align: middle;
+      }
+      .activity summary svg,
+      #workflows > summary svg {
+        margin-right: 3px;
+        color: var(--subtle);
+      }
+      .source-picker {
+        gap: 2px;
+        max-width: 100%;
+      }
+      .source-picker button {
+        font-size: 12px;
+        padding: 7px 6px;
+        gap: 5px;
+        min-height: 34px;
+      }
+      .source-picker button svg {
+        width: 17px;
+        height: 17px;
+      }
+      .source-picker button[aria-pressed='true'] {
+        border-color: var(--edge);
+        background: color-mix(in srgb, var(--edge) 28%, var(--panel));
+      }
+      .source-picker button:hover {
+        background: color-mix(in srgb, var(--edge) 22%, transparent);
+      }
+      .case-head {
+        gap: 8px;
+      }
+      .case-head select {
+        max-width: 100%;
+        font-size: 12px;
+        min-width: 0;
+        padding-inline: 6px;
+      }
+      .original {
+        background: var(--panel);
+        border-radius: var(--corner);
+        border: 1px solid var(--edge);
+        overflow: hidden;
+        color: var(--ink);
+        overflow-wrap: anywhere;
+        font-weight: 400;
+        text-align: left;
+      }
+      .original-top,
+      .runner .original-top {
+        display: flex;
+        gap: 10px;
+        font-size: 12px;
+        font-weight: 500;
+        flex-wrap: wrap;
+        color: var(--subtle);
+        padding: 10px 14px;
+        border-bottom: 1px solid var(--edge);
+        background: color-mix(in srgb, var(--platform) 5%, var(--panel));
+      }
+      .platform {
+        color: var(--ink);
+        font-weight: 650;
+        letter-spacing: -0.01em;
+        font-size: 13px;
+      }
+      .platform svg {
+        width: 19px;
+        height: 19px;
+      }
+      .place {
+        padding-left: 10px;
+        border-left: 1px solid var(--edge);
+        font-size: 12px;
+      }
+      .context-tag {
+        margin-left: auto;
+        font-size: 11.5px;
+        gap: 4px;
+        color: color-mix(in srgb, var(--platform) 65%, var(--ink));
+        font-weight: 550;
+      }
+      .context-tag svg {
+        width: 14px;
+        height: 14px;
+      }
+      .original-main {
+        padding: 13px 15px 6px;
+      }
+      .byline {
+        display: flex;
+        gap: 10px;
+        align-items: flex-start;
+        min-width: 0;
+      }
+      .original-column {
+        min-width: 0;
+      }
+      .avatar {
+        display: grid;
+        place-items: center;
+        flex: none;
+        width: 33px;
+        height: 33px;
+        border-radius: 9px;
+        font-weight: 650;
+        color: color-mix(in srgb, var(--platform) 60%, var(--ink));
+        background: color-mix(in srgb, var(--platform) 17%, var(--panel));
+        font-size: 14px;
+      }
+      .original-author {
+        font-size: 13px;
+        display: flex;
+        flex-wrap: wrap;
+        gap: 3px 7px;
+      }
+      .original-author span {
+        font-size: 11.5px;
+        color: var(--subtle);
+      }
+      .original-text {
+        font-size: 14px;
+        color: var(--ink);
+        line-height: 1.5;
+        margin-top: 2px;
+        white-space: pre-wrap;
+      }
+      .byline.nested {
+        margin: 12px 0 0 24px;
+        position: relative;
+        padding-left: 20px;
+      }
+      .byline.nested:before {
+        content: '';
+        position: absolute;
+        left: -9px;
+        width: 20px;
+        height: 25px;
+        top: -9px;
+        border-bottom-left-radius: 8px;
+        border-left: 1.5px solid var(--wire);
+        border-bottom: 1.5px solid var(--wire);
+      }
+      .nested .avatar {
+        --platform: var(--blue);
+      }
+      .original mark {
+        --accent-ink: var(--teal);
+        background: color-mix(in srgb, var(--accent-ink) 12%, transparent);
+        color: inherit;
+        border-bottom: 1.5px solid var(--accent-ink);
+        border-radius: 3px;
+        padding: 1px 0;
+        line-height: 1.7;
+      }
+      .original mark.second-goal {
+        --accent-ink: var(--violet);
+      }
+      .original[data-platform='github'] .context-tag {
+        border-radius: 16px;
+        background: color-mix(in srgb, var(--teal) 13%, transparent);
+        padding: 3px 8px;
+      }
+      .issue-title {
+        display: block;
+        margin-bottom: 9px;
+        font-size: 15px;
+      }
+      .original[data-platform='github'] .avatar,
+      .original[data-platform='group'] .avatar,
+      .original[data-platform='telegram'] .avatar {
+        border-radius: 50%;
+      }
+      .original[data-platform='github'] .original-column {
+        border: 1px solid var(--edge);
+        border-radius: 9px;
+        flex: 1;
+        overflow: hidden;
+      }
+      .original[data-platform='github'] .original-author {
+        background: color-mix(in srgb, var(--edge) 25%, transparent);
+        border-bottom: 1px solid var(--edge);
+        padding: 6px 10px;
+      }
+      .original[data-platform='github'] .original-text {
+        padding: 8px 10px;
+        margin: 0;
+      }
+      .original:is([data-platform='group'], [data-platform='telegram']) .original-main {
+        background: color-mix(in srgb, var(--teal) 5%, var(--panel));
+        padding-bottom: 13px;
+      }
+      .original:is([data-platform='group'], [data-platform='telegram']) .original-column {
+        border-radius: 4px 14px 14px;
+        background: var(--panel);
+        padding: 9px 13px;
+        border: 1px solid var(--edge);
+      }
+      .original:is([data-platform='group'], [data-platform='telegram']) .original-author strong {
+        color: color-mix(in srgb, var(--blue) 75%, var(--ink));
+      }
+      .reply-preview {
+        margin: 6px 0;
+        padding: 6px 9px;
+        background: color-mix(in srgb, var(--blue) 7%, var(--panel));
+        border-left: 2px solid var(--blue);
+        border-radius: 4px;
+        font-size: 12.5px;
+      }
+      .original[data-platform='timer'] .original-main {
+        display: flex;
+        align-items: center;
+        gap: 15px;
+      }
+      .date-tile {
+        min-width: 54px;
+        border-radius: 9px;
+        border: 1px solid var(--edge);
+        overflow: hidden;
+        text-align: center;
+      }
+      .date-tile small {
+        margin: 0;
+        font-size: 11px;
+        text-transform: uppercase;
+        background: color-mix(in srgb, var(--gold) 18%, transparent);
+        padding: 2px;
+      }
+      .date-tile strong {
+        font-size: 19px;
+        display: block;
+        padding: 3px;
+      }
+      .origin-details summary {
+        list-style: none;
+        cursor: pointer;
+        font-size: 11.5px;
+        color: var(--subtle);
+        min-height: 32px;
+        padding: 5px 14px;
+      }
+      .origin-details summary::-webkit-details-marker {
+        display: none;
+      }
+      .origin-details summary svg {
+        width: 14px;
+        height: 14px;
+      }
+      .origin-details[open] summary svg:last-child {
+        transform: rotate(180deg);
+      }
+      .origin-details dl,
+      .surface .origin-details dl {
+        display: grid;
+        grid-template-columns: minmax(80px, 28%) minmax(0, 1fr);
+        gap: 6px 12px;
+        padding: 10px 14px;
+        margin: 0;
+        font-size: 12px;
+        background: color-mix(in srgb, var(--edge) 21%, var(--panel));
+      }
+      .origin-details dd {
+        margin: 0;
+        overflow-wrap: anywhere;
+      }
+      .origin-details dt {
+        color: var(--subtle);
+      }
+      .surface .original {
+        margin-bottom: 13px;
+      }
+      #input {
+        margin-top: 10px;
+      }
+      .router .row > svg {
+        width: 25px;
+        height: 25px;
+      }
+      .router .row small {
+        background: color-mix(in srgb, var(--blue) 10%, var(--panel));
+        color: color-mix(in srgb, var(--blue) 70%, var(--ink));
+        padding: 3px 9px;
+        border-radius: 12px;
+        font-size: 11.5px;
+        font-weight: 600;
+      }
+      #routing-basis {
+        font-size: 13px;
+        margin-top: 7px;
+      }
+      .plan .plan-head {
+        justify-content: flex-start;
+        gap: 7px;
+      }
+      .plan-head svg,
+      .plan .next svg {
+        width: 17px;
+        height: 17px;
+        color: color-mix(in srgb, var(--tone) 78%, var(--ink));
+      }
+      .plan-head svg {
+        width: 19px;
+        height: 19px;
+      }
+      .plan-footer button {
+        gap: 5px;
+      }
+
+      .activity ol li {
+        display: flex;
+        gap: 9px;
+        padding: 5px 0;
+      }
+      .activity li svg {
+        width: 16px;
+        height: 16px;
+        color: var(--subtle);
+        margin-top: 1px;
+      }
+      @media (max-width: 700px) {
+        .case-head {
+          display: grid;
+          grid-template-columns: minmax(0, 1fr);
+        }
+        .source-picker {
+          justify-content: space-between;
+          gap: 0;
+        }
+        .source-picker button {
+          padding: 5px 6px;
+        }
+        .case-head select {
+          width: 100%;
+        }
+      }
+      @media (max-width: 500px) {
+        .source-picker button {
+          flex-direction: column;
+          padding: 6px 4px;
+          min-width: 17%;
+          gap: 3px;
+          font-size: 11px;
+        }
+        .source-picker button svg {
+          width: 19px;
+          height: 19px;
+        }
+        .original-top,
+        .runner .original-top {
+          padding: 8px 10px;
+          gap: 4px 8px;
+        }
+        .original-top .place {
+          order: 3;
+          width: 100%;
+          border: 0;
+          padding-left: 0;
+          font-size: 11.5px;
+        }
+        .original-main {
+          padding: 11px 10px 4px;
+        }
+        .avatar {
+          height: 28px;
+          width: 28px;
+          font-size: 12px;
+        }
+        .byline {
+          gap: 7px;
+        }
+        .original-text {
+          font-size: 13px;
+        }
+        .byline.nested {
+          margin-left: 14px;
+          padding-left: 12px;
+        }
+        .byline.nested:before {
+          left: -1px;
+          width: 9px;
+        }
+        .original .origin-details dl {
+          grid-template-columns: minmax(0, 1fr);
+          gap: 2px;
+          padding: 10px;
+        }
+        .origin-details dt:not(:first-child) {
+          margin-top: 5px;
+        }
+        .choices button {
+          gap: 4px;
+          padding: 6px;
+        }
+        .router .row > svg {
+          width: 21px;
+          height: 21px;
+        }
+        .router .row small {
+          font-size: 10.5px;
+          padding: 3px 6px;
+        }
+      }
+      .router {
+        --tone: var(--blue);
+      }
+      .router .row {
+        justify-content: flex-start;
+      }
+      .router .row strong {
+        font-size: 15px;
+      }
+      .router .row small {
+        margin: 0 0 0 auto;
+      }
+      .evidence {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        flex-wrap: wrap;
+        margin-top: 12px;
+        padding-top: 10px;
+        border-top: 1px solid var(--edge);
+      }
+      .evidence[hidden] {
+        display: none;
+      }
+      .router-flow .stem {
+        height: 26px;
+      }
+      .router-flow .fork {
+        height: 28px;
+      }
+      .plans {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 12px;
+      }
+      .plans:has(.plan:only-child) {
+        grid-template-columns: minmax(0, 1fr);
+      }
+      .plan {
+        --tone: var(--teal);
+        display: flex;
+        flex-direction: column;
+        gap: 7px;
+      }
+      .plan[data-kind='create'] {
+        --tone: var(--violet);
+      }
+      .plan[data-kind='hold'] {
+        --tone: var(--gold);
+      }
+      .plan[data-kind='ignore'] {
+        --tone: var(--subtle);
+      }
+      .plan-head {
+        font-size: 12px;
+        letter-spacing: 0.01em;
+        font-weight: 650;
+        color: color-mix(in srgb, var(--tone) 70%, var(--ink));
+      }
+      .plan h3 {
+        font-size: 15px;
+        line-height: 1.3;
+        margin: 0;
+        letter-spacing: -0.018em;
+      }
+      .plan p,
+      .plan small {
+        margin: 0;
+      }
+      .plan hr {
+        margin: 4px 0 2px;
+        width: 100%;
+        border: 0;
+        border-top: 1px solid var(--edge);
+      }
+      .plan .next {
+        font-size: 13px;
+      }
+      .plan-footer {
+        margin-top: auto;
+        padding-top: 4px;
+      }
+      .plan-footer button {
+        padding: 2px 0;
+        font-size: 12px;
+        text-align: left;
+        color: color-mix(in srgb, var(--tone) 72%, var(--ink));
+      }
+      .plan-footer button:hover {
+        text-decoration: underline;
+      }
+      .plan-footer:empty {
+        display: none;
+      }
+      .policy {
+        margin: 14px 0 0;
+        display: flex;
+        align-items: flex-start;
+        gap: 8px;
+        font-size: 12.5px;
+        color: var(--subtle);
+      }
+      .policy strong {
+        color: var(--ink);
+      }
+      .policy svg {
+        color: color-mix(in srgb, var(--gold) 72%, var(--ink));
+        width: 17px;
+      }
+      #workflows {
+        margin-top: 16px;
+        border-top: 1px solid var(--edge);
+      }
+      #workflows > summary {
+        cursor: pointer;
+        font-size: 13px;
+        font-weight: 600;
+        padding: 14px 0;
+      }
+      @media (max-width: 560px) {
+        .case-head,
+        .evidence {
+          display: grid;
+          grid-template-columns: minmax(0, 1fr);
+        }
+        .router-flow select {
+          width: 100%;
+          min-height: 34px;
+        }
+        .router-flow .fork {
+          display: none;
+        }
+        .router-flow .fork + .plans {
+          margin-top: 12px;
+        }
+        .plans {
+          grid-template-columns: minmax(0, 1fr);
+          gap: 10px;
+        }
+        .router,
+        .plan {
+          padding: 12px;
+        }
+        .router .row {
+          flex-wrap: wrap;
+        }
+        .router .row small {
+          font-size: 11px;
+        }
+        .coordinator-heading h2 {
+          font-size: 18px;
+        }
+      }
+      @media print {
+        nav {
+          display: none;
+        }
+        .entry {
+          break-inside: avoid;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <svg aria-hidden="true" class="symbols" viewBox="0 0 24 24">
+      <symbol id="agent" viewBox="0 0 24 24">
+        <rect x="3" y="6" width="18" height="14" rx="4" />
+        <path d="M12 2v4M8 11v2m8-2v2M9 16h6M1 11v4m22-4v4" />
+      </symbol>
+      <symbol id="continue" viewBox="0 0 24 24">
+        <path d="M6 6a9 9 0 1 1-3 9m0-5V4m0 6h6M9 12h7m-3-3 3 3-3 3" />
+      </symbol>
+      <symbol id="plus" viewBox="0 0 24 24">
+        <rect x="3" y="3" width="18" height="18" rx="5" />
+        <path d="M7 12h10m-5-5v10" />
+      </symbol>
+      <symbol id="pause" viewBox="0 0 24 24">
+        <circle cx="12" cy="12" r="9" />
+        <path d="M9 9v6m6-6v6" />
+      </symbol>
+      <symbol id="stop" viewBox="0 0 24 24">
+        <circle cx="12" cy="12" r="9" />
+        <path d="m6 6 12 12" />
+      </symbol>
+      <symbol id="question" viewBox="0 0 24 24">
+        <circle cx="12" cy="12" r="9" />
+        <path d="M9 9a3 3 0 1 1 5 2c-1 1-2 1-2 3m0 3v.1" />
+      </symbol>
+      <symbol id="edit" viewBox="0 0 24 24">
+        <path d="m4 16 13-13q1-1 2 0l2 2q1 1 0 2L8 20l-6 2Zm11-11 4 4M13 21h8" />
+      </symbol>
+      <symbol id="plan-icon" viewBox="0 0 24 24">
+        <rect x="5" y="5" width="14" height="16" rx="2" />
+        <rect x="9" y="2" width="6" height="5" rx="1" fill="var(--panel)" />
+        <path d="M9 11h6m-6 4h4" />
+      </symbol>
+      <symbol id="code" viewBox="0 0 24 24">
+        <path d="m7 6-5 6 5 6m10-12 5 6-5 6M14 3l-4 18" />
+      </symbol>
+      <symbol id="note" viewBox="0 0 24 24">
+        <path d="M4 3h16v12l-6 6H4Zm10 18v-6h6M8 8h8m-8 4h5" />
+      </symbol>
+      <symbol id="check" viewBox="0 0 24 24"><path d="m4 12 5 5L20 6" /></symbol>
+      <symbol id="dismiss" viewBox="0 0 24 24"><path d="m6 6 12 12M6 18 18 6" /></symbol>
+      <symbol id="search" viewBox="0 0 24 24">
+        <circle cx="10" cy="10" r="7" />
+        <path d="m15 15 6 6" />
+      </symbol>
+      <symbol id="link" viewBox="0 0 24 24">
+        <path d="m10 13 4-4m-5 1-3 3a4 4 0 0 0 6 6l3-3m0-2 3-3a4 4 0 0 0-6-6L9 8" />
+      </symbol>
+      <symbol id="history" viewBox="0 0 24 24">
+        <path d="M3 10a9 9 0 1 1 2 8M3 4v6h6m3-3v6l4 2" />
+      </symbol>
+      <symbol id="replay-icon" viewBox="0 0 24 24">
+        <path d="M20 9V4l-4 4M4 15v5l4-4M20 9A9 9 0 0 0 4 8m0 7a9 9 0 0 0 16 1" />
+      </symbol>
+      <symbol id="calendar" viewBox="0 0 24 24">
+        <rect x="3" y="5" width="18" height="16" rx="3" />
+        <path d="M7 3v4m10-4v4M3 10h18M8 14h2m4 0h2m-8 3h2" />
+      </symbol>
+      <symbol id="lock" viewBox="0 0 24 24">
+        <rect x="5" y="10" width="14" height="11" rx="2" />
+        <path d="M8 10V7a4 4 0 1 1 8 0v3m-4 4v3" />
+      </symbol>
+      <symbol id="team-slack" viewBox="0 0 24 24">
+        <g stroke="none">
+          <g fill="#36c5f0">
+            <rect x="1" y="6.8" width="10.5" height="4.7" rx="2.35" />
+            <path d="M11.5 5.7H9.1a2.35 2.35 0 1 1 2.4-2.35Z" />
+          </g>
+          <g fill="#2eb67d">
+            <rect x="12.5" y="1" width="4.7" height="10.5" rx="2.35" />
+            <path d="M18.3 11.5V9.1a2.35 2.35 0 1 1 2.35 2.4Z" />
+          </g>
+          <g fill="#ecb22e">
+            <rect x="12.5" y="12.5" width="10.5" height="4.7" rx="2.35" />
+            <path d="M12.5 18.3h2.4a2.35 2.35 0 1 1-2.4 2.35Z" />
+          </g>
+          <g fill="#e01e5a">
+            <rect x="6.8" y="12.5" width="4.7" height="10.5" rx="2.35" />
+            <path d="M5.7 12.5v2.4a2.35 2.35 0 1 1-2.35-2.4Z" />
+          </g>
+        </g>
+      </symbol>
+      <symbol id="team-github" viewBox="0 0 24 24">
+        <path
+          stroke="none"
+          fill="currentColor"
+          d="M12 1a11 11 0 0 0-3.5 21.4c.5.2.7-.2.7-.5v-2c-2.7.5-3.4-1-3.4-1-.4-1.1-1.1-1.4-1.1-1.4-.9-.6.1-.6.1-.6 1 0 1.6 1 1.6 1 1 1.5 2.3 1 2.9.7.1-.6.3-1.1.7-1.4-3.1-.4-5.4-1.5-5.4-5.6 0-1.2.4-2.2 1.2-3-.1-.3-.5-1.6.1-3.1 0 0 1.2-.3 3.4 1a12 12 0 0 1 5.6 0c2.2-1.3 3.4-1 3.4-1 .6 1.5.2 2.8.1 3.1.8.8 1.2 1.8 1.2 3 0 4.1-2.5 5.2-5.5 5.6.6.5.8 1.3.8 2.3v2.4q0 .8.8.5A11 11 0 0 0 12 1Z"
+        />
+      </symbol>
+      <symbol id="team-telegram" viewBox="0 0 24 24">
+        <circle fill="#238dce" stroke="none" cx="12" cy="12" r="11" />
+        <path
+          fill="#fff"
+          stroke="none"
+          d="M5 11.4 18 6q1-.3.8.8l-2 10.6q-.2 1-1.3.5l-5-3.6q-.4-.4.3-1l5-4.6-7 4.3-3.8-1q-.6-.3 0-.6Z"
+        />
+      </symbol>
+      <symbol id="shield" viewBox="0 0 24 24">
+        <path d="M12 2 20 5v6q0 7-8 11-8-4-8-11V5l8-3ZM8.5 12l2.5 2.5 5-5" />
+      </symbol>
+      <symbol id="terminal" viewBox="0 0 24 24">
+        <rect x="2" y="4" width="20" height="16" rx="3" />
+        <path d="m6 9 3 3-3 3m6 0h5" />
+      </symbol>
+      <symbol id="reply" viewBox="0 0 24 24">
+        <path d="m10 5-7 6 7 6v-4c6 0 9 2 11 6C21 12 18 8 10 8V5Z" />
+      </symbol>
+      <symbol id="thread" viewBox="0 0 24 24">
+        <path d="M20 11V6a3 3 0 0 0-3-3H6a3 3 0 0 0-3 3v15l5-4h4m5-4v8m-4-4h8" />
+      </symbol>
+      <symbol id="branch" viewBox="0 0 24 24">
+        <circle cx="6" cy="5" r="3" />
+        <circle cx="6" cy="19" r="3" />
+        <circle cx="18" cy="5" r="3" />
+        <path d="M6 8v8m0 0c0-6 12-1 12-8" />
+      </symbol>
+      <symbol id="chevron" viewBox="0 0 24 24"><path d="m5 9 7 7 7-7" /></symbol>
+      <symbol id="next" viewBox="0 0 24 24"><path d="M4 12h16m-6-6 6 6-6 6" /></symbol>
+      <symbol id="slack" viewBox="0 0 24 24">
+        <path d="M10 3 6 21M18 3l-4 18M4 8h17M3 16h17" />
+      </symbol>
+      <symbol id="issue" viewBox="0 0 24 24">
+        <circle cx="12" cy="12" r="9" />
+        <circle cx="12" cy="12" r="2" fill="currentColor" />
+      </symbol>
+      <symbol id="people" viewBox="0 0 24 24">
+        <circle cx="8" cy="8" r="3.5" />
+        <path d="M2 20v-2q0-4 6-4t6 4v2M15 5q6 3 0 6m2 3q5 0 5 5v1" />
+      </symbol>
+      <symbol id="plane" viewBox="0 0 24 24">
+        <path d="M2 10 22 2l-5 20-5-8-10-4ZM12 14 22 2" />
+      </symbol>
+      <symbol id="runtime" viewBox="0 0 24 24">
+        <rect x="5" y="5" width="14" height="14" rx="3" />
+        <rect x="9" y="9" width="6" height="6" rx="1" />
+        <path d="M9 2v3m6-3v3M9 19v3m6-3v3M2 9h3m-3 6h3m14-6h3m-3 6h3" />
+      </symbol>
+      <symbol id="layers" viewBox="0 0 24 24">
+        <path d="m2 7 10-5 10 5-10 5L2 7Zm0 5 10 5 10-5M2 17l10 5 10-5" />
+      </symbol>
+      <symbol id="inbox" viewBox="0 0 24 24">
+        <path d="m3 12 4-8h10l4 8v8H3v-8Zm0 0h5l1 3h6l1-3h5" />
+      </symbol>
+      <symbol id="tasks" viewBox="0 0 24 24">
+        <path d="m2 6 2 2 4-4m-6 9 2 2 4-4m-6 9 2 2 4-4M12 6h10m-10 7h10m-10 7h10" />
+      </symbol>
+      <symbol id="clock" viewBox="0 0 24 24">
+        <circle cx="12" cy="12" r="9" />
+        <path d="M12 7v5l4 2" />
+      </symbol>
+    </svg>
+    <main aria-label="Piteser architecture">
+      <nav aria-label="Diagram views">
+        <div class="choices">
+          <button aria-pressed="true" aria-controls="work">
+            <svg aria-hidden="true"><use href="#inbox" /></svg>Work
+          </button>
+          <button aria-pressed="false" aria-controls="automations">
+            <svg aria-hidden="true"><use href="#branch" /></svg>Automations
+          </button>
+        </div>
+        <div class="name">
+          <svg aria-hidden="true"><use href="#layers" /></svg>Piteser
+        </div>
+      </nav>
+
+      <section id="work" aria-label="Work">
+        <p class="simulation">
+          <svg aria-hidden="true"><use href="#shield" /></svg>Simulation only · Inspect results and
+          exceptions. No live actions.
+        </p>
+        <div class="work-head">
+          <strong id="total"></strong>
+          <label class="filter"
+            ><input id="filter" type="checkbox" /> Needs you <span id="count"></span
+          ></label>
+        </div>
+        <div role="status" id="notice"></div>
+        <div class="work-list" id="items"></div>
+        <button id="reset" hidden>Show all work</button>
+      </section>
+
+      <template id="entry">
+        <article class="entry">
+          <button class="summary" aria-expanded="false">
+            <span class="symbol"
+              ><svg aria-hidden="true"><use /></svg
+            ></span>
+            <span><strong class="title"></strong><small class="source"></small></span>
+            <span class="status"></span>
+            <svg class="chevron" aria-hidden="true"><use href="#chevron" /></svg>
+          </button>
+          <div class="body" hidden>
+            <div class="request"></div>
+            <p class="link-note"></p>
+            <div class="links" role="group" aria-label="Source links and destinations"></div>
+            <div class="action-list" aria-label="Agent actions"></div>
+            <div class="entry-foot">
+              <small class="scope"></small><button class="rule"></button>
+            </div>
+            <details class="activity">
+              <summary>
+                <svg aria-hidden="true"><use href="#history" /></svg> Evidence and run history
+              </summary>
+              <ol></ol>
+            </details>
+          </div>
+        </article>
+      </template>
+      <template id="proposal">
+        <details class="action">
+          <summary>
+            <span class="action-icon"
+              ><svg aria-hidden="true"><use /></svg
+            ></span>
+            <span><strong class="verb"></strong><small class="target"></small></span>
+            <span class="status"></span>
+            <svg class="chevron" aria-hidden="true"><use href="#chevron" /></svg>
+          </summary>
+          <div class="surface">
+            <dl></dl>
+            <div class="payload">
+              <strong></strong>
+              <p></p>
+            </div>
+            <p class="receipt" role="status"></p>
+            <div class="review-actions"></div>
+            <div class="simulate"></div>
+          </div>
+        </details>
+      </template>
+      <section id="automations" hidden aria-label="Automations">
+        <div class="router-flow">
+          <div class="coordinator-heading">
+            <h2>How Piteser sorts work</h2>
+            <small>Simulation · Scripted examples</small>
+          </div>
+          <div class="mode">
+            <label for="mode">New runs</label>
+            <select id="mode" class="rule-picker" aria-describedby="mode-note">
+              <option value="Autonomous" selected>Autonomous</option>
+              <option value="Review">Review</option>
+            </select>
+            <small id="mode-note" aria-live="polite"></small>
+            <button id="try-mode">Try Slack reply →</button>
+          </div>
+          <div class="case-head">
+            <div class="source-picker" role="group" aria-label="Example source"></div>
+            <select class="rule-picker" id="scenario" aria-label="Incoming event example"></select>
+          </div>
+          <div id="incoming" aria-live="polite"></div>
+          <div class="stem"><i></i></div>
+          <div class="node router">
+            <div class="row">
+              <svg aria-hidden="true"><use href="#agent" /></svg><strong>Piteser coordinator</strong
+              ><small id="intent-count"></small>
+            </div>
+            <small id="routing-basis"></small>
+            <div class="evidence" hidden>
+              <label for="evidence"
+                ><svg aria-hidden="true"><use href="#search" /></svg>What do we know about the
+                delay?</label
+              >
+              <select class="rule-picker" id="evidence">
+                <option value="missing">Cause unknown</option>
+                <option value="running">Engineer already checking</option>
+                <option value="verified">Schedule change verified</option>
+                <option value="unavailable">No eligible engineer</option>
+              </select>
+            </div>
+          </div>
+          <div id="route-connector" class="fork"><i></i></div>
+          <div id="plans" class="plans" aria-live="polite"></div>
+          <p class="policy">
+            <svg aria-hidden="true"><use href="#shield" /></svg
+            ><span
+              ><strong>Only the intended audience</strong> · Linking a conversation adds context. It
+              never adds recipients. Missing access blocks the action in either mode.</span
+            >
+          </p>
+        </div>
+        <template id="plan">
+          <article class="node plan">
+            <div class="plan-head"></div>
+            <h3></h3>
+            <p class="because"></p>
+            <hr />
+            <strong class="next"></strong>
+            <small class="brief"></small>
+            <div class="plan-footer"></div>
+          </article>
+        </template>
+        <details id="workflows">
+          <summary>
+            <svg aria-hidden="true"><use href="#replay-icon" /></svg> Inspect workflow rules and
+            replay events
+          </summary>
+          <div class="intro">
+            <label
+              >Workflow
+              <select id="workflow" class="rule-picker">
+                <option value="incident">Report investigation</option>
+                <option value="weekly">Weekly brief</option>
+              </select></label
+            ><small>Proposed design · Simulation only</small>
+          </div>
+          <div class="inputs" role="group" aria-label="Simulated source">
+            <button class="node trigger" data-source="slack">
+              <span class="row"
+                ><svg><use href="#slack" /></svg><strong>Slack</strong></span
+              ><small>Thread</small>
+            </button>
+            <button class="node trigger" data-source="github">
+              <span class="row"
+                ><svg><use href="#issue" /></svg><strong>GitHub</strong></span
+              ><small>Issue</small>
+            </button>
+            <button class="node trigger" data-source="group">
+              <span class="row"
+                ><svg><use href="#people" /></svg><strong>Telegram</strong></span
+              ><small>Group</small>
+            </button>
+            <button class="node trigger" data-source="telegram">
+              <span class="row"
+                ><svg><use href="#plane" /></svg><strong>Telegram</strong></span
+              ><small>Owner DM</small>
+            </button>
+            <button class="node trigger" data-source="timer">
+              <span class="row"
+                ><svg><use href="#clock" /></svg><strong>Timer</strong></span
+              ><small>Monday</small>
+            </button>
+          </div>
+          <div class="fan"><i></i><span>Match the source</span></div>
+          <div class="node intake" aria-live="polite">
+            <svg><use href="#runtime" /></svg>
+            <div><strong id="match-label"></strong><small id="match-detail"></small></div>
+          </div>
+          <div class="stem"><i></i></div>
+          <div aria-live="polite">
+            <article class="node runner">
+              <header>
+                <svg><use href="#layers" /></svg><strong>Work item</strong><code data-work></code
+                ><small id="workflow-name"></small>
+              </header>
+              <h2 id="objective"></h2>
+              <div id="input"></div>
+              <div class="steps">
+                <div class="step">
+                  <strong>Collect</strong><small>Engineer finds changes</small>
+                </div>
+                <svg><use href="#next" /></svg>
+                <div class="step">
+                  <strong>Write</strong><small>Piteser drafts the brief</small>
+                </div>
+                <svg><use href="#next" /></svg>
+                <div class="step">
+                  <strong>Verify</strong><small>Reviewer checks sources</small>
+                </div>
+              </div>
+            </article>
+            <div class="action-rule">
+              <svg aria-hidden="true"><use href="#shield" /></svg
+              ><span
+                ><strong id="run-mode"></strong> · Match the sender, destination and evidence before
+                acting. Replays keep the original result.</span
+              >
+            </div>
+            <div class="fork"></div>
+            <div class="outcomes">
+              <div class="node">
+                <div class="row">
+                  <svg><use href="#tasks" /></svg><strong>Results</strong>
+                </div>
+                <small id="automatic"></small>
+              </div>
+              <div class="node">
+                <div class="row">
+                  <svg><use href="#inbox" /></svg><strong id="outcome-label">Next step</strong>
+                </div>
+                <small id="manual"></small>
+              </div>
+            </div>
+          </div>
+          <div class="demo-actions">
+            <button id="inspect">Open <span data-work></span> →</button>
+            <button id="follow">Add follow-up</button><button id="replay">Replay event</button>
+            <button id="another">Next Monday</button>
+            <small role="status" id="replay-note"></small>
+          </div>
+        </details>
+      </section>
+    </main>
+    <script>
+      // Only local fixtures. No network requests, credentials or real side effects.
+      const byId = (id) => document.getElementById(id)
+      const text = (id, value) => {
+        byId(id).textContent = value
+      }
+      const clone = (id) => byId(id).content.firstElementChild.cloneNode(true)
+      const itemList = byId('items')
+      const filter = byId('filter')
+      const nav = document.querySelectorAll('nav button')
+      const triggers = document.querySelectorAll('.trigger')
+      const workflow = byId('workflow')
+      const mode = byId('mode')
+      // Every source retains its own identity, context and delivery rules.
+      const sources = {
+        slack: {
+          name: 'Slack',
+          icon: 'slack',
+          tone: 'blue',
+          target: '#reports',
+          who: 'Teammate',
+          caption: 'Slack thread',
+          scope: 'Use the thread as context. A new goal can start separate work.',
+          route: 'Review reply',
+          match:
+            'Use the workspace, channel and parent message to find candidates. Check the requested outcome before continuing. A thread reply stays in that thread.',
+          follow: 'Add thread reply',
+          another: 'New Slack thread',
+          update: 'Sam added a reply in the original #reports thread.',
+        },
+        github: {
+          name: 'GitHub',
+          icon: 'issue',
+          tone: 'violet',
+          target: 'demo/reports',
+          who: 'Issue author',
+          caption: 'GitHub issue',
+          scope: 'Comments and reopen events stay with this issue.',
+          route: 'Review comment',
+          match:
+            'Use the repository and stable issue ID. Check that the event is for an issue, excluding pull requests. New comments update the issue context. Closing or reopening it needs its own decision.',
+          follow: 'Add issue comment',
+          another: 'New issue',
+          update: 'A maintainer commented on the same issue. Its state stays open.',
+        },
+        group: {
+          name: 'Telegram',
+          icon: 'people',
+          tone: 'teal',
+          target: 'Ops group',
+          who: 'Group member',
+          caption: 'Telegram group',
+          scope: 'Follow direct replies. Other requests in this topic stay separate.',
+          route: 'Review reply',
+          match:
+            'In an allowed group, match a known reply chain or authorized work reference. Preserve the topic when present. A new addressed request starts separate work. Ignore unrelated chatter. Never inherit owner DM permissions.',
+          follow: 'Reply to request',
+          another: 'Unrelated mention',
+          update: 'A member replied to the tracked request in the Reports topic.',
+        },
+        telegram: {
+          name: 'Telegram',
+          icon: 'plane',
+          tone: 'teal',
+          target: 'Owner DM',
+          who: 'Owner',
+          match:
+            'Match the paired owner and private bot chat. Each new request starts its own work. Only an explicit link can bring another conversation into this item.',
+          another: 'New owner request',
+        },
+        timer: {
+          name: 'Timer',
+          icon: 'clock',
+          tone: 'violet',
+          target: 'Private workspace',
+          who: 'Schedule',
+          match:
+            'Match the workflow and scheduled time. A retry returns the same item. Next Monday creates a new one with no implicit recipient.',
+          another: 'Next Monday',
+        },
+      }
+      const definitions = {
+        incident: {
+          name: 'Report investigation',
+          title: 'Investigate the delayed weekly report',
+          inputs: {
+            slack: '“The weekly report hasn’t arrived. Any update?”',
+            github: '“Investigate the late weekly report. Please document the findings here.”',
+            group: '“@piteser Can you check whether the weekly report is delayed?”',
+            telegram: '“Check the delay and DM me the findings.”',
+            timer: 'Check for a missing weekly report on Monday at 09:00 Bangkok time.',
+          },
+          steps: [
+            ['Inspect', 'Find the missing report'],
+            ['Plan', 'Choose next actions'],
+            ['Act', 'Verify results and record receipts'],
+          ],
+        },
+        weekly: {
+          name: 'Weekly brief',
+          title: 'CashMine weekly brief',
+          inputs: {
+            slack: '“Can you share this week’s changes in the thread?”',
+            github: '“Please add the weekly changelog to this issue.”',
+            group: '“@piteser Please share the weekly brief in this topic.”',
+            telegram: '“Send me the weekly brief.”',
+            timer: 'Prepare the weekly brief every Monday at 09:00 Bangkok time.',
+          },
+          steps: [
+            ['Collect', 'Engineer finds changes'],
+            ['Write', 'Piteser drafts the brief'],
+            ['Verify', 'Reviewer checks sources'],
+          ],
+        },
+      }
+      function element(tag, cls = '', content = '') {
+        const node = document.createElement(tag)
+        if (cls) node.className = cls
+        if (content) node.textContent = content
+        return node
+      }
+      function icon(name) {
+        const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
+        const use = document.createElementNS(svg.namespaceURI, 'use')
+        svg.setAttribute('aria-hidden', 'true')
+        use.setAttribute('href', '#' + name)
+        svg.append(use)
+        return svg
+      }
+      const sourceVisuals = {
+        slack: { icon: 'team-slack', name: 'Slack', tone: 'violet', author: 'Sam' },
+        github: { icon: 'team-github', name: 'GitHub', tone: 'teal', author: 'alex' },
+        group: { icon: 'team-telegram', name: 'Telegram group', tone: 'blue', author: 'Mina' },
+        telegram: { icon: 'team-telegram', name: 'Telegram DM', tone: 'blue', author: 'Owner' },
+        timer: { icon: 'calendar', name: 'Timer', tone: 'gold', author: 'Scheduler' },
+      }
+      // A single source renderer for the original event, work item and linked replies.
+      function sourceCard(source, ref, body, sample) {
+        const profile = sourceVisuals[source]
+        const card = element('article', 'original')
+        card.dataset.platform = source
+        card.style.setProperty('--platform', 'var(--' + profile.tone + ')')
+        card.setAttribute('aria-label', profile.name + ' · Example input')
+        const top = element('header', 'original-top')
+        const identity = element('span', 'platform')
+        identity.append(icon(profile.icon), profile.name)
+        const area = element('span', 'place')
+        const isReply = source === 'slack' && sample && !sample.replay
+        const telegram = source === 'group' || source === 'telegram'
+        const message = body.replace(/^“|”$/g, '')
+        const issueNumber = ref?.stamp.replace('Issue ', '')
+        let location, audience, badge
+        switch (source) {
+          case 'slack':
+            location = 'CashMine  /  #reports'
+            badge = isReply ? 'Thread reply' : 'Thread starter'
+            audience = 'Channel members'
+            break
+          case 'github':
+            location = 'demo / reports  ' + issueNumber
+            badge = 'Open'
+            audience = 'Private repository'
+            break
+          case 'group':
+            location = 'Ops  /  Reports'
+            badge = 'Group'
+            audience = 'Group members'
+            break
+          case 'telegram':
+            location = 'Owner chat'
+            badge = 'Private'
+            audience = 'Paired owner only'
+            break
+          case 'timer':
+            location = ref?.where || 'Weekly brief'
+            badge = 'Scheduled'
+            audience = 'Private workspace'
+            break
+        }
+        area.textContent = location
+        const status = element('span', 'context-tag')
+        status.append(
+          icon(
+            {
+              github: 'issue',
+              group: 'people',
+              telegram: 'lock',
+              slack: isReply ? 'reply' : 'slack',
+              timer: 'clock',
+            }[source],
+          ),
+          badge,
+        )
+        top.append(identity, area, status)
+        const main = element('div', 'original-main')
+        function messageBlock(author, time, content, nested = false) {
+          const row = element('div', 'byline' + (nested ? ' nested' : ''))
+          const avatar = element('span', 'avatar', author[0].toUpperCase())
+          avatar.setAttribute('aria-hidden', 'true')
+          const column = element('div', 'original-column')
+          const line = element('div', 'original-author')
+          line.append(element('strong', '', author), element('span', '', time))
+          column.append(line)
+          const text = element('div', 'original-text')
+          const cut =
+            sample?.intents.length === 2 && content === message ? content.indexOf('Also,') : -1
+          if (cut > 0) {
+            text.append(
+              element('mark', 'first-goal', content.slice(0, cut).trim()),
+              ' ',
+              element('mark', 'second-goal', content.slice(cut)),
+            )
+          } else text.textContent = content
+          if (source === 'group' && sample?.anchor)
+            column.append(element('div', 'reply-preview', 'Mina  ·  ' + ref.body.slice(1, -1)))
+          column.append(text)
+          row.append(avatar, column)
+          return row
+        }
+        if (source === 'slack') {
+          if (isReply) {
+            main.append(
+              messageBlock('Sam', '9:03 AM', definitions.incident.inputs.slack.slice(1, -1)),
+            )
+            main.append(messageBlock('Maya', '9:12 AM', message, true))
+          } else main.append(messageBlock(profile.author, '9:03 AM', message))
+        } else if (source === 'github') {
+          main.append(
+            element(
+              'strong',
+              'issue-title',
+              ref.flow === 'incident' ? 'Weekly report missing' : 'Weekly changelog',
+            ),
+          )
+          main.append(
+            messageBlock(
+              profile.author,
+              sample ? 'commented at 9:15 AM' : 'opened this issue at 9:04 AM',
+              message,
+            ),
+          )
+        } else if (telegram) {
+          main.append(
+            messageBlock(
+              source === 'group' && sample?.anchor ? 'Nora' : profile.author,
+              source === 'group' ? (sample ? '09:16' : '09:06') : sample ? '09:18' : '09:07',
+              message,
+            ),
+          )
+        } else {
+          const calendar = element('div', 'date-tile')
+          const [day, month] = ref ? ref.stamp.split(' ') : ['4', 'Jan']
+          calendar.append(element('small', '', month), element('strong', '', day))
+          const slot = element('div', 'slot')
+          slot.append(
+            element('strong', '', 'Monday · 09:00 Bangkok'),
+            element('div', 'original-text', message),
+          )
+          main.append(calendar, slot)
+        }
+        const fields = element('details', 'origin-details')
+        const summary = element('summary')
+        summary.append(icon('code'), 'Source fields', icon('chevron'))
+        const data = element('dl')
+        const details = [
+          ['Audience', audience],
+          ['Context', sample?.where || ref?.where],
+          [
+            {
+              slack: 'Workspace / channel / parent',
+              github: 'Repository / issue ID',
+              group: 'Bot / chat / topic / request',
+              telegram: 'Bot / chat / message',
+              timer: 'Workflow / scheduled time',
+            }[source],
+            ref?.key ||
+              {
+                group: 'bot-4 / -10042001 / topic-7 / no reply target',
+                telegram: 'bot-4 / 42001 / 185',
+                timer: 'weekly / 2027-01-04T02:00:00.000Z',
+              }[source],
+          ],
+          ['Original text', message],
+        ]
+        for (const [key, value] of details)
+          data.append(element('dt', '', key), element('dd', '', value))
+        fields.append(summary, data)
+        card.append(top, main, fields)
+        return card
+      }
+      const brief =
+        'The reports page now has a date filter. We also fixed an issue that caused duplicate rows in CSV exports.'
+      function proposals(item) {
+        const incident = item.flow === 'incident'
+        const slack = {
+          source: 'slack',
+          kind: 'reply',
+          tone: 'blue',
+          verb: 'Reply in a Slack thread',
+          target: item.links.slack?.where,
+          agent: 'Piteser',
+          identity: 'Piteser bot · CashMine workspace',
+          fields: [
+            ['Thread', item.links.slack?.key],
+            ['Audience', '#reports members · Existing thread only, no channel broadcast'],
+          ],
+          why: 'Answer the request in the original #reports thread.',
+          label: 'Exact Slack reply',
+          payload: incident
+            ? 'The weekly report is late. I’ll share an update here once we’ve verified the cause.'
+            : brief,
+          approve: 'Approve reply',
+          success: 'Reply sent',
+          receipt: 'Slack confirmed a reply under the original message in #reports.',
+        }
+        const telegram = {
+          source: 'telegram',
+          kind: 'plane',
+          tone: 'blue',
+          verb: 'Reply in a Telegram DM',
+          target: 'Owner · Private bot chat · ' + item.stamp,
+          agent: 'Piteser',
+          identity: '@piteser_demo_bot · Bot account',
+          fields: [['Audience', 'Owner only · Private chat 42001']],
+          why: 'Respond to the owner in the originating chat.',
+          label: 'Exact Telegram reply',
+          payload: incident
+            ? 'The report is overdue. The scheduled run has no completion record. I’m still checking the cause.'
+            : brief,
+          approve: 'Approve reply',
+          success: 'Reply sent',
+          receipt: 'Telegram confirmed the bot reply in the owner chat.',
+        }
+        const issue = {
+          source: 'github',
+          kind: 'issue',
+          tone: 'violet',
+          verb: 'Comment on a GitHub issue',
+          target: item.links.github?.where,
+          agent: 'Piteser',
+          identity: 'Piteser GitHub App · demo organization',
+          fields: [
+            ['Audience', 'Readers of demo/reports · Private repository'],
+            ['State', 'Open · This comment leaves labels, assignees and issue state unchanged.'],
+          ],
+          why: 'Record a durable update for the people tracking this issue.',
+          label: 'Exact issue comment',
+          payload: incident
+            ? 'I’m reviewing the report schedule and retry logic. The cause is still unverified. I’ll add the findings here.'
+            : brief,
+          approve: 'Approve comment',
+          success: 'Comment added',
+          receipt:
+            'GitHub confirmed the comment on ' +
+            item.links.github?.where +
+            '. The issue remains open.',
+        }
+        const group = {
+          source: 'group',
+          kind: 'people',
+          tone: 'teal',
+          verb: 'Reply in a Telegram group',
+          target: item.links.group?.where,
+          agent: 'Piteser',
+          identity: '@piteser_demo_bot · Group bot',
+          fields: [
+            ['Audience', 'Ops group members · Reports topic'],
+            [
+              'Placement',
+              'Reply to the selected message only. Stop if the message or topic is unavailable.',
+            ],
+          ],
+          why: 'Answer the group member. The private owner chat has separate permissions.',
+          label: 'Exact group reply',
+          payload: incident
+            ? 'I’m checking the report schedule. I’ll reply in this topic when I have an update.'
+            : brief,
+          approve: 'Approve group reply',
+          success: 'Group reply sent',
+          receipt: 'Telegram confirmed a reply to ' + item.links.group?.where + '.',
+        }
+        if (item.trigger === 'timer') {
+          return [
+            {
+              kind: 'layers',
+              privateSave: true,
+              tone: 'teal',
+              verb: incident ? 'Save the check result' : 'Save a private brief',
+              target: 'CashMine · Private workspace',
+              agent: 'Piteser',
+              identity: 'Piteser · Workspace service',
+              why: 'The schedule has no delivery destination.',
+              fields: [['Audience', 'Paired owner only']],
+              label: incident ? 'Check result' : 'Report',
+              payload: incident ? 'No completed report at 09:00 Bangkok. Cause unknown.' : brief,
+              success: 'Saved',
+              receipt: 'Saved to the private workspace. No message was sent.',
+            },
+          ]
+        }
+        const post = {
+          kind: 'thread',
+          tone: 'violet',
+          verb: 'Start a new Slack thread',
+          target: 'CashMine · #ops · New channel post',
+          agent: 'Piteser',
+          identity: 'Piteser bot · CashMine workspace',
+          fields: [
+            ['Audience', 'All #ops members'],
+            ['Placement', 'New top-level post, visible in the channel feed'],
+          ],
+          condition:
+            'Wait for a fresh check at 10:00 Bangkok. Post only if the report is still missing.',
+          why: 'The owner requested a conditional escalation to #ops.',
+          label: 'Exact opening post',
+          payload:
+            'Has anyone seen a delay in the weekly report job? Please share the last successful run time here.',
+          approve: 'Approve new post',
+          success: 'Thread started',
+          receipt: 'Slack confirmed a new top-level post in #ops.',
+        }
+        // Only the explicit delivery plan creates messages. Linked context never adds recipients.
+        const messages = { slack, github: issue, group, telegram, ops: post }
+        return item.destinations.map((destination) => messages[destination])
+      }
+
+      // A delivery is unique. A conversation can produce many deliveries.
+      const work = new Map(),
+        routes = new Map(),
+        deliveries = new Map(),
+        occurrence = new Map()
+      let active, example, exampleSource
+      function reference(flow, source, n) {
+        const number = 2 * n - Number(flow === 'weekly')
+        let key, where, stamp
+        if (source === 'slack') {
+          stamp = 'Thread ' + number
+          key = 'T01 / C01 / ' + (1798400000 + number) + '.000001'
+          where =
+            '#reports · ' +
+            (flow === 'incident' ? 'Weekly report missing' : 'Weekly changes') +
+            ' · ' +
+            stamp
+        } else if (source === 'github') {
+          stamp = 'Issue #' + (126 + number)
+          key = 'repo-42 / issue-id-' + (8300 + number)
+          where = 'demo/reports #' + (126 + number) + ' · Open'
+        } else if (source === 'group') {
+          stamp = 'Message ' + (479 + number)
+          key = 'bot-4 / -10042001 / topic-7 / request-' + (479 + number)
+          where = 'Ops · Reports · ' + stamp
+        } else if (source === 'telegram') {
+          stamp = 'Message ' + (182 + number)
+          key = 'bot-4 / 42001 / ' + (182 + number)
+          where = 'Owner DM · ' + stamp
+        } else {
+          const at = new Date(Date.UTC(2026, 11, 28 + 7 * (n - 1), 2))
+          key = flow + ' / ' + at.toISOString()
+          stamp = at.toLocaleDateString('en-GB', {
+            timeZone: 'Asia/Bangkok',
+            day: 'numeric',
+            month: 'short',
+            year: 'numeric',
+          })
+          where = stamp + ' · 09:00 Bangkok'
+        }
+        return {
+          source,
+          flow,
+          n,
+          key,
+          where,
+          stamp,
+          body: definitions[flow].inputs[source],
+          route: source + '/' + key,
+          updates: 0,
+        }
+      }
+      // Paths in the work explorer identify the initial message, not later intents.
+      const currentReport = 'CashMine / weekly report / 2026-12-28'
+      function link(item, ref) {
+        item.links[ref.source] = ref
+        if (!routes.has(ref.route)) routes.set(ref.route, new Set())
+        routes.get(ref.route).add(item)
+        deliveries.set(ref.route + '/initial', item)
+        occurrence.set(item.flow + '/' + ref.source, ref.n)
+      }
+      function accept(
+        flow,
+        trigger,
+        n,
+        {
+          linked = {},
+          ownerRequest,
+          destinations = trigger === 'timer' ? [] : [trigger],
+          uncertain = false,
+        } = {},
+      ) {
+        const ref = reference(flow, trigger, n)
+        const delivery = ref.route + '/initial'
+        if (deliveries.has(delivery)) return deliveries.get(delivery)
+        const item = {
+          id: 'W-' + (42 + work.size),
+          flow,
+          trigger,
+          mode: mode.value,
+          destinations,
+          stamp: ref.stamp,
+          outcome: flow === 'incident' ? 'explain-delay' : 'prepare-brief',
+          subject: n === 1 ? currentReport : 'CashMine / weekly report / occurrence ' + n,
+          open: 0,
+          log: [],
+          links: {},
+        }
+        if (ownerRequest) ref.body = ownerRequest
+        link(item, ref)
+        for (const [source, body] of Object.entries(linked))
+          link(item, { ...reference(flow, source, 1), body })
+        item.actions = proposals(item).map((intent, index) => {
+          const state = intent.condition ? 'waiting' : eligibleState(item, intent)
+          const action = {
+            intent,
+            id: item.id + '-A' + (index + 1),
+            state: uncertain && state === 'done' ? 'uncertain' : state,
+          }
+          item.log.push(action.id + ' · ' + outcomeNote(action))
+          return action
+        })
+        work.set(item.id, item)
+        return item
+      }
+      function latest(flow, trigger) {
+        return accept(flow, trigger, occurrence.get(flow + '/' + trigger) || 1)
+      }
+      function receiveUpdate(ref, sequence) {
+        const delivery = ref.route + '/update-' + sequence
+        if (deliveries.has(delivery)) return deliveries.get(delivery)
+        // These example updates are direct replies to one tracked message.
+        const item = deliveries.get(ref.route + '/initial')
+        ref.updates = sequence
+        item.log.push(
+          sources[ref.source].update + ' Update ' + sequence + ' · Context only. No new action.',
+        )
+        deliveries.set(delivery, item)
+        return item
+      }
+      // Review is opt-in for outbound messages. Private checks and saves run in either mode.
+      function eligibleState(item, intent) {
+        return item.mode === 'Review' && !intent.privateSave ? 'pending' : 'done'
+      }
+      function outcomeNote({ state, intent }) {
+        return {
+          waiting: intent.condition,
+          uncertain:
+            'Slack did not confirm delivery. Checking the original thread in the background. No automatic resend.',
+          skipped: 'Report arrived by 10:00. No escalation was needed.',
+          pending: 'Review mode · Confirm this message and destination once.',
+          approved: 'Approved once. Waiting to start.',
+          running: 'Running. Waiting for confirmation.',
+          denied: 'Declined. No attempt was made.',
+          done: intent.receipt,
+        }[state]
+      }
+      const pending = (item) => item.actions.filter((a) => a.state === 'pending').length
+      const hasState = (item, state) => item.actions.some((a) => a.state === state)
+      const exception = (item) => pending(item) > 0
+      function label(item) {
+        const n = pending(item)
+        if (n) return n + ' to review'
+        if (hasState(item, 'uncertain')) return 'Checking delivery'
+        if (hasState(item, 'running') || hasState(item, 'approved')) return 'In progress'
+        if (hasState(item, 'waiting')) return 'Awaiting 10:00 check'
+        if (hasState(item, 'denied')) return hasState(item, 'done') ? 'Partly sent' : 'Declined'
+        return item.actions.length === 1 ? item.actions[0].intent.success : 'Updates sent'
+      }
+      function show(view) {
+        for (const button of nav) {
+          const id = button.getAttribute('aria-controls')
+          button.setAttribute('aria-pressed', String(id === view))
+          byId(id).hidden = id !== view
+        }
+      }
+      function change(item, action, state, note) {
+        action.state = state
+        item.log.push(action.id + ' · ' + note)
+        if (example === item) selectExample(item, exampleSource)
+        const focused = document.activeElement
+        const key = focused.closest('[data-focus]')?.dataset.focus
+        drawWork()
+        if (key) byId(key)?.focus({ preventScroll: true })
+        if (!byId('work').hidden) text('notice', action.id + ' · ' + note)
+      }
+      function approve(item, action) {
+        if (action.state !== 'pending') return
+        const intent = action.intent
+        change(item, action, 'approved', 'Approved once. Execution has not started.')
+        // Two short local transitions make approval and confirmation separately observable.
+        setTimeout(() => {
+          if (action.state !== 'approved') return
+          change(item, action, 'running', 'Attempt started. Waiting for confirmation.')
+          setTimeout(() => {
+            if (action.state === 'running') change(item, action, 'done', intent.receipt)
+          }, 1250)
+        }, 850)
+      }
+      function actionRow(item, action, index) {
+        const row = clone('proposal')
+        const find = (sel) => row.querySelector(sel)
+        const { id, state, intent } = action
+        row.style.setProperty('--tone', 'var(--' + intent.tone + ')')
+        row.name = 'group-' + item.id
+        row.open = item.open === index
+        row.ontoggle = () => {
+          if (!row.isConnected) return
+          if (row.open) item.open = index
+          else if (item.open === index) item.open = -1
+        }
+        const focusId = 'summary-' + id
+        find('summary').id = focusId
+        row.dataset.focus = focusId
+        find('.action-icon use').setAttribute('href', '#' + intent.kind)
+        find('.verb').textContent = intent.verb
+        find('.target').textContent = intent.target
+        if (intent.source && intent.source !== item.trigger) {
+          find('.surface').prepend(
+            sourceCard(intent.source, item.links[intent.source], item.links[intent.source].body),
+          )
+        }
+        const statuses = {
+          waiting: 'Awaiting evidence',
+          uncertain: 'Checking delivery',
+          skipped: 'Skipped',
+          pending: 'Review',
+          approved: 'Approved',
+          running: 'Running',
+          done: intent.success,
+          denied: 'Declined',
+        }
+        find('.status').textContent = statuses[state]
+        const tone =
+          state === 'pending'
+            ? 'gold'
+            : state === 'denied' || state === 'skipped'
+              ? 'subtle'
+              : state === 'done'
+                ? 'teal'
+                : 'blue'
+        find('.status').style.setProperty('--tone', 'var(--' + tone + ')')
+        for (const [key, value] of [
+          ['Agent', intent.agent],
+          ['Acting as', intent.identity],
+          ...intent.fields,
+          ['Reason', intent.why],
+        ]) {
+          const dt = document.createElement('dt'),
+            dd = document.createElement('dd')
+          dt.textContent = key
+          dd.textContent = value
+          find('.surface > dl').append(dt, dd)
+        }
+        find('.payload strong').append(
+          icon(intent.kind === 'layers' ? 'tasks' : 'edit'),
+          intent.label,
+        )
+        find('.payload p').textContent = intent.payload
+        find('.receipt').textContent = id + ' · ' + outcomeNote(action)
+        const controls = find('.review-actions')
+        function button(title, callback) {
+          const button = document.createElement('button')
+          button.append(icon(title === 'Decline' ? 'dismiss' : 'check'), title)
+          button.onclick = () => {
+            item.open = index
+            callback()
+          }
+          controls.append(button)
+        }
+        if (state === 'pending') {
+          button(intent.approve, () => approve(item, action))
+          button('Decline', () => {
+            if (action.state === 'pending')
+              change(item, action, 'denied', 'Declined. No attempt was made.')
+          })
+        } else controls.hidden = true
+        function simulate(title, next, evidence) {
+          const button = element('button', '', title)
+          button.onclick = () => {
+            if (action.state !== state) return
+            item.open = index
+            change(item, action, next, evidence + ' ' + outcomeNote({ state: next, intent }))
+          }
+          find('.simulate').append(button)
+        }
+        if (state === 'uncertain') {
+          simulate('Simulate matching receipt', 'done', 'Original attempt matched.')
+        } else if (state === 'waiting') {
+          simulate(
+            '10:00 · Still missing',
+            eligibleState(item, intent),
+            '10:00 check · Still missing.',
+          )
+          simulate('10:00 · Arrived', 'skipped', '10:00 check · Found report.')
+        }
+        return row
+      }
+      function entry(item) {
+        const rule = sources[item.trigger]
+        const definition = definitions[item.flow]
+        const row = clone('entry')
+        const find = (sel) => row.querySelector(sel)
+        const summary = find('.summary'),
+          body = find('.body')
+        body.id = 'record-' + item.id
+        summary.id = 'work-' + item.id
+        summary.dataset.focus = summary.id
+        summary.setAttribute('aria-controls', body.id)
+        summary.setAttribute('aria-expanded', String(active === item))
+        body.hidden = active !== item
+        find('.symbol').style.setProperty('--tone', 'var(--' + rule.tone + ')')
+        find('.symbol use').setAttribute('href', '#' + sourceVisuals[item.trigger].icon)
+        find('.title').textContent = definition.title
+        find('.source').textContent = [item.id, rule.name, rule.target, item.stamp, item.mode].join(
+          ' · ',
+        )
+        find('.status').textContent = label(item)
+        find('.status').style.setProperty(
+          '--tone',
+          exception(item)
+            ? 'var(--gold)'
+            : hasState(item, 'waiting') || hasState(item, 'uncertain')
+              ? 'var(--blue)'
+              : 'var(--teal)',
+        )
+        find('.request').append(
+          sourceCard(item.trigger, item.links[item.trigger], item.links[item.trigger].body),
+        )
+        item.actions.forEach((action, index) =>
+          find('.action-list').append(actionRow(item, action, index)),
+        )
+        const links = Object.values(item.links).filter((ref) => sources[ref.source].caption)
+        const container = find('.links')
+        if (links.length) {
+          find('.link-note').textContent =
+            links.length > 1
+              ? 'The owner requested a Slack reply and a private DM. The other links are for context.'
+              : 'Source and reply destination'
+          container.classList.toggle('single', links.length === 1)
+          const rows = [...find('.action-list').children]
+          const sync = () => {
+            for (const button of container.children)
+              button.setAttribute(
+                'aria-pressed',
+                String(row.querySelector('#' + button.getAttribute('aria-controls')).open),
+              )
+          }
+          for (const ref of links) {
+            const source = sources[ref.source]
+            const index = item.actions.findIndex((a) => a.intent.source === ref.source)
+            const action = item.actions[index]
+            const key = action ? index : ref.source
+            const detail = action ? rows[index] : element('details', 'source-only')
+            if (!action) {
+              detail.name = 'group-' + item.id
+              detail.open = item.open === key
+              detail.append(
+                element('summary', '', source.caption + ' · Context only · No message planned'),
+                sourceCard(ref.source, ref, ref.body),
+              )
+              detail.ontoggle = () => {
+                if (!detail.isConnected) return
+                if (detail.open) item.open = key
+                else if (item.open === key) item.open = -1
+              }
+              find('.action-list').prepend(detail)
+            }
+            if (links.length > 1) detail.classList.add('linked')
+            detail.id = 'source-' + item.id + '-' + ref.source
+            const button = element('button', 'link-card')
+            button.setAttribute('aria-controls', detail.id)
+            button.style.setProperty('--tone', 'var(--' + source.tone + ')')
+            const heading = element('span', 'row')
+            heading.append(icon(sourceVisuals[ref.source].icon), source.caption)
+            button.append(heading)
+            const status = !action
+              ? 'Context only'
+              : action.state === 'pending'
+                ? source.route
+                : detail.querySelector('.status').textContent
+            button.append(
+              element('small', 'link-where where', ref.where),
+              element('small', 'link-scope', source.scope),
+              element('small', 'link-route route', status + ' ↓'),
+            )
+            button.onclick = () => {
+              item.open = key
+              detail.open = true
+              sync()
+              detail.querySelector('summary').focus({ preventScroll: true })
+              detail.scrollIntoView({ block: 'nearest' })
+            }
+            detail.addEventListener('toggle', sync)
+            container.append(button)
+          }
+          sync()
+        }
+        find('.scope').textContent =
+          item.mode +
+          ' · ' +
+          item.actions.filter((action) => action.state === 'done').length +
+          ' confirmed'
+        const activity = find('.activity')
+        activity.open = !!item.historyOpen
+        activity.ontoggle = () => {
+          if (activity.isConnected) item.historyOpen = activity.open
+        }
+        find('.activity summary').id = 'history-' + item.id
+        find('.activity summary').dataset.focus = 'history-' + item.id
+        const events = [
+          item.id +
+            ' · ' +
+            rule.name +
+            ' triggered ' +
+            definition.name +
+            ' v1 · ' +
+            item.mode +
+            '.',
+          'Coordinator · ' +
+            item.subject +
+            ' · ' +
+            definition.title +
+            '. A source link can suggest a match. A separate goal needs its own decision.',
+          ...(item.flow === 'weekly'
+            ? [
+                'Reviewer checked two sample changes, the report date filter and the CSV export fix.',
+              ]
+            : [
+                'CashMine Engineer · Ran the preauthorized report check in the background.',
+                'AWS SSM · The agent verified the configured account, role and host, opened a temporary session for the fixed check and closed it afterward.',
+                'Result · No completed report at the scheduled time. The cause is still unverified.',
+              ]),
+          ...Object.values(item.links)
+            .filter((ref) => ref.source !== item.trigger)
+            .map(
+              (ref) =>
+                'Owner linked ' + ref.where + ' · ' + ref.key + '. This link adds context only.',
+            ),
+          ...item.actions.map(
+            (a) =>
+              a.id +
+              ' · ' +
+              a.intent.agent +
+              ' selected “' +
+              a.intent.verb +
+              '” for ' +
+              a.intent.target +
+              '.',
+          ),
+          ...item.log,
+        ]
+        for (const event of events) {
+          const li = document.createElement('li')
+          const glyph = event.startsWith('AWS SSM')
+            ? 'terminal'
+            : event.startsWith('CashMine Engineer')
+              ? 'agent'
+              : event.startsWith('Owner linked')
+                ? 'link'
+                : event.startsWith('Coordinator')
+                  ? 'branch'
+                  : event.startsWith('Result')
+                    ? 'search'
+                    : 'clock'
+          li.append(icon(glyph), element('span', '', event))
+          find('ol').append(li)
+        }
+        summary.onclick = () => {
+          active = body.hidden ? item : null
+          text('notice', '')
+          for (const button of itemList.querySelectorAll('.summary')) {
+            const expanded = button === summary && active === item
+            button.setAttribute('aria-expanded', String(expanded))
+            byId(button.getAttribute('aria-controls')).hidden = !expanded
+          }
+          summary.scrollIntoView({ block: 'nearest' })
+        }
+        find('.rule').textContent = definition.name + ' v1 →'
+        find('.rule').onclick = () => {
+          selectExample(item)
+          byId('workflows').open = true
+          show('automations')
+          byId('workflow').focus()
+        }
+        return row
+      }
+      function drawWork() {
+        const all = [...work.values()].reverse()
+        const list = filter.checked ? all.filter(exception) : all
+        if (!list.includes(active) && active !== null) active = list[0]
+        const count = all.filter(exception).length
+        text('count', count + (count === 1 ? ' item' : ' items'))
+        text(
+          'total',
+          list.length === 0
+            ? 'All caught up'
+            : list.length === 1
+              ? '1 work item'
+              : list.length + ' work items',
+        )
+        text('notice', '')
+        byId('reset').hidden = !!list.length
+        itemList.replaceChildren(...list.map(entry))
+      }
+      function selectExample(
+        item,
+        source = typeof item.open === 'string'
+          ? item.open
+          : item.actions[item.open]?.intent.source || item.trigger,
+      ) {
+        example = item
+        exampleSource = source
+        const ref = item.links[source]
+        const rule = sources[source]
+        workflow.value = item.flow
+        const definition = definitions[item.flow]
+        for (const trigger of triggers)
+          trigger.setAttribute('aria-pressed', String(trigger.dataset.source === source))
+        for (const label of document.querySelectorAll('[data-work]')) label.textContent = item.id
+        text('match-label', ref.where + ' → ' + item.id)
+        text('match-detail', rule.match)
+        byId('input').replaceChildren(sourceCard(source, ref, ref.body))
+        text('follow', rule.follow || '')
+        byId('follow').hidden = !rule.follow
+        text('workflow-name', definition.name + ' v1')
+        text('objective', definition.title)
+        document.querySelectorAll('.step').forEach((step, i) => {
+          step.querySelector('strong').textContent = definition.steps[i][0]
+          step.querySelector('small').textContent = definition.steps[i][1]
+        })
+        text('run-mode', item.id + ' · ' + item.mode)
+        const completed = item.actions.filter((a) => a.state === 'done')
+        const remaining = item.actions.filter((a) => a.state !== 'done')
+        const outcomes = document.querySelectorAll('.outcomes .node')
+        outcomes[0].dataset.selected = String(!!completed.length)
+        outcomes[1].dataset.selected = String(!!remaining.length)
+        text(
+          'automatic',
+          completed.map((a) => a.intent.receipt).join(' ') ||
+            'Background check complete. No confirmed messages.',
+        )
+        text('outcome-label', label(item))
+        text(
+          'manual',
+          remaining.map(outcomeNote).join(' ') ||
+            'No further action. Replaying this event leaves the result unchanged.',
+        )
+        text('another', rule.another)
+        text('replay-note', ref.where + ' · ' + item.id + ' · ' + label(item))
+      }
+      for (const button of nav)
+        button.onclick = () => {
+          const view = button.getAttribute('aria-controls')
+          if (view === 'automations') selectExample(active || example)
+          show(view)
+        }
+      for (const trigger of triggers)
+        trigger.onclick = () => {
+          selectExample(latest(workflow.value, trigger.dataset.source), trigger.dataset.source)
+          drawWork()
+        }
+      workflow.onchange = () => {
+        selectExample(latest(workflow.value, exampleSource), exampleSource)
+        drawWork()
+      }
+      byId('follow').onclick = () => {
+        const ref = example.links[exampleSource]
+        const original = receiveUpdate(ref, ref.updates + 1)
+        text(
+          'replay-note',
+          sources[exampleSource].update + ' Context added to ' + original.id + '. No new action.',
+        )
+        drawWork()
+      }
+      byId('replay').onclick = () => {
+        const ref = example.links[exampleSource]
+        const original = ref.updates
+          ? receiveUpdate(ref, ref.updates)
+          : accept(example.flow, exampleSource, ref.n)
+        text('replay-note', 'Duplicate ignored. ' + original.id + ' and its actions are unchanged.')
+      }
+      byId('another').onclick = () => {
+        const { flow } = example
+        selectExample(
+          accept(flow, exampleSource, occurrence.get(flow + '/' + exampleSource) + 1),
+          exampleSource,
+        )
+        if (!filter.checked || exception(example)) active = example
+        drawWork()
+      }
+      byId('inspect').onclick = () => {
+        active = example
+        const index = active.actions.findIndex((a) => a.intent.source === exampleSource)
+        if (index !== -1) active.open = index
+        else if (active.links[exampleSource] && exampleSource !== active.trigger)
+          active.open = exampleSource
+        if (!exception(active)) filter.checked = false
+        drawWork()
+        show('work')
+        byId('work-' + active.id).focus()
+      }
+      filter.onchange = drawWork
+      byId('reset').onclick = () => {
+        filter.checked = false
+        drawWork()
+        filter.focus()
+      }
+      // What-if scenarios. The interpreted goals are fixtures, not live model output.
+      // Only the owner-visible examples below are eligible for candidate retrieval.
+      const investigate = {
+        outcome: 'explain-delay',
+        subject: currentReport,
+        title: 'Explain the late report',
+        need: 'cause',
+      }
+      const designAlert = {
+        outcome: 'design-alert',
+        subject: currentReport,
+        title: 'Plan a late-report alert',
+        need: 'design',
+      }
+      const scenarios = [
+        {
+          name: 'Slack · Two goals in one reply',
+          source: 'slack',
+          anchor: 'W-45',
+          message:
+            'Why was this week’s report late? Also, can we get an alert next time it’s late?',
+          basis:
+            'The thread points to W-45. Explaining the delay and enabling a future alert have different success criteria.',
+          intents: [
+            investigate,
+            {
+              outcome: 'enable-alert',
+              subject: currentReport,
+              title: 'Enable a late-report alert',
+              need: 'alert',
+            },
+          ],
+        },
+        {
+          name: 'Slack · A new goal in the same thread',
+          source: 'slack',
+          anchor: 'W-45',
+          message: 'Can you design an alert for any report that is 15 minutes late?',
+          basis:
+            'The thread gives useful background. Finishing the investigation would still leave the alert request open.',
+          intents: [designAlert],
+        },
+        {
+          name: 'GitHub · Same goal, different source',
+          source: 'github',
+          anchor: 'W-45',
+          message: 'Did the scheduler change? Could that explain this week’s missing report?',
+          basis:
+            'The owner already linked issue #128 to W-45. The question asks for the same cause as the Slack thread.',
+          intents: [investigate],
+        },
+        {
+          name: 'Telegram · Unclear group request',
+          source: 'group',
+          where: 'Ops group · Reports topic · No reply target',
+          message: '@piteser Any update on that?',
+          basis:
+            'No direct reply or work reference. The report delay and the weekly brief are both plausible. Topic and recency alone cannot resolve this.',
+          intents: [{ title: 'Identify the requested update', need: 'unclear' }],
+        },
+        {
+          name: 'Telegram · Context only',
+          source: 'group',
+          anchor: 'W-45',
+          message: 'The same thing happened last Monday, too.',
+          basis:
+            'This is a direct reply to message 481. It adds an observation to the investigation without requesting another task.',
+          intents: [
+            {
+              outcome: 'explain-delay',
+              subject: currentReport,
+              title: 'Record the reported recurrence',
+              need: 'note',
+            },
+          ],
+        },
+        {
+          name: 'Owner DM · Reuse a finished result',
+          source: 'telegram',
+          where: 'Owner DM · Explicit reference to W-42',
+          reference: 'W-42',
+          message: 'Did W-42 finish preparing the brief?',
+          basis: 'The paired owner named a specific item. Its save receipt answers the question.',
+          intents: [
+            {
+              outcome: 'prepare-brief',
+              subject: currentReport,
+              title: 'Check whether the brief was saved',
+              need: 'status',
+            },
+          ],
+        },
+        {
+          name: 'GitHub · Request for a production change',
+          source: 'github',
+          anchor: 'W-45',
+          message: 'Please deploy a fix for the report job now.',
+          basis:
+            'The linked issue identifies the investigation. A production release has a separate outcome, and the comment grants no deployment permission.',
+          intents: [
+            {
+              outcome: 'release',
+              subject: currentReport,
+              title: 'Assess a proposed release',
+              need: 'risk',
+            },
+          ],
+        },
+        {
+          name: 'Timer · Next weekly occurrence',
+          source: 'timer',
+          where: 'Weekly brief · Next Monday · 09:00 Bangkok',
+          message: 'Prepare the brief for the next reporting week.',
+          basis:
+            'A weekly schedule repeats the process. A different reporting period needs its own result.',
+          intents: [
+            {
+              outcome: 'prepare-brief',
+              subject: 'CashMine / weekly report / 2027-01-04',
+              title: 'Prepare the next weekly brief',
+              need: 'workflow',
+            },
+          ],
+        },
+        {
+          name: 'Slack · Same question, different week',
+          source: 'slack',
+          anchor: 'W-45',
+          message: 'What caused the delay the week before? Please check that run separately.',
+          basis:
+            'This is still a report investigation, but the evidence for this week cannot establish what happened in the prior run.',
+          intents: [
+            {
+              outcome: 'explain-delay',
+              subject: 'CashMine / weekly report / 2026-12-21',
+              title: 'Explain the previous week’s delay',
+              need: 'previous',
+            },
+          ],
+        },
+        {
+          name: 'Slack · Repeated delivery',
+          source: 'slack',
+          anchor: 'W-45',
+          replay: true,
+          message: 'The weekly report hasn’t arrived. Any update?',
+          basis:
+            'This exact delivery was already processed. Check its receipt before classifying the text.',
+          intents: [],
+        },
+        {
+          name: 'Telegram · Conversation only',
+          source: 'group',
+          where: 'Ops group · Reports topic',
+          message: 'Thanks, everyone!',
+          basis:
+            'There is no request, correction or evidence to attach. A message in a monitored topic alone does not start work.',
+          intents: [],
+        },
+      ]
+      function resolveGoal(intent, candidates) {
+        if (intent.need === 'unclear')
+          return {
+            kind: 'hold',
+            label: 'Clarify first',
+            reason: 'No unique match. Leave both items unchanged.',
+          }
+        const matches = candidates.filter(
+          (item) => item.subject === intent.subject && item.outcome === intent.outcome,
+        )
+        if (matches.length > 1)
+          return {
+            kind: 'hold',
+            label: 'Clarify first',
+            reason: 'Several items have this goal. Confirm exactly which one.',
+          }
+        const item = matches[0]
+        if (item)
+          return {
+            kind: 'continue',
+            item,
+            label:
+              (intent.need === 'note'
+                ? 'Update '
+                : intent.need === 'status'
+                  ? 'Use result from '
+                  : 'Continue ') + item.id,
+            reason:
+              intent.need === 'status'
+                ? 'Read the saved result. The completed work stays closed.'
+                : intent.need === 'note'
+                  ? 'Keep the sender and message attached. Treat the report as unverified.'
+                  : 'The same report, week and question match the existing investigation. Keep its evidence and open questions.',
+          }
+        const parent = candidates.length === 1 ? candidates[0] : undefined
+        return {
+          kind: 'create',
+          item: parent,
+          label: parent ? 'New work · Related to ' + parent.id : 'New work item',
+          reason: parent
+            ? 'This has its own definition of done. Keep a link to the original investigation.'
+            : 'Use the workflow and scheduled occurrence to prevent duplicate runs.',
+        }
+      }
+      function chooseStep(intent, resolution, evidence, source) {
+        const send = (action, message) => [
+          mode.value === 'Review' ? 'Review · ' + action : action,
+          message + (mode.value === 'Review' ? ' Confirm this message before sending.' : ''),
+        ]
+        if (resolution.kind === 'hold')
+          return [
+            'Clarify privately with the owner',
+            'Ask in Work, “Do you mean the delayed report or the weekly brief?” Hold delegation and any group reply.',
+          ]
+        switch (intent.need) {
+          case 'cause':
+            if (evidence === 'verified')
+              return send(
+                source === 'github' ? 'Answer on issue #128' : 'Reply in this Slack thread',
+                '“The report moved from 09:00 to 10:00 Bangkok time.” Answer only the new request, with the verified cause.',
+              )
+            if (evidence === 'running')
+              return [
+                'Update the existing assignment',
+                'Attach the question to the engineer’s active check. Wait for the result without starting another run.',
+              ]
+            if (evidence === 'unavailable')
+              return [
+                'Blocked · Missing project access',
+                'No available specialist has the required project access. Keep the question open for reassignment.',
+              ]
+            return [
+              'Delegate to CashMine Engineer',
+              'Trace the schedule and retries. Run the configured job check if authorized, then report what the evidence shows.',
+            ]
+          case 'previous':
+            return [
+              'Delegate to CashMine Engineer',
+              'Compare the previous week’s schedule and retries with the current run. Cite evidence specific to each date.',
+            ]
+          case 'alert':
+            return mode.value === 'Review'
+              ? [
+                  'Review the alert settings',
+                  'The planner found the team defaults. Confirm the 10:00 Bangkok check and #reports destination before activation.',
+                ]
+              : [
+                  'Enable and test the alert',
+                  'Use the team’s saved rule. Alert #reports once if the report is missing at 10:00 Bangkok time. Verify with a test.',
+                ]
+          case 'design':
+            return [
+              'Delegate to Planner',
+              'Define the delay threshold, recipients and duplicate suppression. Return a plan. No alert is enabled.',
+            ]
+          case 'risk':
+            return [
+              'Deployment blocked · Outside scope',
+              'A maintainer can assess the proposed change and rollback plan. This workflow has no production deployment access.',
+            ]
+          case 'status':
+            return resolution.item?.actions.some(
+              (a) => a.intent.success === 'Saved' && a.state === 'done',
+            )
+              ? send(
+                  'Reply in the owner DM',
+                  '“Yes, the weekly brief was saved in your private workspace.”',
+                )
+              : [
+                  'Check the original receipt',
+                  'Leave completion unconfirmed until a saved result is available.',
+                ]
+          case 'note':
+            return [
+              'File the observation',
+              'No new assignment or outgoing message. Revisit the active check only if this changes its scope.',
+            ]
+          case 'workflow':
+            return [
+              'Run the weekly brief workflow',
+              'Collect the new week’s changes and save a private brief under the existing rule. There is no default public recipient.',
+            ]
+        }
+      }
+      const scenario = byId('scenario'),
+        evidence = byId('evidence')
+      scenarios.forEach((sample, i) => scenario.add(new Option(sample.name, String(i))))
+      for (const [source, label] of Object.entries({
+        slack: 'Slack',
+        github: 'GitHub',
+        group: 'Group',
+        telegram: 'DM',
+        timer: 'Timer',
+      })) {
+        const button = element('button')
+        button.dataset.channel = source
+        button.append(icon(sourceVisuals[source].icon), label)
+        button.setAttribute('aria-label', sourceVisuals[source].name)
+        button.onclick = () => {
+          if (scenarios[scenario.selectedIndex].source !== source)
+            scenario.selectedIndex = scenarios.findIndex((sample) => sample.source === source)
+          drawCoordinator()
+        }
+        document.querySelector('.source-picker').append(button)
+      }
+      function drawCoordinator() {
+        const sample = scenarios[Number(scenario.value)]
+        const ref = work.get(sample.anchor)?.links[sample.source]
+        const candidates = sample.reference
+          ? [work.get(sample.reference)]
+          : [...(routes.get(ref?.route) || [])]
+        for (const button of byId('automations').querySelectorAll('.source-picker button')) {
+          button.setAttribute('aria-pressed', String(button.dataset.channel === sample.source))
+        }
+        const incoming = byId('incoming')
+        if (incoming.dataset.example !== scenario.value) {
+          incoming.replaceChildren(sourceCard(sample.source, ref, sample.message, sample))
+          incoming.dataset.example = scenario.value
+        }
+        text('routing-basis', sample.basis)
+        text(
+          'intent-count',
+          sample.replay
+            ? 'Already handled'
+            : sample.intents.length === 2
+              ? '2 separate goals'
+              : sample.intents.length
+                ? '1 intent'
+                : 'No request',
+        )
+        evidence.parentElement.hidden = !sample.intents.some((intent) => intent.need === 'cause')
+        byId('route-connector').className = sample.intents.length > 1 ? 'fork' : 'stem'
+        const decisions = sample.intents.map((intent) => {
+          const resolution = resolveGoal(intent, candidates)
+          return {
+            ...resolution,
+            title: intent.title,
+            need: intent.need,
+            step: chooseStep(intent, resolution, evidence.value, sample.source),
+          }
+        })
+        if (!decisions.length)
+          decisions.push({
+            kind: 'ignore',
+            label: sample.replay ? 'Duplicate delivery' : 'No action',
+            title: sample.replay ? 'Reuse the original receipt' : 'Leave the conversation alone',
+            reason: sample.replay
+              ? 'The previous decision stands. Identical text with a different delivery ID would still need triage.'
+              : 'The group topic is only a location. It does not describe a task.',
+            step: ['Stop here', 'No work item, assignment or message is created.'],
+          })
+        const container = byId('plans')
+        container.replaceChildren()
+        for (const decision of decisions) {
+          const card = clone('plan')
+          card.dataset.kind = decision.kind
+          for (const [key, value] of [
+            ['.plan-head', decision.label],
+            ['h3', decision.title],
+            ['.because', decision.reason],
+            ['.next', decision.step[0]],
+            ['.brief', decision.step[1]],
+          ])
+            card.querySelector(key).textContent = value
+          const kindIcons = {
+            continue: 'continue',
+            create: 'plus',
+            hold: 'question',
+            ignore: 'pause',
+          }
+          card.querySelector('.plan-head').prepend(icon(kindIcons[decision.kind]))
+          const stepIcon =
+            decision.kind === 'ignore'
+              ? 'stop'
+              : decision.kind === 'hold'
+                ? 'question'
+                : decision.need === 'cause'
+                  ? { missing: 'code', running: 'history', verified: 'edit', unavailable: 'pause' }[
+                      evidence.value
+                    ]
+                  : {
+                      alert: 'clock',
+                      design: 'plan-icon',
+                      risk: 'shield',
+                      status: 'reply',
+                      note: 'note',
+                      previous: 'code',
+                      workflow: 'clock',
+                    }[decision.need]
+          card.querySelector('.next').prepend(icon(stepIcon))
+          if (decision.item) {
+            const open = document.createElement('button')
+            open.textContent =
+              (decision.kind === 'create' ? 'See related ' : 'Open ') + decision.item.id + ' →'
+            open.prepend(icon('link'))
+            open.onclick = () => {
+              const item = decision.item
+              selectExample(item, item.links[sample.source] ? sample.source : item.trigger)
+              byId('inspect').click()
+            }
+            card.querySelector('.plan-footer').append(open)
+          }
+          container.append(card)
+        }
+      }
+      function updateMode() {
+        text(
+          'mode-note',
+          mode.value === 'Autonomous'
+            ? 'Run eligible actions automatically and record receipts. Existing runs stay unchanged.'
+            : 'Confirm external actions. Background checks and existing runs stay unchanged.',
+        )
+        drawCoordinator()
+      }
+      mode.onchange = updateMode
+      byId('try-mode').onclick = () => {
+        selectExample(accept('incident', 'slack', occurrence.get('incident/slack') + 1))
+        byId('inspect').click()
+      }
+      scenario.onchange = drawCoordinator
+      evidence.onchange = drawCoordinator
+      mode.value = 'Autonomous'
+      latest('weekly', 'timer')
+      latest('weekly', 'telegram')
+      accept('weekly', 'slack', 1, { uncertain: true })
+      active = accept('incident', 'telegram', 1, {
+        destinations: ['slack', 'telegram', 'ops'],
+        ownerRequest:
+          '“Check the delay. Reply in #reports and DM me. Use the issue and group for context. If it’s still missing at 10:00, ask #ops.”',
+        linked: {
+          slack: definitions.incident.inputs.slack,
+          github: '“The weekly report is missing. Last successful run was Monday.”',
+          group: '“Still no report in my inbox.”',
+        },
+      })
+      selectExample(active)
+      drawWork()
+      updateMode()
+      show('automations')
+    </script>
+  </body>
+</html>

@@ -1,3 +1,4 @@
+import { deadlineSignal } from '@piteser/core/deadlines'
 import { randomUUID } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
 import {
@@ -5,6 +6,7 @@ import {
   botLabel,
   projectRecipients,
   projectMembers,
+  teamProject,
   runLimit,
   latestAssignment,
   slackDisplayText,
@@ -20,12 +22,16 @@ import {
   type Discussion,
   type DiscussionCommand,
   type DiscussionRun,
+  type ProjectKey,
+  type Question,
+  type Schedule,
   type SlackVerification,
   type SlackVerificationTarget,
   type Workflow,
   type WorkflowCommand,
   type SlackRequest,
 } from '@piteser/core'
+import { slackSubjectProject } from '@piteser/core/operations/routing'
 import type { Connectors } from './connectors.ts'
 import type { Models } from './index.ts'
 import type { SpecialistContext } from './specialist-context.ts'
@@ -44,7 +50,7 @@ type Active = {
   maintainerAccess: ChatContext['maintainerAccess']
   request: (SlackRequest & { ownerId: string }) | undefined
   evidence?: AnswerEvidence
-  workflow?: { questionId: string; target?: SlackVerificationTarget }
+  workflow?: { questionId: string; target?: SlackVerificationTarget; scheduled?: true }
   verification?: SlackVerification | undefined
 }
 type Plan = Pick<DiscussionRun, 'participants' | 'rounds' | 'parentId' | 'delegation'>
@@ -191,7 +197,11 @@ function context(post: Discussion, run: DiscussionRun, index: number, automatic:
   return { input, parentId, shared }
 }
 
+type AssignSlack = (post: string, project: ProjectKey) => DomainEvent[]
+
 export class DiscussionBoard {
+  private readonly assignSlack: AssignSlack
+  private readonly canRead: (id: string) => boolean
   private readonly projects: SpecialistContext | undefined
   private readonly slack: Connectors['slackVerification']
   private readonly store: Store
@@ -201,7 +211,16 @@ export class DiscussionBoard {
   private readonly pending = new Set<Promise<void>>()
   private readonly detach: () => void
 
-  constructor(store: Store, models: Models, shutdown: AbortSignal, services: Connectors) {
+  constructor(
+    store: Store,
+    models: Models,
+    shutdown: AbortSignal,
+    services: Connectors,
+    assignSlack: AssignSlack,
+    canRead: (id: string) => boolean,
+  ) {
+    this.canRead = canRead
+    this.assignSlack = assignSlack
     this.store = store
     this.projects = services.specialists
     this.slack = services.slackVerification
@@ -301,6 +320,7 @@ export class DiscussionBoard {
   }
 
   dispatch(key: string, cmd: DiscussionCommand, runningChats: number, session?: string) {
+    if (!this.canRead(cmd.id)) throw new AgentError('Discussion not found.', 404)
     if (cmd.type === 'discussion.delegate' && !session)
       throw new AgentError('Use your paired app to delegate work.', 403)
     if (cmd.type === 'discussion.delegate') checkPatchFeedback(this.store, cmd)
@@ -310,11 +330,15 @@ export class DiscussionBoard {
       if (cmd.project && !session) throw new AgentError('Open this project in the paired app.', 403)
       if (existing) throw new AgentError('That discussion already exists.', 409)
       const files = this.store.files.prepare(cmd.attachmentIds, session)
-      this.store.commit(key, {
-        type: 'discussion.created',
-        files,
-        discussion: newPost(cmd.id, cmd, now, files?.attachments),
-      })
+      this.store.commit(
+        key,
+        {
+          type: 'discussion.created',
+          files,
+          discussion: newPost(cmd.id, cmd, now, files?.attachments),
+        },
+        ...(session && cmd.project ? this.assignSlack(cmd.id, cmd.project) : []),
+      )
       return 'Discussion posted.'
     }
     const create = cmd.type === 'discussion.delegate' ? cmd.create : undefined
@@ -390,16 +414,31 @@ export class DiscussionBoard {
     job: Workflow,
     target: SlackVerificationTarget | undefined,
     running: number,
-    session: string,
+    origin: ({ session: string } | { schedule: Schedule }) &
+      Pick<Question, 'scheduleId' | 'scheduleOrigin'>,
   ) {
     const id = workflowDiscussionId(cmd.id)
     if (this.store.read('discussion', id))
       throw new AgentError('This brief is already on the Board.', 409)
     const create = { ...cmd.reviewedBrief, ...(job.project ? { project: job.project } : {}) }
+    const automatic = 'schedule' in origin
+    const { scheduleId } = origin
+    let occurrence: Omit<NonNullable<Discussion['scheduleOrigin']>, 'automatic'> | undefined =
+      origin.scheduleOrigin
+    if (!occurrence && scheduleId) {
+      // Legacy drafts have only the rule ID. A later "pending" check is
+      // never evidence for their origin. Leave missing evidence unknown.
+      const rule = this.store.read('schedule', scheduleId)
+      const prepared = rule?.history.find(
+        (entry) => entry.questionId === cmd.id && entry.outcome === 'prepared',
+      )
+      occurrence = { id: scheduleId, sourceRevision: prepared?.sourceRevision }
+    }
     const post = {
       ...newPost(id, create, Date.now()),
       workflowId: job.id,
       workflowVersion: job.version,
+      ...(occurrence ? { scheduleOrigin: { ...occurrence, automatic } } : {}),
     }
     return this.start(
       key,
@@ -412,9 +451,14 @@ export class DiscussionBoard {
         coordinator: cmd.coordinator,
       },
       running,
-      session,
+      'session' in origin ? origin.session : undefined,
       undefined,
-      { questionId: cmd.id, ...(target ? { target } : {}) },
+      {
+        questionId: cmd.id,
+        ...(target ? { target } : {}),
+        ...('schedule' in origin ? { scheduled: true as const } : {}),
+      },
+      'schedule' in origin ? origin.schedule : undefined,
     )
   }
 
@@ -441,12 +485,16 @@ export class DiscussionBoard {
     const followup = privateFollowup(request)
     const screened = followup || request.agentQuestion
     const brief = screened ? privateBrief(request) : undefined
-    if (screened && !brief) throw new AgentError('Review this brief manually.', 422)
+    if ((screened && !brief) || (!request.routing && request.followupContext))
+      throw new AgentError('Review this brief manually.', 422)
     const subject = brief?.current ?? request.text.replace(slackUserTag, ' ').trim()
+    // A missing saved route is a legacy handoff. Never reconstruct a prior
+    // goal from messages discovered after its queue receipt.
     const route =
-      [subject, brief?.earlier].find((text) => text && projectRecipients(text).length) ??
-      request.channelLabel ??
-      ''
+      request.routing?.project ??
+      (projectRecipients(subject).length || slackSubjectProject(subject)
+        ? subject
+        : (request.channelLabel ?? ''))
     const specialists = suggestSpecialists(team, route)
     if (!coordinator || !specialists.length)
       throw new AgentError('No team is available for private research.', 422)
@@ -477,7 +525,7 @@ export class DiscussionBoard {
       },
       runningChats,
       undefined,
-      request.id,
+      { id: request.id, inherited: !!brief?.earlier },
     )
   }
 
@@ -487,8 +535,9 @@ export class DiscussionBoard {
     cmd: Start,
     runningChats: number,
     session?: string,
-    mentionId?: string,
+    mention?: { id: string; inherited: boolean },
     workflow?: Active['workflow'],
+    schedule?: Schedule,
   ) {
     if (post.running || this.active.has(post.id))
       throw new AgentError('This discussion is already running.', 409)
@@ -515,8 +564,9 @@ export class DiscussionBoard {
       total,
     }
     const facts: DomainEvent[] = []
-    if (workflow) facts.push({ type: 'question.started', id: workflow.questionId })
-    if (mentionId) facts.push({ type: 'slack.delegated', id: mentionId })
+    if (schedule) facts.push({ type: 'schedule.checked', schedule })
+    else if (workflow) facts.push({ type: 'question.started', id: workflow.questionId })
+    if (mention) facts.push({ type: 'slack.delegated', id: mention.id })
     if (cmd.type === 'discussion.delegate' && cmd.create)
       facts.push({ type: 'discussion.created', discussion: post })
     facts.push({
@@ -536,6 +586,10 @@ export class DiscussionBoard {
         ? this.store.read('slackRequest', post.id.slice('brief-'.length))
         : undefined
     const team = plan.delegation?.specialists
+    if (session && !post.fromSlack && !workflow && team && !post.run) {
+      const project = post.project ?? teamProject(team.map((person) => person.id))
+      if (project) facts.push(...this.assignSlack(post.id, project))
+    }
     const scope = this.projects?.scopes['cashmine-maintainer']
     let maintainerAccess: ChatContext['maintainerAccess']
     if (
@@ -551,14 +605,15 @@ export class DiscussionBoard {
         request.intent === 'investigate' &&
         scope?.privateResearch &&
         (scope.aws || scope.github) &&
-        (mentionId ? !request.agentQuestion : !request.deciding)
+        // A team inferred from an earlier message cannot enable a live check.
+        (mention ? !mention.inherited && !request.agentQuestion : !request.deciding)
       )
         maintainerAccess = 'privateSlack'
     }
     this.active.set(post.id, {
       id: run.id,
       controller: new AbortController(),
-      automatic: !!mentionId,
+      automatic: !!mention,
       request,
       maintainerAccess,
       ...(workflow ? { workflow } : {}),
@@ -604,7 +659,7 @@ export class DiscussionBoard {
           memories: [],
           prompt: JSON.stringify({ question, reply, evidence }),
         },
-        AbortSignal.any([signal, AbortSignal.timeout(30000)]),
+        AbortSignal.any([signal, deadlineSignal(30000)]),
       )
       return result.body === 'SEND'
     } catch {
@@ -666,15 +721,22 @@ export class DiscussionBoard {
     const signal = AbortSignal.any([
       active.controller.signal,
       this.shutdown,
-      AbortSignal.timeout(workspace ? 360000 : 120000),
+      deadlineSignal(workspace ? 360000 : 120000),
     ])
+    // A listener can change the bound account when the start, claim or a
+    // prior specialist reply commits. Stop before handing off more input.
+    const ensureVisible = () => {
+      if (!this.canRead(id)) active.controller.abort()
+      signal.throwIfAborted()
+    }
     try {
+      ensureVisible()
       // Advancing the durable cursor and recording the turn receipt are atomic.
       this.store.commit(receipt, {
         type: 'discussion.turn_claimed',
         discussion: { ...post, run: { ...run, nextTurn: index + 1 } },
       })
-      signal.throwIfAborted()
+      ensureVisible()
       const { input, parentId, shared } = context(post, run, index, active.automatic)
       const { request } = active
       if (active.workflow && input.projectQuery) input.allowAws = false
@@ -740,6 +802,7 @@ export class DiscussionBoard {
       if (input.bot) this.recipient(input.bot, input.boardRole === 'coordinator', post.project)
       if (
         !active.automatic &&
+        !active.workflow?.scheduled &&
         !post.fromSlack &&
         !run.parentId &&
         index === 0 &&
@@ -747,7 +810,7 @@ export class DiscussionBoard {
         this.slack
       ) {
         active.verification = await this.verifySlack(post, run, signal, active.workflow)
-        signal.throwIfAborted()
+        ensureVisible()
         this.recipient(input.bot!, false, post.project)
       }
       const verification = active.verification
@@ -779,10 +842,11 @@ export class DiscussionBoard {
         input.recordProjectCheck = (receipt) => {
           projectChecks.push(receipt)
         }
+      ensureVisible()
       const output = workspace
         ? await preparePatch(workspace, input, this.models, this.projects!.patch!, signal)
         : await this.report(input, signal)
-      signal.throwIfAborted()
+      ensureVisible()
       const draft =
         drafting && input.boardRole === 'coordinator' ? readDraft(output.body) : undefined
       let checked = false
@@ -792,6 +856,7 @@ export class DiscussionBoard {
         if (suggestion)
           checked = await this.checkAnswer(input, post.body, suggestion, active.evidence, signal)
       }
+      ensureVisible()
       const report = draft?.report ?? output
       // Owner votes and comments can arrive while the model is generating.
       const latest = this.store.read('discussion', id)

@@ -1,3 +1,4 @@
+import { deadlineSignal } from '@piteser/core/deadlines'
 import { spawn } from 'node:child_process'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir, homedir } from 'node:os'
@@ -236,7 +237,7 @@ export class CliAdapter extends BaseTextAdapter<
       '\nConversation (JSON):\n' +
       JSON.stringify(options.messages.map(({ role, content }) => ({ role, content })))
     const signal =
-      options.request?.signal ?? options.abortController?.signal ?? AbortSignal.timeout(120000)
+      options.request?.signal ?? options.abortController?.signal ?? deadlineSignal(120000)
     const input =
       this.name === 'claude' && this.files.length ? claudeInput(prompt, this.files) : prompt
     const text = await this.execute(this.launch, input, signal)

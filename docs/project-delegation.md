@@ -100,7 +100,7 @@ The paired owner must approve the brief, team, model and files on each run. Only
 
 The service runs the original tests, asks for exact edits to the approved source, and checks the resulting copy. Original tests are append-only and configuration is read-only. A failed check or reduced test count allows one repair attempt. The private diff and engineer’s full report stay on the paired Board. Other agents receive the source location and host-computed results. A failed or untested patch still needs review. No file is written to the repository.
 
-The runner needs a local Docker daemon at `/var/run/docker.sock` and a preloaded `node:24-slim` image. It uses temporary storage, no network or host mounts, and a fixed Node test command with a 20-second timeout. It cannot install dependencies, access service credentials or run deployment commands. If checks cannot run, the Board reports them as unavailable. Run `PITESER_TEST_DOCKER=1 node --test test/isolated-check.test.ts` to verify a host.
+The runner needs a local Docker daemon at `/var/run/docker.sock` and a preloaded `node:24-slim` image. It uses temporary storage, no network or host mounts, and a fixed Node test command with a 20-second timeout. It cannot install dependencies, access service credentials or run deployment commands. If checks cannot run, the Board reports them as unavailable. Run `PITESER_TEST_DOCKER=1 node --test integration/isolated-check.ts` to verify a host.
 
 ## AWS
 

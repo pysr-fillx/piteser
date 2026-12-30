@@ -4,6 +4,7 @@ import { learnFromPrompt, normalizeMemory, preferenceKey } from './learn.ts'
 import { historyPreview, importHistory } from './memory-history.ts'
 import { MemoryIndex } from './recall.ts'
 import { AgentError, type DomainEvent, type Store } from './store.ts'
+import type { DirectSource } from './task-commands.ts'
 
 type MemoryCommand = Extract<Command, { type: `memory.${string}` }>
 type Save = Extract<DomainEvent, { memory: Memory }>
@@ -26,12 +27,21 @@ function proposed(prompt: string) {
 
 export class PersonalMemory {
   private readonly store: Store
-  private readonly index: MemoryIndex
+  private index: MemoryIndex
+  private excluded: ReadonlySet<string> = new Set()
+  private readonly hiddenThreads: () => ReadonlySet<string>
+  private readonly hiddenMemories: () => ReadonlySet<string>
   private generation = 0
   private enabled: boolean
 
-  constructor(store: Store) {
+  constructor(
+    store: Store,
+    hiddenThreads: () => ReadonlySet<string>,
+    hiddenMemories: () => ReadonlySet<string>,
+  ) {
     this.store = store
+    this.hiddenThreads = hiddenThreads
+    this.hiddenMemories = hiddenMemories
     this.index = new MemoryIndex(store.list('memory'))
     this.enabled = store.read('memorySettings', 'automatic')?.enabled ?? true
     // Approvals and manual changes reach the same index, only after commit.
@@ -52,7 +62,7 @@ export class PersonalMemory {
       ) {
         const memory = store.read('memory', id)
         if (type === 'memory.updated' && !memory?.learned) this.generation++
-        if (memory) this.index.upsert(memory)
+        if (memory && !this.excluded.has(id)) this.index.upsert(memory)
       }
     })
   }
@@ -61,12 +71,28 @@ export class PersonalMemory {
     return this.enabled
   }
 
-  preview() {
-    return historyPreview(this.store, this.index, this.enabled)
+  // An adapter rebind need not write an event. Scope the index before ranking,
+  // checking duplicates or comparing definitions, including for offline review.
+  private visibleIndex() {
+    const hidden = this.hiddenMemories()
+    if (hidden.size !== this.excluded.size || [...hidden].some((id) => !this.excluded.has(id))) {
+      this.index = new MemoryIndex(this.store.list('memory').filter((item) => !hidden.has(item.id)))
+      this.excluded = hidden
+    }
+    return this.index
   }
 
-  private review(ref: Conflict['conflict']): MemoryConflict | undefined {
+  preview() {
+    return historyPreview(this.store, this.visibleIndex(), this.enabled)
+  }
+
+  private review(
+    ref: Conflict['conflict'],
+    hidden = this.hiddenThreads(),
+    index = this.visibleIndex(),
+  ): MemoryConflict | undefined {
     const { id, revision, source, threadId, turnId } = ref
+    if (hidden.has(threadId)) return
     const thread = this.store.read('thread', threadId)
     if (
       !thread ||
@@ -78,16 +104,17 @@ export class PersonalMemory {
     const turn = thread.turns.find((turn) => turn.id === turnId)
     if (!turn || turn.status !== 'completed' || turn.approvalId || turn.attachments) return
     const { key, text } = proposed(turn.prompt)
-    if (!key || this.index.definition(key)?.id !== id || this.index.hasText(text)) return
+    if (!key || index.definition(key)?.id !== id || index.hasText(text)) return
     return { id, revision, source, proposed: text, createdAt: turn.createdAt }
   }
 
-  conflicts() {
-    return this.store.list('memoryConflict').flatMap((ref) => this.review(ref) ?? [])
+  conflicts(hidden = this.hiddenThreads()) {
+    const index = this.visibleIndex()
+    return this.store.list('memoryConflict').flatMap((ref) => this.review(ref, hidden, index) ?? [])
   }
 
   recall(prompt: string, history: readonly { prompt: string }[]) {
-    return this.index
+    return this.visibleIndex()
       .select(
         prompt,
         history.map((turn) => turn.prompt),
@@ -95,7 +122,7 @@ export class PersonalMemory {
       .map((m) => m.text)
   }
 
-  dispatch(key: string, cmd: MemoryCommand) {
+  dispatch(key: string, cmd: MemoryCommand, direct?: DirectSource) {
     switch (cmd.type) {
       case 'memory.resolve': {
         const ref = this.store.read('memoryConflict', cmd.id)
@@ -107,6 +134,7 @@ export class PersonalMemory {
         if (cmd.choice === 'replace')
           facts.unshift({
             type: 'memory.updated',
+            fromThread: ref.threadId,
             memory: { id: cmd.id, createdAt: Date.now(), text: review.proposed },
           })
         this.store.commit(key, ...facts)
@@ -114,7 +142,7 @@ export class PersonalMemory {
       }
       case 'memory.skip':
       case 'memory.import':
-        return importHistory(this.store, this.index, this.enabled, key, cmd)
+        return importHistory(this.store, this.visibleIndex(), this.enabled, key, cmd)
       case 'memory.automatic':
         this.store.commit(key, {
           type: 'memory.automatic_changed',
@@ -126,13 +154,15 @@ export class PersonalMemory {
       case 'memory.save':
         this.store.commit(key, {
           type: 'memory.saved',
+          direct,
           memory: { id: randomUUID(), createdAt: Date.now(), text: cmd.text },
         })
         return 'Saved to memory.'
       case 'memory.update':
       case 'memory.forget': {
         const current = this.store.read('memory', cmd.id)
-        if (!current) throw new AgentError('Memory not found.', 404)
+        if (!current || this.hiddenMemories().has(cmd.id))
+          throw new AgentError('Memory not found.', 404)
         if (
           (cmd.expected !== undefined && cmd.expected !== current.text) ||
           (cmd.type === 'memory.forget' &&
@@ -159,19 +189,26 @@ export class PersonalMemory {
     if (!this.enabled) return
     const generation = this.generation
     const { key, text, automatic } = proposed(prompt)
-    const previous = key ? this.index.definition(key) : undefined
+    const index = this.visibleIndex()
+    const previous = key ? index.definition(key) : undefined
     // A future review can apply additional rules to eligible messages that
     // did not match. Never retry duplicate, rejected or interrupted saves.
     if (!automatic && !previous) {
-      const eligible = () => generation === this.generation && !(key && this.index.definition(key))
+      const eligible = () =>
+        generation === this.generation &&
+        !this.hiddenThreads().has(threadId) &&
+        !(key && this.visibleIndex().definition(key))
       if (eligible()) return { review: eligible }
       return
     }
-    if (this.index.hasText(text)) return
+    if (index.hasText(text)) return
     const startRevision = this.store.revision
     const save = (): Save | Conflict | undefined => {
-      if (generation !== this.generation || this.index.hasText(text)) return
-      const current = key ? this.index.definition(key) : undefined
+      if (generation !== this.generation || this.hiddenThreads().has(threadId)) return
+      // A correction staged before a rebind cannot target a previously
+      // invisible definition that became visible while the model was busy.
+      if (index !== this.visibleIndex() || index.hasText(text)) return
+      const current = key ? index.definition(key) : undefined
       // Never undo an owner edit or removal, or overwrite a newer correction
       // just because the older model call finished later.
       if (previous && previous.id !== current?.id) return
@@ -195,6 +232,7 @@ export class PersonalMemory {
       if (!automatic) return
       return {
         type: current ? 'memory.updated' : 'memory.saved',
+        fromThread: threadId,
         memory: {
           id: current?.id ?? randomUUID(),
           createdAt: Date.now(),

@@ -10,6 +10,7 @@ import {
   workflowBrief,
   workflowDefinition,
   type Question,
+  type ScheduleOccurrence,
   type SlackVerificationTarget,
   type Workflow,
   type WorkflowCommand,
@@ -198,14 +199,13 @@ export class Workflows {
     }
   }
 
-  // Schedules receive no Board dispatcher or connector. They may only
-  // stage a blank, short-lived brief for subsequent review in Inbox.
+  // Resolve the current version before preparing either kind of schedule.
   schedulable(id: string, version: string) {
     const job = this.list().find((item) => item.id === id && item.version === version)
     return job && eligibleTeam(this.store, job) ? job : undefined
   }
 
-  scheduledDraft(job: Workflow, scheduleId: string) {
+  scheduledDraft(job: Workflow, scheduleOrigin: ScheduleOccurrence) {
     this.scheduleExpiry()
     const existing = this.store.list('question').find((q) => q.workflow.id === job.id)
     if (existing) return { existing }
@@ -215,7 +215,8 @@ export class Workflows {
           job,
           job.inputs.map(() => ''),
         ),
-        scheduleId,
+        scheduleId: scheduleOrigin.id,
+        scheduleOrigin,
       },
     }
   }
@@ -308,6 +309,10 @@ export class Workflows {
       (!target || job.specialistIds.some((id) => specialistProject(id) !== job.project))
     )
       throw new AgentError('Review the approved Slack check again.', 409)
-    return this.board.fromWorkflow(key, cmd, job, target, running, session)
+    return this.board.fromWorkflow(key, cmd, job, target, running, {
+      session,
+      scheduleId: item.scheduleId,
+      scheduleOrigin: item.scheduleOrigin,
+    })
   }
 }

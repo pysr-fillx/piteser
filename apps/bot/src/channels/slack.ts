@@ -14,7 +14,7 @@ export function slackMessages(
   signal?: AbortSignal,
   files?: ChannelFiles,
 ): MessageHandler {
-  return async (message) => {
+  return async (message, capture) => {
     if (signal?.aborted) return null
     // The existing Slack router has checked the app, workspace and sender.
     // Even the owner may only run static checks in a shared channel.
@@ -32,6 +32,7 @@ export function slackMessages(
         ...(message.allowLearning === false ? { allowLearning: false } : {}),
       },
       signal,
+      capture,
     )
     return reply && !signal?.aborted ? replyText(reply) : null
   }
@@ -61,6 +62,9 @@ export async function createSlackChannel(
       },
     },
   )
+  // The connector has authenticated this installation. Restore command
+  // access even for a DM-only adapter with no public mention transport.
+  handle.bindAccount?.('slack', [settings.teamId, settings.appId, settings.ownerId])
   return {
     start: slack.start,
     async stop() {

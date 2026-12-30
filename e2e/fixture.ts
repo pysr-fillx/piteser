@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import { createInterface } from 'node:readline'
 
 type ServerOptions = {
+  operations?: boolean | 'replies'
   slack?: boolean
   mentions?: boolean
   decisions?: boolean
@@ -49,6 +50,7 @@ async function runFixture(
       port: string,
       {
         slack = false,
+        operations = false,
         mentions = false,
         decisions = false,
         monitoring = false,
@@ -65,6 +67,7 @@ async function runFixture(
           PITESER_TEST_DIR: dir,
           PITESER_TEST_PORT: port,
           PITESER_TEST_BUILD: build,
+          PITESER_TEST_OPERATIONS: operations === 'replies' ? 'replies' : operations ? '1' : '0',
           PITESER_TEST_SPECIALISTS: specialists ? '1' : '0',
           PITESER_TEST_MENTIONS: mentions ? '1' : '0',
           PITESER_TEST_DECISIONS: decisions ? '1' : '0',

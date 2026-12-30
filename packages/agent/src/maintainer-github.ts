@@ -1,3 +1,4 @@
+import { deadlineSignal } from '@piteser/core/deadlines'
 import { execFile } from 'node:child_process'
 import { homedir } from 'node:os'
 import { promisify } from 'node:util'
@@ -216,7 +217,7 @@ export async function maintainerGithub(
   const cup = isCupQuestion(brief)
   if (!topic && !numbers.length && !/\bgithub\b(?!\.)/.test(brief))
     return { ...summary, status: 'unsupported' as const }
-  const deadline = AbortSignal.any([signal, AbortSignal.timeout(10000)])
+  const deadline = AbortSignal.any([signal, deadlineSignal(10000)])
   const query = new URLSearchParams({
     q: [
       'repo:' + repo,

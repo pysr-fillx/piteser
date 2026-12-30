@@ -4,7 +4,8 @@ set -euo pipefail
 umask 077
 test "$(uname -s)" = Darwin
 npm run build
-node --test
+npm test
+npm run test:integration
 plist="$(mktemp "${TMPDIR:-/tmp}/piteser-launchd.XXXXXXXX")"
 trap 'rm -f "$plist"' EXIT
 python3 -I ops/launchd.py > "$plist"

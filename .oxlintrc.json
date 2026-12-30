@@ -5,7 +5,7 @@
   "rules": { "typescript/no-explicit-any": "error" },
   "overrides": [
     {
-      "files": ["**/*.test.ts"],
+      "files": ["integration/*.ts"],
       "rules": {
         "typescript/no-floating-promises": [
           "error",

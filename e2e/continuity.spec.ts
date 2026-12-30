@@ -279,17 +279,22 @@ test('the queue keeps the text field and stop control usable above a small phone
   const queue = button(page, 'Queue follow-up')
   const stop = button(page, 'Stop reply')
   await expect(queue).toBeVisible()
-  for (const control of [queue, stop, field]) {
-    const box = (await control.boundingBox())!
-    expect(box.x).toBeGreaterThanOrEqual(0)
-    expect(box.x + box.width).toBeLessThanOrEqual(320)
-    expect(box.y + box.height).toBeLessThanOrEqual(220)
-    expect(box.width).toBeGreaterThanOrEqual(control === field ? 100 : 44)
-  }
+  // WebKit can report the previous frame's coordinates after the keyboard
+  // attributes change. Require all three controls to fit in the same pass.
+  await expect(async () => {
+    for (const control of [queue, stop, field]) {
+      const box = (await control.boundingBox())!
+      expect(box).not.toBeNull()
+      expect(box.x).toBeGreaterThanOrEqual(0)
+      expect(box.x + box.width).toBeLessThanOrEqual(320)
+      expect(box.y + box.height).toBeLessThanOrEqual(220)
+      expect(box.width).toBeGreaterThanOrEqual(control === field ? 100 : 44)
+    }
+  }).toPass({ timeout: 6000 })
   await queue.click()
   const card = page.getByRole('region', { name: 'Follow-up' })
   await expect(card).toContainText('Discard this queued note')
-  expect((await field.boundingBox())!.width).toBeGreaterThanOrEqual(100)
+  await expect.poll(async () => (await field.boundingBox())?.width).toBeGreaterThanOrEqual(100)
   await page.evaluate(() => {
     Reflect.deleteProperty(window.visualViewport!, 'height')
     window.visualViewport!.dispatchEvent(new Event('resize'))

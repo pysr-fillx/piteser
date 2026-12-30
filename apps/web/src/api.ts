@@ -1,4 +1,5 @@
 import { QueryClient } from '@tanstack/react-query'
+import type { IntakeResult } from '@piteser/core/operations/intake'
 import { readReply, runInput } from '@piteser/ag-ui'
 import type {
   Ask,
@@ -56,6 +57,10 @@ export const api = {
     (await request('memory/history', 'GET', undefined, signal)).json(),
   discussion: (id: string) => json<Discussion>('discussions/' + id),
   thread: (id: string) => json<Thread>('threads/' + id),
+  directReceipt: (thread: string, entry: string) =>
+    json<IntakeResult>('operations/intake', 'POST', {
+      focus: { kind: 'thread', id: thread, entry },
+    }),
   run: async (input: Ask, update: (delta: string) => void, signal: AbortSignal) => {
     const res = await request('agent', 'POST', runInput(input), signal)
     await readReply(res, update)

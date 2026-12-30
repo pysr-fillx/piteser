@@ -1,5 +1,12 @@
 import { createHash } from 'node:crypto'
-import { AgentError, taskReport, type Agent } from '@piteser/agent'
+import {
+  AgentError,
+  accountKey,
+  recordDirectReply,
+  taskReport,
+  type Agent,
+  type ReplyObserver,
+} from '@piteser/agent'
 import { describeAction, taskGraph, type Command, type Source } from '@piteser/core'
 import { ZodError } from 'zod'
 
@@ -18,10 +25,13 @@ export type DirectMessage = Readonly<{
   text: string
   allowLearning?: boolean
 }>
-export type ChannelHandler = (
+export type ChannelHandler = ((
   message: DirectMessage,
   signal?: AbortSignal,
-) => Promise<string | null>
+  capture?: (observe: ReplyObserver) => void,
+) => Promise<string | null>) & {
+  bindAccount?: (source: DirectMessage['source'], account: DirectMessage['account']) => void
+}
 
 const help = [
   'Ask with “ask <prompt>” (Codex) or choose “cod”, “codeo” or “claude” before your prompt.',
@@ -80,7 +90,11 @@ function listing<T extends { id: string }>(
 }
 
 export function createChannelHandler(agent: Agent): ChannelHandler {
-  return async ({ source, account, conversation, deliveryId, text, allowLearning }, signal) => {
+  const handle: ChannelHandler = async (
+    { source, account, conversation, deliveryId, text, allowLearning },
+    signal,
+    capture,
+  ) => {
     if (
       signal?.aborted ||
       !account.length ||
@@ -88,16 +102,22 @@ export function createChannelHandler(agent: Agent): ChannelHandler {
       [...account, ...conversation, deliveryId].some((part) => !part.trim())
     )
       return null
+    const key = accountKey(JSON.stringify(account))
+    if (!agent.scope.bindDirectAccount(source, key, 'message')) return null
     const requestId = stableId(source, account, deliveryId)
     if (agent.store.has(source + ':' + requestId)) return null
     const match = /^\/?([a-z]+)(?:\s+([\s\S]+))?$/i.exec(text.trim())
     const verb = match?.[1]?.toLowerCase()
     const arg = match?.[2]?.trim() ?? ''
-    const dispatch = (command: Command) => agent.dispatch(requestId, command, source)
+    const direct = { source, accountKey: key, threadId: stableId(source, account, conversation) }
+    const dispatch = async (command: Command) => {
+      const response = await agent.dispatch(requestId, command, direct)
+      return agent.scope.commandAccounts[source] === key ? response : null
+    }
     // Project work can only be opened from paired clients. Keep project
     // names, task instructions and approval text out of channel replies.
-    const tasks = () => agent.store.list('task').filter((task) => !task.project)
-    const approvals = () => agent.store.list('approval').filter((item) => !item.project)
+    const tasks = () => agent.scope.visibleTasks().filter((task) => !task.project)
+    const approvals = () => agent.scope.visibleApprovals().filter((item) => !item.project)
     const botId = (handle: string) => {
       const name = handle.replace(/^@/, '').normalize('NFKC').toLowerCase()
       const bot = agent.store
@@ -111,14 +131,24 @@ export function createChannelHandler(agent: Agent): ChannelHandler {
       return agent.store.read('task', taskId)!
     }
     const chat = async (prompt: string, provider: 'cod' | 'codeo' | 'claude', model: string) => {
-      const threadId = stableId(source, account, conversation)
+      const { threadId } = direct
       const turn = await agent.run(
         { runId: requestId, threadId, prompt, provider, model, botId: 'piteser' },
-        source,
+        direct,
         () => {},
         signal,
         undefined,
         allowLearning,
+      )
+      // Do not begin a new send after the adapter has changed accounts.
+      // An acknowledgement for a send already in flight still belongs to it.
+      if (agent.scope.commandAccounts[source] !== key) return null
+      // Only a committed chat turn can acquire a receipt. Static checks and
+      // command acknowledgments never claim model or message delivery.
+      capture?.(
+        (status) =>
+          (status !== 'sending' || agent.scope.commandAccounts[source] === key) &&
+          recordDirectReply(agent.store, { id: requestId, source, threadId }, status),
       )
       if (!turn.learnedMemoryIds?.length) return turn.reply
       // Keep the receipt separate from conversation history and visible even
@@ -222,7 +252,7 @@ export function createChannelHandler(agent: Agent): ChannelHandler {
         case 'memories': {
           const query = arg.toLowerCase()
           return listing(
-            agent.store.list('memory'),
+            agent.scope.visibleMemories(),
             query ? 'No matching memories.' : 'No saved memories.',
             (memory, id) =>
               memory.text.toLowerCase().includes(query) ? id + ' ' + memory.text : undefined,
@@ -233,7 +263,7 @@ export function createChannelHandler(agent: Agent): ChannelHandler {
         case 'forget':
           return await dispatch({
             type: 'memory.forget',
-            id: resolveId(agent.store.list('memory'), arg),
+            id: resolveId(agent.scope.visibleMemories(), arg),
           })
         case 'github':
         case 'notion':
@@ -259,12 +289,16 @@ export function createChannelHandler(agent: Agent): ChannelHandler {
         }
       }
     } catch (error) {
-      if (signal?.aborted) return null
+      if (signal?.aborted || agent.scope.commandAccounts[source] !== key) return null
       if (error instanceof AgentError) return error.message
       if (error instanceof ZodError) return 'Missing or invalid input. Send “help” for commands.'
       throw error
     }
   }
+  handle.bindAccount = (source, account) => {
+    agent.scope.bindDirectAccount(source, accountKey(JSON.stringify(account)), 'adapter')
+  }
+  return handle
 }
 
 // Leave enough room for the truncation notice on both transports.

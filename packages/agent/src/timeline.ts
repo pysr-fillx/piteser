@@ -141,6 +141,7 @@ export function withTimeline(models: Models, db: DatabaseSync): Models {
         return
       }
       const call: ModelCall = {
+        ...(input.bot ? { botId: input.bot.id } : {}),
         provider: input.selection.provider,
         model: input.selection.model,
         startedAt: Date.now(),
@@ -178,10 +179,27 @@ export function withTimeline(models: Models, db: DatabaseSync): Models {
   }
 }
 
-export function readTimeline(db: DatabaseSync, before?: number): TimelinePage {
+export function readTimeline(
+  db: DatabaseSync,
+  hidden: Record<Kind, ReadonlySet<string>>,
+  before?: number,
+): TimelinePage {
+  // Filter before pagination so a page of hidden calls cannot suppress
+  // older visible work. IDs can coincide across different kinds of work.
   const rows = db
-    .prepare('SELECT data FROM execution WHERE revision < ? ORDER BY revision DESC LIMIT 31')
-    .all(before ?? Number.MAX_SAFE_INTEGER)
+    .prepare(`
+      SELECT data FROM execution WHERE revision < ?
+        AND (kind != 'thread' OR target NOT IN (SELECT value FROM json_each(?)))
+        AND (kind != 'task' OR target NOT IN (SELECT value FROM json_each(?)))
+        AND (kind != 'discussion' OR target NOT IN (SELECT value FROM json_each(?)))
+      ORDER BY revision DESC LIMIT 31
+    `)
+    .all(
+      before ?? Number.MAX_SAFE_INTEGER,
+      JSON.stringify([...hidden.thread]),
+      JSON.stringify([...hidden.task]),
+      JSON.stringify([...hidden.discussion]),
+    )
   const runs = rows.slice(0, 30).map(({ data }) => timelineRun.parse(JSON.parse(String(data))))
   return rows.length > 30 ? { runs, next: runs.at(-1)!.revision } : { runs }
 }

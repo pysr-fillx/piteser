@@ -24,12 +24,20 @@ The host offers a delivery workflow for each configured project with an eligible
 
 **Check Slack and start review** authorizes one check. The server rechecks the rule and team before starting. A unique matching bot post produces a link in the private Board summary. Missing posts, ambiguous matches, incomplete history and unavailable access have separate outcomes. A delivery receipt confirms a post on that date. It cannot establish that a scheduler ran. A check never posts or resends the report.
 
-## Prepare reminders
+## Schedule private runs or reminders
 
 1. In **Schedules → New schedule**, select a saved workflow.
-2. Choose a daily, weekday or weekly time and time zone, or select a local event. Events can match task reports, failed tasks or completed manual Board discussions in the workflow’s project. Workflows without a project match only work without a project. Automatic Slack research and workflow results are excluded.
-3. Check the trigger and choose **Enable schedule**. **Prepare now** creates a reminder immediately and keeps the next scheduled time.
+2. Set a daily, weekday or weekly time and timezone, or select a local event. Task reports, failed tasks and completed manual Board discussions must match the workflow’s project. Workflows without a project match only work without a project. An event contributes its identity. The source report stays out of the brief. Results from other workflows and automatic Slack research cannot recursively trigger a schedule.
+3. For new research schedules without inputs, **Run privately on each trigger** starts selected. Check the brief, team, models and repository snapshots, then choose **Authorize private runs**. Turn off the checkbox and choose **Enable schedule** to prepare Inbox drafts instead. Existing schedules keep their prior mode. Workflows with required inputs and live verification always use drafts.
+4. Open **Operations → Automations** to check the next run, inspect recent outcomes and follow the links into Intake, Work and Activity. An event check can link to the triggering work as well as the resulting investigation.
 
-A reminder places a blank brief in Inbox for owner review. It never copies a report, calls a model, runs a lookup, sends a message or approves work. An existing draft keeps its answers. If several runs were missed while the server was offline, it prepares at most one draft on return. A skipped daylight-saving time waits for the next eligible day. A repeated time runs only at its first occurrence.
+### What a trigger can do
 
-Each schedule shows the next time or event, the last outcome and up to twelve recent checks. **Pause** stops new reminders. **Resume** starts from the current time, skipping paused events. After a workflow or team becomes unavailable, review the schedule with **Edit** before resuming. **Delete** removes the schedule and its history. A brief already in Inbox stays until you withdraw it, start it or it expires.
+- **Automatic private runs** start a private Board investigation using the authorized workflow version. Piteser checks team membership, agent roles and models, the project version and the selected repositories again on each trigger. A changed plan pauses the schedule. An automatic run can read the selected local project snapshots. It cannot publish, check Slack delivery, access live project services or prepare a patch.
+- **Inbox drafts** wait for review before any model runs. **Prepare now** always follows this path and preserves the next scheduled time. An existing draft keeps its answers and prevents a duplicate start, including on an automatic schedule.
+- **Overlapping runs** are skipped while the workflow is already running. If the model is unavailable or all run slots are occupied, the trigger leaves a draft for review. A failure after the team starts remains visible on the Board. It does not repeat the original trigger.
+- **Missed triggers** combine into one check when the server returns. A skipped daylight-saving time waits for the next eligible day. A repeated time runs only at its first occurrence.
+
+If a check cannot finish, its rule retries after 15 seconds, then 30 seconds, then every minute. Other rules continue. **Automations** shows the cause and the next attempt. A missing timezone on the current host can delay that calendar rule. If the entire schedule list cannot be read, the service tries again in one minute. Automatic event checks require a visible trigger, including a matching account for a Slack brief or authenticated channel task.
+
+Each schedule shows its next time or event and up to twelve recent checks. A draft keeps the original trigger, its time and its source event when applicable. Starting it after the oldest check has left the list preserves that link on the resulting Board assignment. **Pause** stops future triggers. **Resume** starts from the current time, skipping paused events. After a workflow or team change, use **Edit** to review the schedule before resuming. **Delete** removes the schedule and its history. An existing draft remains in Inbox until it starts, expires or is withdrawn. Completed Board work keeps the original trigger mode.

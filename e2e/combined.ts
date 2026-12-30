@@ -10,6 +10,8 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import { WebSocketServer } from 'ws'
 import type { Workspace } from '@piteser/core'
+import { domainPath, domains } from '@piteser/core/operations'
+import { workResult } from '@piteser/core/operations/work'
 import type { ChannelFiles } from '../apps/bot/src/channels/files.ts'
 import { env, message, settings } from '../demo/fixture.ts'
 import { ready } from '../ops/service.mts'
@@ -38,7 +40,7 @@ async function report(child: ChildProcess, type: string) {
 }
 
 await test(
-  'Slack, Telegram and the paired PWA share one production agent',
+  'Slack, Telegram, chat and the paired console share one production agent',
   { timeout: 18000 },
   async (t) => {
     const home = await mkdtemp(join(tmpdir(), 'piteser-combined-'))
@@ -113,6 +115,32 @@ console.log('Bring fruit and a picnic blanket.')
     assert.equal(bundle.status, 200)
     assert.match(bundle.headers.get('content-type') ?? '', /javascript/)
     assert.ok((await bundle.text()).length > 0)
+    // The release installs production dependencies after building both UIs.
+    // A successful chat build alone does not guarantee the console shipped.
+    const assets = new Set<string>()
+    for (const domain of domains) {
+      const shell = await web(domainPath(domain))
+      assert.equal(shell.status, 200)
+      assert.equal(shell.headers.get('cache-control'), 'no-store')
+      const html = await shell.text()
+      assert.match(html, /<script[^>]+src="\/console\/assets\/[\w.-]+\.js"/)
+      assert.match(html, /href="\/console\/assets\/[\w.-]+\.css"/)
+      for (const match of html.matchAll(/(?:src|href)="(\/console\/assets\/[\w.-]+)"/g))
+        assets.add(match[1]!)
+    }
+    for (const path of assets) {
+      const asset = await web(path)
+      assert.equal(asset.status, 200, path)
+      assert.match(asset.headers.get('cache-control') ?? '', /immutable/)
+      assert.ok((await asset.arrayBuffer()).byteLength > 0, path)
+    }
+    const readWork = (cookie = '') =>
+      web('/api/operations/work', {
+        method: 'POST',
+        headers: { origin, cookie, 'content-type': 'application/json' },
+        body: '{}',
+      })
+    assert.equal((await readWork()).status, 401)
     const code = execFileSync(process.execPath, [...cli, '--pair'], {
       env: isolated,
       encoding: 'utf8',
@@ -178,6 +206,14 @@ console.log('Bring fruit and a picnic blanket.')
     assert.equal(picnic.work?.bot.name, 'Planner')
     assert.equal(picnic.work?.status, 'completed')
     assert.equal(picnic.work?.report, 'Bring fruit and a picnic blanket.')
+    const dashboard = await readWork(cookie)
+    assert.equal(dashboard.status, 200)
+    const { items } = workResult.parse(await dashboard.json())
+    assert.equal(items.find((row) => row.id === state.tasks[0]!.id)?.source, 'telegram')
+    const delegated = items.find((row) => row.id === picnic.id)
+    assert.equal(delegated?.source, 'slack')
+    assert.equal(delegated.intake?.kind, 'command')
+    assert.ok(delegated.agents.some((agent) => agent.id === 'planner'))
     assert.deepEqual(sent, {
       type: 'slack-reply',
       channel: delivery.event.channel,

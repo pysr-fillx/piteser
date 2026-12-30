@@ -1,3 +1,4 @@
+import { deadlineSignal } from '@piteser/core/deadlines'
 import { accessSync, constants, readFileSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join, isAbsolute } from 'node:path'
@@ -282,25 +283,42 @@ export function createModels(
   let poolModels = [config.codeoModel]
   let lastSuccess = 0
   let loading: Promise<void> | undefined
+  async function readCatalogue(key: string, signal: AbortSignal) {
+    const res = await transport(endpoint + '/models', {
+      headers: { authorization: 'Bearer ' + key, 'user-agent': 'piteser/1' },
+      signal,
+      redirect: 'error',
+    })
+    if (!res.ok) return { status: res.status, models: [] }
+    const parsed = catalogue.parse(await res.json())
+    const models = parsed.data
+      .map((m) => m.id)
+      .filter(
+        (id) =>
+          modelId.safeParse(id).success &&
+          !/(?:^|[-/])(image|imagine|tts|voice|video)(?:-|$)/i.test(id),
+      )
+    return { status: res.status, models }
+  }
+
+  // A diagnostic must make its own request. It never mutates the model list
+  // or reports a cached successful refresh as proof of current access.
+  async function checkCatalog(signal: AbortSignal) {
+    if (!config.key) return 0
+    const { status, models } = await readCatalogue(config.key, signal)
+    return status === 200 && !models.length ? 0 : status
+  }
+
   async function refresh(signal?: AbortSignal) {
     if (!config.key || Date.now() - lastSuccess < 300000) return
     if (loading) return loading
     const key = config.key
     loading = (async () => {
-      const res = await transport(endpoint + '/models', {
-        headers: { authorization: 'Bearer ' + key, 'user-agent': 'piteser/1' },
-        signal: AbortSignal.any([AbortSignal.timeout(60000), ...(signal ? [signal] : [])]),
-        redirect: 'error',
-      })
-      if (!res.ok) throw new Error('Catalog unavailable')
-      const parsed = catalogue.parse(await res.json())
-      const models = parsed.data
-        .map((m) => m.id)
-        .filter(
-          (id) =>
-            modelId.safeParse(id).success &&
-            !/(?:^|[-/])(image|imagine|tts|voice|video)(?:-|$)/i.test(id),
-        )
+      const { models, status } = await readCatalogue(
+        key,
+        AbortSignal.any([deadlineSignal(60000), ...(signal ? [signal] : [])]),
+      )
+      if (status < 200 || status >= 300) throw new Error('Catalog unavailable')
       if (models.length) {
         poolModels = [...new Set(models)].sort()
         lastSuccess = Date.now()
@@ -521,5 +539,5 @@ export function createModels(
       signal.removeEventListener('abort', stop)
     }
   }
-  return { providers, generate, refresh }
+  return { providers, generate, refresh, checkCatalog }
 }

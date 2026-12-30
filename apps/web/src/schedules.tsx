@@ -1,10 +1,24 @@
 import { useId, useState } from 'react'
-import { CalendarClock, Pause, Play, Plus, Zap } from 'lucide-react'
 import {
+  Bot,
+  CalendarClock,
+  GitBranch,
+  Inbox,
+  LockKeyhole,
+  Pause,
+  Play,
+  Plus,
+  Zap,
+} from 'lucide-react'
+import {
+  botLabel,
+  formatScheduleTime,
   nextScheduleAt,
+  privateScheduleTeam,
   projectNames,
   scheduleEvents,
   scheduleTrigger,
+  type PrivateScheduleTeam,
   type ProjectKey,
   type Schedule,
   type ScheduleTrigger,
@@ -12,6 +26,7 @@ import {
   type Workspace,
 } from '@piteser/core'
 import { Button, Panel } from '@piteser/ui'
+import { available, BotAvatar, route } from './bots.tsx'
 import type { Dispatch } from './tools.tsx'
 import { QuestionRow } from './workflows.tsx'
 
@@ -24,9 +39,17 @@ const reasons = {
   manual: 'Manual',
 }
 const outcomes = {
+  started: 'Private run started',
+  running: 'Run already in progress',
   prepared: 'Brief prepared',
   pending: 'Already waiting in Inbox',
   unavailable: 'Workflow unavailable',
+}
+function outcomeLabel(run: Schedule['history'][number]) {
+  const label = outcomes[run.outcome]
+  if (run.deferred === 'model') return label + ' · Model unavailable'
+  if (run.deferred === 'capacity') return label + ' · All slots busy'
+  return label
 }
 const field = 'field mt-1 h-11 font-normal text-foreground'
 type Props = {
@@ -45,25 +68,78 @@ function description(trigger: ScheduleTrigger) {
   return when + ' · ' + trigger.at + ' · ' + trigger.timeZone
 }
 function format(instant: number, trigger: ScheduleTrigger) {
-  return new Date(instant).toLocaleString(undefined, {
-    dateStyle: 'medium',
-    timeStyle: 'short',
-    ...(trigger.kind === 'time' ? { timeZone: trigger.timeZone } : {}),
-  })
+  return formatScheduleTime(instant, trigger.kind === 'time' ? trigger.timeZone : undefined)
+}
+
+function PrivateTeam({ team, state }: { team: PrivateScheduleTeam; state: Workspace }) {
+  return (
+    <section aria-label="Private team and repository snapshots" className="grid min-w-0 gap-1">
+      <ol className="divide-y border-y">
+        {[...team.specialists, team.coordinator].map((bot, index) => (
+          <li key={bot.id} className="flex min-w-0 items-start gap-2 py-2">
+            <BotAvatar id={bot.id} name={bot.name} className="size-7 shrink-0" />
+            <div className="min-w-0 flex-1">
+              <strong className="text-[13px] font-semibold">
+                {bot.coordinator ? 'Coordinator' : index + 1} · {botLabel(bot)}
+              </strong>
+              <p className="text-xs text-muted-foreground">
+                {route(state, bot)}
+                {!available(state, bot) && <span className="text-destructive"> · Unavailable</span>}
+              </p>
+              {team.repositories[index]?.map((repo) => (
+                <p key={repo} className="mt-0.5 flex items-start gap-1 text-xs">
+                  <GitBranch aria-hidden className="mt-0.5 size-3 shrink-0" />
+                  {repo}
+                </p>
+              ))}
+            </div>
+          </li>
+        ))}
+      </ol>
+      <p className="flex items-start gap-1.5 text-xs text-muted-foreground">
+        <LockKeyhole aria-hidden className="mt-0.5 size-3.5 shrink-0" />
+        <span>
+          {team.repositories.some((repos) => repos.length)
+            ? 'Only the listed read-only repository snapshots are shared.'
+            : 'No repository snapshots are shared.'}{' '}
+          Runs stay on the private Board. Posting and live lookups are disabled.
+        </span>
+      </p>
+    </section>
+  )
 }
 
 function Editor({
   item,
   jobs,
+  state,
   dispatch,
   close,
 }: {
   item?: Schedule | undefined
   jobs: Workflow[]
+  state: Workspace
   dispatch: Dispatch
   close: () => void
 }) {
-  const [workflowId, choose] = useState(item?.workflowId ?? jobs[0]?.id)
+  function selection(workflowId: string | undefined) {
+    const job = jobs.find((candidate) => candidate.id === workflowId)
+    return { workflowId, job, team: job && privateScheduleTeam(job, state) }
+  }
+  // Keep the displayed version and team fixed while another device edits
+  // the workspace. The server checks these exact snapshots again at save.
+  const [{ workflowId, job, team }, choose] = useState(() =>
+    selection(item?.workflowId ?? jobs[0]?.id),
+  )
+  const [automatic, setAutomatic] = useState(item ? !!item.privateRunKey : true)
+  const privateRun = automatic ? team : undefined
+  const current = selection(workflowId)
+  const stale =
+    job?.version !== current.job?.version ||
+    (privateRun && JSON.stringify(privateRun) !== JSON.stringify(current.team))
+  const offline =
+    privateRun &&
+    [privateRun.coordinator, ...privateRun.specialists].some((bot) => !available(state, bot))
   const [kind, setKind] = useState<ScheduleTrigger['kind']>(item?.trigger.kind ?? 'time')
   const [clock, setClock] = useState<Clock>(
     item?.trigger.kind === 'time'
@@ -81,13 +157,17 @@ function Editor({
   )
   const [busy, setBusy] = useState(false)
   const zoneList = useId()
-  const job = jobs.find((candidate) => candidate.id === workflowId)
   const trigger = scheduleTrigger.safeParse(kind === 'time' ? clock : { kind, event }).data
   const next = trigger && nextScheduleAt(trigger, Date.now())
   async function save() {
-    if (!job || !trigger) return
+    if (busy || !job || !trigger || stale || offline) return
     setBusy(true)
-    const config = { workflowId: job.id, workflowVersion: job.version, trigger }
+    const config = {
+      workflowId: job.id,
+      workflowVersion: job.version,
+      trigger,
+      ...(privateRun ? { privateRun } : {}),
+    }
     const ok = await dispatch(
       item
         ? { type: 'schedule.edit', id: item.id, expected: item.version, ...config }
@@ -107,8 +187,12 @@ function Editor({
       >
         <label className="section-label">
           Workflow
-          <select className={field} value={workflowId} onChange={(e) => choose(e.target.value)}>
-            {!job && <option value={workflowId}>Choose a workflow</option>}
+          <select
+            className={field}
+            value={workflowId}
+            onChange={(e) => choose(selection(e.target.value))}
+          >
+            {!current.job && <option value={workflowId}>Choose a workflow</option>}
             {jobs.map((job) => (
               <option key={job.id} value={job.id}>
                 {job.title}
@@ -221,26 +305,90 @@ function Editor({
             </p>
           </>
         )}
+        {job && (
+          <div className="grid min-w-0 gap-2 rounded-xl border bg-[var(--surface)] px-3 py-2 text-sm">
+            {team ? (
+              <label className="flex min-h-9 cursor-pointer items-center gap-2 font-semibold">
+                <input
+                  type="checkbox"
+                  checked={automatic}
+                  disabled={busy}
+                  onChange={(e) => setAutomatic(e.target.checked)}
+                  className="size-4 shrink-0 accent-[var(--brand)]"
+                />
+                <Bot aria-hidden className="size-4 shrink-0 text-[var(--brand)]" />
+                Run privately on each trigger
+              </label>
+            ) : (
+              <p className="flex items-center gap-1.5 font-semibold">
+                <Inbox aria-hidden className="size-4 text-[var(--brand)]" />
+                Inbox review required
+              </p>
+            )}
+            {privateRun ? (
+              <>
+                <p className="text-[13px]">Done when · {job.finish}</p>
+                <PrivateTeam team={privateRun} state={state} />
+              </>
+            ) : (
+              <p className="text-[13px] text-muted-foreground">
+                {job.kind === 'delivery'
+                  ? 'Live delivery checks need your approval.'
+                  : job.inputs.length
+                    ? 'This workflow needs answers before it can start.'
+                    : !team
+                      ? 'The private team is unavailable.'
+                      : 'Each trigger prepares a private draft.'}{' '}
+                Review the brief and start the team from Inbox.
+              </p>
+            )}
+          </div>
+        )}
         <div className="border-t pt-2 text-sm">
           {item &&
             (!trigger ||
               job?.id !== item.workflowId ||
               job.version !== item.workflowVersion ||
-              description(trigger) !== description(item.trigger)) && (
+              description(trigger) !== description(item.trigger) ||
+              !!item.privateRunKey !== !!privateRun) && (
               <p className="text-muted-foreground">
-                Previously · {item.title} · {description(item.trigger)}
+                Previously · {item.title} · {description(item.trigger)} ·{' '}
+                {item.privateRunKey ? 'Automatic private runs' : 'Inbox drafts'}
               </p>
             )}
           {trigger && <strong>{description(trigger)}</strong>}
           {next && trigger && <p>Next when enabled · {format(next, trigger)}</p>}
           <p className="mt-1 text-xs text-muted-foreground">
-            Missed runs combine into one private Inbox brief. No model runs, lookups or messages
-            until you review the brief and start work.
+            {privateRun
+              ? 'Saving authorizes this team and these models to run without further review. Missed triggers combine into one run.'
+              : 'Missed triggers combine into one Inbox draft. Agents wait for your review.'}
           </p>
           {item && !item.enabled && <p className="mt-2">This schedule will stay paused.</p>}
         </div>
-        <Button size="lg" type="submit" disabled={busy || !job || !trigger}>
-          {item ? 'Save changes' : 'Enable schedule'}
+        {stale ? (
+          <div role="alert" className="text-sm text-destructive">
+            The workflow, team or snapshots changed. Review the latest settings before saving.
+            {current.job && (
+              <Button
+                type="button"
+                variant="outline"
+                className="mt-1"
+                onClick={() => choose(current)}
+              >
+                Review latest settings
+              </Button>
+            )}
+          </div>
+        ) : (
+          offline && (
+            <p role="alert" className="text-sm text-destructive">
+              A model is unavailable. Restore access or turn off automatic runs to save Inbox
+              drafts.
+            </p>
+          )
+        )}
+        <Button size="lg" type="submit" disabled={busy || !job || !trigger || stale || offline}>
+          {privateRun ? 'Authorize private runs' : item ? 'Save changes' : 'Enable schedule'}
         </Button>
       </form>
     </Panel>
@@ -253,6 +401,7 @@ function Row({ item, state, dispatch, edit }: Props & { item: Schedule; edit: ()
   const last = item.history[0]
   const pending = state.questions?.find((q) => q.workflow.id === item.workflowId)
   const Icon = item.trigger.kind === 'time' ? CalendarClock : Zap
+  const Mode = item.privateRunKey ? Bot : Inbox
   async function change(type: 'schedule.set' | 'schedule.prepare' | 'schedule.delete') {
     setBusy(true)
     const revision = { id: item.id, expected: item.version }
@@ -275,12 +424,23 @@ function Row({ item, state, dispatch, edit }: Props & { item: Schedule; edit: ()
           </span>
         </div>
         <p className="mt-0.5">{description(item.trigger)}</p>
+        <p className="mt-1 flex items-center gap-1.5 text-xs font-medium">
+          <Mode aria-hidden className="size-3.5 text-[var(--brand)]" />
+          {item.privateRunKey ? 'Automatic private runs' : 'Inbox drafts'}
+        </p>
+        {item.privateRunKey && item.enabled && (
+          <p className="mt-1 text-xs text-muted-foreground">
+            {pending
+              ? 'New triggers wait while this workflow has a draft in Inbox.'
+              : 'Prepare now always creates a draft for review.'}
+          </p>
+        )}
       </div>
       <div>
         <div className="flex flex-wrap items-baseline gap-x-3 text-muted-foreground">
           {item.blocked ? (
             <p className="text-[var(--warning)]">
-              Paused because the workflow or team changed. Edit to review it.
+              Workflow, team or snapshot settings changed. Edit to review before resuming.
             </p>
           ) : (
             item.enabled && (
@@ -294,12 +454,12 @@ function Row({ item, state, dispatch, edit }: Props & { item: Schedule; edit: ()
           {last ? (
             <details className="basis-full">
               <summary className="cursor-pointer py-1.5 hover:text-foreground pointer-coarse:py-3">
-                Last · {format(last.at, item.trigger)} · {outcomes[last.outcome]}
+                Last · {format(last.at, item.trigger)} · {outcomeLabel(last)}
               </summary>
               <ol className="divide-y border-l pl-3">
                 {item.history.map((run, index) => (
                   <li key={index} className="py-1.5 text-xs">
-                    {format(run.at, item.trigger)} · {reasons[run.reason]} · {outcomes[run.outcome]}
+                    {format(run.at, item.trigger)} · {reasons[run.reason]} · {outcomeLabel(run)}
                   </li>
                 ))}
               </ol>
@@ -353,8 +513,8 @@ function Row({ item, state, dispatch, edit }: Props & { item: Schedule; edit: ()
       {confirm && (
         <Panel title="Delete schedule?" close={() => ask(false)}>
           <p className="mb-4 text-sm">
-            Stop future reminders for “{item.title}” and remove this run history. Any brief already
-            in Inbox stays there.
+            Stop future checks for “{item.title}” and remove this history. Existing Inbox drafts and
+            Board work stay in place.
           </p>
           <Button
             variant="destructive"
@@ -388,11 +548,17 @@ export function Schedules({ state, dispatch, project, openWorkflows }: Props) {
           {!schedules.length && (
             <article>
               <div>
-                <h2>{jobs.length ? 'Choose when to prepare a brief' : 'Start with a workflow'}</h2>
+                <h2>
+                  {!jobs.length
+                    ? 'Start with a workflow'
+                    : jobs.some((job) => privateScheduleTeam(job, state))
+                      ? 'Choose when to run a workflow'
+                      : 'Choose when to prepare a brief'}
+                </h2>
                 <p className="mt-0.5 text-muted-foreground">
                   {jobs.length
-                    ? 'Set a time or choose an event. Review each draft in Inbox before any agent starts.'
-                    : 'Save a brief and team in Workflows, then choose when to prepare the draft.'}
+                    ? 'Set a time or choose an event. Research without inputs can run privately. Inputs and live checks need your review in Inbox.'
+                    : 'Save a brief and team in Workflows, then choose when to run it.'}
                 </p>
               </div>
               {!jobs.length && openWorkflows && (
@@ -421,6 +587,7 @@ export function Schedules({ state, dispatch, project, openWorkflows }: Props) {
         <Editor
           item={action === 'new' ? undefined : action}
           jobs={jobs}
+          state={state}
           dispatch={dispatch}
           close={() => edit(undefined)}
         />

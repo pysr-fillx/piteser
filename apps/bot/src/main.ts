@@ -23,6 +23,7 @@ import {
 import { listen, webOptions } from './http/web.ts'
 import { Sessions } from './http/sessions.ts'
 import { ChannelFiles } from './channels/files.ts'
+import { createToolProbes } from './operations/tools.ts'
 
 const env = process.env
 const directory = env.PITESER_DATA_DIR?.trim() || join(homedir(), '.local/share/piteser/agent')
@@ -119,6 +120,10 @@ async function start(webOnly: boolean) {
       if (!webOnly) scribe = await openScribe(env, directory)
       server = await listen(agent, {
         ...web,
+        toolProbes: createToolProbes(env, models.checkCatalog),
+        ...(env.PITESER_OPERATIONS_LOG === '1'
+          ? { logOperations: (line: string) => console.log(line) }
+          : {}),
         ...(scribe ? { scribe } : {}),
         ...(files ? { channelFiles: files } : {}),
         refresh: () => models.refresh(agent.shutdown.signal),

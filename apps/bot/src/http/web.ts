@@ -6,14 +6,16 @@ import { z, ZodError } from 'zod'
 import { parseInput, replyStream } from '@piteser/ag-ui'
 import { AgentError, type Agent } from '@piteser/agent'
 import { historySearch, id, request, SetupError, timelineRequest } from '@piteser/core'
+import { consoleRoot, isDomain } from '@piteser/core/operations'
 import { ScribeError, type ScribeService } from '@piteser/telegram'
 import { Notifications } from '../push.ts'
 import { Sessions } from './sessions.ts'
 import { AttachmentError } from '@piteser/core/file-check'
 import { binary, fileRequest, fileDraft, jsonBody as body } from './files.ts'
 import type { ChannelFiles } from '../channels/files.ts'
+import { createOperations, type OperationsOptions } from './operations.ts'
 
-type Options = {
+type Options = OperationsOptions & {
   port: number
   publicOrigin?: string
   directory?: string
@@ -46,6 +48,15 @@ async function asset(res: ServerResponse, path: string, directory: string) {
   if (name.startsWith('/assets/'))
     res.setHeader('Cache-Control', 'public, max-age=31536000, immutable')
   res.end(contents)
+}
+
+// Only the named application roots and generated files under assets/ are
+// public. Never use a decoded request path or query string as a file name.
+function dashboardPage(pathname: string) {
+  if (pathname === consoleRoot || pathname === consoleRoot + '/') return 'work'
+  if (!pathname.startsWith(consoleRoot + '/')) return
+  const page = /^\/([a-z]+)\/?$/.exec(pathname.slice(consoleRoot.length))?.[1]
+  if (page && isDomain(page)) return page
 }
 
 function json(res: ServerResponse, value: unknown, status = 200) {
@@ -100,6 +111,7 @@ export async function listen(agent: Agent, options: Options) {
     throw new SetupError('Build the PWA with npm run build before starting the web interface.')
   })
   const sessions = new Sessions(agent.store)
+  const operations = createOperations(agent, options)
   const notifications = new Notifications(agent.store, options.subject)
   const scribe = typeof options.scribe === 'object' ? options.scribe : undefined
   type StreamKind = 'workspace' | 'scribe' | 'reply'
@@ -140,19 +152,24 @@ export async function listen(agent: Agent, options: Options) {
     ) {
       throw new AgentError('Unexpected origin.', 403)
     }
+    const path = req.url ?? '/'
+    const [pathname = ''] = path.split('?', 1)
     const secure = origin.startsWith('https:')
     if (secure) {
       res.setHeader('Strict-Transport-Security', 'max-age=31536000')
       if (req.headers['x-forwarded-proto'] === 'http') {
         if (req.method !== 'GET') throw new AgentError('HTTPS required.', 403)
-        res.writeHead(308, { Location: origin + '/' })
+        res.writeHead(308, { Location: origin + (dashboardPage(pathname) ? path : '/') })
         res.end()
         return
       }
     }
-    const path = req.url ?? '/'
     if (!path.startsWith('/api/')) {
       if (req.method !== 'GET') throw new AgentError('Not found.', 404)
+      const page = dashboardPage(pathname)
+      if (page) return asset(res, '/', join(directory, 'console', page))
+      if (pathname.startsWith(consoleRoot + '/assets/'))
+        return asset(res, pathname.slice(consoleRoot.length), join(directory, 'console'))
       return asset(res, path, directory)
     }
 
@@ -170,6 +187,18 @@ export async function listen(agent: Agent, options: Options) {
       return json(res, { paired: true })
     }
     if (!session) throw new AgentError('Pair this device to continue.', 401)
+    if (path.startsWith('/api/operations/')) {
+      if (req.method !== 'POST') throw new AgentError('Not found.', 404)
+      const site = req.headers['sec-fetch-site']
+      if (site && site !== 'same-origin') throw new AgentError('Unexpected origin.', 403)
+      const payload = await body(req)
+      if (!sessions.active(session)) throw new AgentError('Pair this device again.', 401)
+      const result = await operations.request(path.slice('/api/operations/'.length), payload, () =>
+        sessions.active(session),
+      )
+      if (!sessions.active(session)) throw new AgentError('Pair this device again.', 401)
+      return json(res, result)
+    }
     if (/^\/api\/(attachments|channel-files)(?:[/?]|$)/.test(path)) {
       const site = req.headers['sec-fetch-site']
       if (site && site !== 'same-origin') throw new AgentError('Unexpected origin.', 403)
@@ -291,14 +320,11 @@ export async function listen(agent: Agent, options: Options) {
       }
       default:
         if (route.startsWith('GET /api/discussions/')) {
-          const post = agent.store.read(
-            'discussion',
-            id.parse(path.slice('/api/discussions/'.length)),
-          )
+          const post = agent.readDiscussion(id.parse(path.slice('/api/discussions/'.length)))
           if (post) return json(res, post)
         }
         if (route.startsWith('GET /api/threads/')) {
-          const thread = agent.store.read('thread', id.parse(path.slice('/api/threads/'.length)))
+          const thread = agent.readThread(id.parse(path.slice('/api/threads/'.length)))
           if (thread) return json(res, thread)
         }
         throw new AgentError('Not found.', 404)
@@ -343,8 +369,15 @@ export async function listen(agent: Agent, options: Options) {
     }
   }
   const detach = agent.store.subscribe((notice) => {
+    operations.event(notice)
     if (notice.type === 'thread.deleted') options.channelFiles?.remove(notice.id)
     broadcast('event: revision\ndata: ' + notice.revision + '\n\n')
+  })
+  // If even the retry record cannot be persisted, refresh the in-memory
+  // status without inventing a journal revision or broadcasting rule IDs.
+  const detachSchedule = agent.onScheduleUnavailable(() => {
+    operations.scheduleUnavailable()
+    broadcast('event: schedule\ndata: unavailable\n\n')
   })
   const detachScribe = scribe?.subscribe(({ type }) => {
     if (type === 'room.approved' || type === 'room.revoked' || type === 'account.reset')
@@ -370,6 +403,7 @@ export async function listen(agent: Agent, options: Options) {
       clearInterval(heartbeat)
       clearInterval(catalog)
       detach()
+      detachSchedule()
       detachScribe?.()
       const stopped = new Promise<void>((resolve) => server.close(() => resolve()))
       server.closeAllConnections()

@@ -1,3 +1,4 @@
+import { deadlineSignal } from '@piteser/core/deadlines'
 import { App, LogLevel, webApi } from '@slack/bolt'
 import {
   slackMention,
@@ -9,7 +10,12 @@ import { z } from 'zod'
 import { readSettings, SetupError, type SlackSettings } from './config.ts'
 import { slackDirectory, type DirectoryAccess } from './directory.ts'
 import { slackHistory } from './history.ts'
-import { makeRouter, type MessageHandler, type MentionHandler } from './router.ts'
+import {
+  makeRouter,
+  SlackReplyRejected,
+  type MessageHandler,
+  type MentionHandler,
+} from './router.ts'
 import manifest from '../../../manifest.json' with { type: 'json' }
 
 export { readSettings, SetupError, type SlackSettings }
@@ -71,7 +77,7 @@ function mentionTransport(
         const response = await fetchImpl('https://slack.com/api/chat.postMessage', {
           method: 'POST',
           redirect: 'error',
-          signal: AbortSignal.any([signal, AbortSignal.timeout(12000)]),
+          signal: AbortSignal.any([signal, deadlineSignal(12000)]),
           headers: {
             authorization: 'Bearer ' + botToken,
             'content-type': 'application/json; charset=utf-8',
@@ -179,7 +185,7 @@ export async function createSlackConnector(
     async confirmDirect(request) {
       // Recheck membership, unshared status and the live, unedited tag before
       // publishing findings. Names and a saved notification are insufficient.
-      const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(30000)])
+      const signal = AbortSignal.any([controller.signal, deadlineSignal(30000)])
       const current = await history.replay(request, signal)
       const folded = (s: string) => s.trim().replace(/\s+/gu, ' ')
       return (
@@ -212,9 +218,24 @@ export async function createSlackConnector(
   const route = makeRouter(
     identity,
     handler,
-    async (reply) => {
-      const response = await app.client.chat.postMessage(reply)
-      if (!response.ok) throw new Error('Slack did not confirm the reply')
+    async (reply, tracked) => {
+      const response = await app.client.chat.postMessage(reply).catch((error: unknown) => {
+        if (
+          error instanceof webApi.WebAPIRateLimitedError ||
+          (error instanceof webApi.WebAPIPlatformError && !uncertain.has(error.data.error))
+        )
+          throw new SlackReplyRejected()
+        throw error
+      })
+      if (
+        !response.ok ||
+        (tracked &&
+          (!slackMention.shape.messageTs.safeParse(response.ts).success ||
+            response.channel !== reply.channel ||
+            (response.message?.thread_ts !== undefined &&
+              response.message.thread_ts !== reply.thread_ts)))
+      )
+        throw new Error('Slack did not confirm the reply')
     },
     report,
     options.onMention,
