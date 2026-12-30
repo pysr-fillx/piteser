@@ -7,6 +7,7 @@ import {
   Plus,
   Workflow as WorkflowIcon,
 } from 'lucide-react'
+import { OperationsLink } from './operations-link.tsx'
 import {
   botLabel,
   projectKey,
@@ -566,6 +567,9 @@ export function Workflows({
                     </span>
                   </div>
                   <p className="mt-0.5 line-clamp-2 text-muted-foreground">{job.brief}</p>
+                  <OperationsLink domain="automations" target={{ kind: 'workflow', id: job.id }}>
+                    Run history
+                  </OperationsLink>
                 </div>
                 <div>
                   <p>

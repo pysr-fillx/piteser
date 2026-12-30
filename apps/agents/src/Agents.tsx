@@ -17,7 +17,7 @@ import {
   ToolIcon,
   useDomain,
 } from '@piteser/dashboard'
-import { Button, cn } from '@piteser/ui'
+import { AgentAvatar, Button, cn } from '@piteser/ui'
 import {
   Activity,
   ArrowUpRight,
@@ -79,7 +79,7 @@ function Person({
   selected: boolean
   inspect: () => void
 }) {
-  const { Icon, title } = identity(person)
+  const { title } = identity(person)
   const description = useId()
   // Active and attention are disjoint subsets of open. The bar partitions all assignments.
   const counts = [
@@ -103,14 +103,7 @@ function Person({
       )}
     >
       <span className="flex items-center gap-2.5">
-        <span
-          className={cn(
-            'grid size-8 shrink-0 place-items-center rounded-lg',
-            selected ? 'bg-primary text-primary-foreground' : 'bg-secondary text-muted-foreground',
-          )}
-        >
-          <Icon aria-hidden className="size-[18px]" />
-        </span>
+        <AgentAvatar id={person.id} name={person.name} className="size-8" />
         <span className="grid min-w-0 flex-1 gap-0.5">
           <span className="font-semibold leading-5">{person.name}</span>
           <span className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-muted-foreground tabular-nums">
@@ -311,8 +304,12 @@ export default function Agents() {
     setInput(next)
   }
   return (
-    <div className="grid min-w-0 items-start gap-3 md:grid-cols-[clamp(16rem,26%,20rem)_minmax(0,1fr)]">
-      <Card role="region" aria-label="Agent roster" className="min-w-0 md:sticky md:top-3">
+    <div className="grid min-w-0 items-start gap-3 @min-[720px]/dashboard:grid-cols-[clamp(16rem,26%,20rem)_minmax(0,1fr)]">
+      <Card
+        role="region"
+        aria-label="Agent roster"
+        className="min-w-0 @min-[720px]/dashboard:sticky @min-[720px]/dashboard:top-3"
+      >
         <div className="grid min-w-0 gap-2 border-b p-3">
           <div className="flex items-center justify-between">
             <h2 className="flex items-center gap-2 font-semibold">
@@ -347,7 +344,7 @@ export default function Agents() {
             ))}
           </div>
         </div>
-        <div className="grid max-h-40 min-w-0 gap-1 overflow-y-auto p-1.5 md:max-h-[calc(100dvh-10rem)]">
+        <div className="grid max-h-40 min-w-0 gap-1 overflow-y-auto p-1.5 @min-[720px]/dashboard:max-h-[calc(100dvh-10rem)]">
           {roster.map((agent) => (
             <Person
               key={agent.id}

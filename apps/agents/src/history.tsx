@@ -134,10 +134,10 @@ export function Assignments({
               size="icon-xs"
               variant="ghost"
               className="text-muted-foreground pointer-coarse:size-8"
-              title="View activity"
+              title="View event log"
               asChild
             >
-              <a aria-label={'Activity for ' + title} href={href('activity', { kind, id })}>
+              <a aria-label={'Event log for ' + title} href={href('activity', { kind, id })}>
                 <Activity aria-hidden className="size-4" />
               </a>
             </Button>

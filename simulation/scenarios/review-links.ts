@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { brief, type Command } from '@piteser/core'
-import { workResult } from '@piteser/core/operations/work'
+import { decisionWork, workResult } from '@piteser/core/operations/work'
 import { activityResult } from '@piteser/core/operations/activity'
 import { scenario } from '../harness.ts'
 
@@ -49,11 +49,11 @@ export default scenario('review-links', async (sim) => {
       assert.equal(review?.kind, 'approval')
       assert.equal(review.id, id)
       assert.equal(current.intake?.entry, threadId + '-first')
-      assert.ok(
-        brief(app.agent.snapshot()).decisions.some(
-          (item) => item.kind === 'approval' && item.value.id === id,
-        ),
+      const decision = brief(app.agent.snapshot()).decisions.find(
+        (item) => item.kind === 'approval' && item.value.id === id,
       )
+      assert.ok(decision)
+      assert.deepEqual(decisionWork(decision), work)
       return { kind: review.kind, id: review.id, expected: review.expected }
     }
     const count = lookups

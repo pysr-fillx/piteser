@@ -1,40 +1,16 @@
 @import 'tailwindcss';
 @import 'tw-animate-css';
 @source "../../../packages/ui/src";
-@custom-variant dark (&:is(.dark *));
+@source "../../../packages/dashboard/src";
+@source "../../work/src";
+@source "../../agents/src";
+@source "../../tools/src";
+@source "../../automations/src";
+@source "../../activity/src";
+@source "../../intake/src";
+@import '../../../packages/ui/src/workspace.css';
 
-@font-face {
-  font-family: Geist;
-  font-style: normal;
-  font-display: swap;
-  font-weight: 100 900;
-  src: url('@fontsource-variable/geist/files/geist-latin-wght-normal.woff2') format('woff2');
-}
-@theme inline {
-  --font-sans: Geist, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
-  --color-primary: var(--foreground);
-  --color-primary-foreground: var(--background);
-  --color-secondary: var(--secondary);
-  --color-secondary-foreground: var(--foreground);
-  --color-muted-foreground: var(--muted);
-  --color-accent: var(--accent);
-  --color-accent-foreground: var(--foreground);
-  --color-destructive: var(--destructive);
-  --color-border: var(--border);
-  --color-input: var(--border);
-  --color-ring: #839bf2;
-}
 :root {
-  --background: #fff;
-  --foreground: #171719;
-  --muted: #686971;
-  --secondary: #f5f5f7;
-  --accent: #ededf0;
-  --border: #e5e5e9;
-  --sidebar: #fafafa;
-  --destructive: #c2313d;
   --expanded-height: 100lvh;
   --viewport-height: 100dvh;
   --viewport-top: 0px;
@@ -44,7 +20,6 @@
   --bottom: env(safe-area-inset-bottom, 0px);
   --keyboard-inset: var(--bottom);
   --available: calc(var(--viewport-height) - var(--top) - var(--keyboard-inset));
-  color-scheme: light;
   -webkit-text-size-adjust: 100%;
 }
 /* WebKit can reserve another status-bar-sized strip below older Home Screen
@@ -60,17 +35,6 @@
     0px,
     var(--bottom) - clamp(0px, var(--expanded-height) - var(--viewport-height), var(--top))
   );
-}
-:root.dark {
-  --background: #141416;
-  --foreground: #f7f7f8;
-  --muted: #aaaab4;
-  --secondary: #232326;
-  --accent: #2b2b30;
-  --border: #36363c;
-  --sidebar: #19191c;
-  --destructive: #f56574;
-  color-scheme: dark;
 }
 @layer base {
   * {
@@ -153,7 +117,7 @@
     line-height: 1.6;
   }
   .sidebar {
-    width: clamp(288px, 27vw, 356px);
+    width: var(--rail-width);
     flex-shrink: 0;
     background: var(--sidebar);
     border-right: 1px solid var(--border);
@@ -184,22 +148,6 @@
 }
 
 @layer utilities {
-  .sidebar .sidebar-action {
-    display: flex;
-    justify-content: flex-start;
-    min-height: 44px;
-    width: 100%;
-    font-size: 15px;
-    gap: 12px;
-    & svg {
-      width: 18px;
-      height: 18px;
-      color: var(--muted);
-    }
-    &[aria-current] {
-      background-color: var(--accent);
-    }
-  }
   .chat-header > button[data-size='icon'],
   .sidebar header > button[data-size='icon'] {
     width: 44px;
@@ -398,7 +346,7 @@
   }
   /* Center a single pane on portrait foldables. */
   @media (min-width: 550px) and (max-width: 759px) {
-    #root > main:not(.home, .board-page) {
+    #root > main:not(.home, .work-page) {
       margin-inline: auto;
       max-width: 620px;
     }

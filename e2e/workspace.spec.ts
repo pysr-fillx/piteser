@@ -1,6 +1,7 @@
 import { createECDH, randomBytes } from 'node:crypto'
 import { test as base, expect, type Page } from '@playwright/test'
 import { serve, type Fixture } from './fixture.ts'
+import { sidebar } from './navigation.ts'
 
 const test = base.extend<{ app: Fixture }>({ app: serve })
 const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true })
@@ -288,8 +289,9 @@ test('the phone briefing opens private chats with searchable previews, synced pi
   await expect(page.getByRole('heading', { name: 'Chats' })).toBeVisible()
   await expect(button(page, 'Close sidebar')).toBeVisible()
   await expect(page.getByRole('navigation', { name: 'Primary' })).toHaveCount(0)
-  await expect(button(page, 'Agents')).toBeInViewport()
-  await expect(button(page, 'Board')).toBeInViewport()
+  await expect(page.getByRole('link', { name: 'Agents', exact: true })).toBeInViewport()
+  await expect(page.getByRole('link', { name: 'Work', exact: true })).toBeInViewport()
+  await expect(page.getByRole('navigation', { name: 'Workspace' })).not.toContainText('Board')
   await expect(button(page, 'Tools')).toBeInViewport()
   await button(page, 'New chat').click()
   await send(page, 'Weekend plans')
@@ -331,7 +333,7 @@ test('the phone briefing opens private chats with searchable previews, synced pi
   await page.setViewportSize({ width: 951, height: 669 })
   await expect(pinned).toContainText('Thursday')
   await expect(composer).toHaveValue('Keep this draft on Thursday')
-  await button(page, 'Board').click()
+  await sidebar(page, 'Board')
   await expect(button(page, 'New post')).toBeVisible()
   await button(page, 'Back to chat').click()
   await expect(composer).toHaveValue('Keep this draft on Thursday')
@@ -551,7 +553,8 @@ test('Board notifications open the list and leave an open draft intact', async (
   await page.goto(app.origin + '/#board')
   await expect(button(page, 'New post')).toBeVisible()
   await expect(button(page, 'Pilot review')).toBeVisible()
-  await expect(page).toHaveURL(app.origin + '/')
+  await expect(page).toHaveURL(app.origin + '/console?view=board')
+  await expect(button(page, 'Board')).toHaveAttribute('aria-pressed', 'true')
   expect(await page.evaluate(() => sessionStorage.getItem('discussion'))).toBeNull()
 })
 
@@ -859,6 +862,11 @@ test.describe('Installed Duo with a layout viewport shorter than its display', (
     await button(page, 'Close inbox').click()
     for (const label of ['Board', 'Tools'] as const) {
       await button(page, 'Open sidebar').click()
+      if (label === 'Board') {
+        const work = page.getByRole('link', { name: 'Work', exact: true })
+        await expect(work).toBeInViewport({ ratio: 1 })
+        await work.click()
+      }
       await expect(button(page, label)).toBeInViewport({ ratio: 1 })
       await button(page, label).click()
       await expect(button(page, 'Back to chat')).toBeInViewport({ ratio: 1 })

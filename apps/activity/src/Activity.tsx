@@ -41,7 +41,7 @@ function WorkTrace({ item }: { item: ActivitySelection }) {
     <Card
       className={cn(
         'grid min-w-0 items-center gap-3 p-3',
-        item.delivery && 'md:grid-cols-[minmax(0,1.7fr)_minmax(15rem,1fr)]',
+        item.delivery && '@min-[720px]/dashboard:grid-cols-[minmax(0,1.7fr)_minmax(15rem,1fr)]',
       )}
     >
       <div className="min-w-0 space-y-2">
@@ -100,7 +100,7 @@ function WorkTrace({ item }: { item: ActivitySelection }) {
         </div>
       </div>
       {item.delivery && (
-        <div className="grid min-w-0 gap-2 border-t pt-3 md:border-t-0 md:border-l md:pt-0 md:pl-4">
+        <div className="grid min-w-0 gap-2 border-t pt-3 @min-[720px]/dashboard:border-t-0 @min-[720px]/dashboard:border-l @min-[720px]/dashboard:pt-0 @min-[720px]/dashboard:pl-4">
           <Delivery summary={item.delivery} />
           {item.routing && <p className="text-xs text-muted-foreground">{item.routing}</p>}
         </div>
@@ -207,7 +207,7 @@ export default function Activity() {
           </Button>
         )}
       </div>
-      <div className="grid min-w-0 items-start gap-2.5 lg:grid-cols-[minmax(0,1fr)_19rem] 2xl:grid-cols-[minmax(0,1fr)_21rem]">
+      <div className="grid min-w-0 items-start gap-2.5 @min-[56rem]/dashboard:grid-cols-[minmax(0,1fr)_19rem] @min-[86rem]/dashboard:grid-cols-[minmax(0,1fr)_21rem]">
         <ServiceHealth />
         <div className="min-w-0 space-y-2.5">
           {query.error || !data ? (

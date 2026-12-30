@@ -63,7 +63,7 @@ In the combined Slack and web app, a paired owner can start a single-project Boa
 ]
 ```
 
-3. In **Board → Delegate**, choose specialists from the approved project (`cashmine` or `fillx`). Include the exact report title, one channel such as `#team-reports`, and one delivery day such as `2026-12-28` or `Mon Dec 28`. A date without a year uses the nearest occurrence to the original Board post. Missing or conflicting dates, channels or matching rules skip the check. Start a fresh delegation to check again.
+3. In **Work → Board → Delegate**, choose specialists from the approved project (`cashmine` or `fillx`). Include the exact report title, one channel such as `#team-reports`, and one delivery day such as `2026-12-28` or `Mon Dec 28`. A date without a year uses the nearest occurrence to the original Board post. Missing or conflicting dates, channels or matching rules skip the check. Start a fresh delegation to check again.
 
 With `previous_week`, the report's Slack fallback text must start with the title and the preceding Monday–Sunday dates, for example `Weekly analytics Mon 2026-12-21 to Sun 2026-12-27`. Omit `period` for a report identified by an exact first line or header. Use up to 32 rules in a 16 KiB file. Remove a rule and restart to revoke future checks.
 

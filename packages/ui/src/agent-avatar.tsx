@@ -1,6 +1,16 @@
 import { useId } from 'react'
-import { cn } from '@piteser/ui'
-import { Orb } from './welcome.tsx'
+import { cn } from './utils.ts'
+
+export function Orb({ className }: { className?: string }) {
+  return (
+    <img
+      className={cn('size-8 shrink-0 select-none', className)}
+      src="/orb.svg"
+      draggable={false}
+      alt=""
+    />
+  )
+}
 
 const portraits = {
   planner: { hue: 263, mark: 'antenna' },

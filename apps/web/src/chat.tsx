@@ -10,13 +10,13 @@ import {
   type Turn,
   type Workspace,
 } from '@piteser/core'
-import { Button, cn, Menu } from '@piteser/ui'
+import { Button, cn, Menu, Orb } from '@piteser/ui'
 import { ApprovalCard, tools, type Dispatch, type Tool } from './tools.tsx'
 import { CopyButton } from './copy-button.tsx'
 import { FollowUpCard, type Queue } from './follow-up.tsx'
 import { useRevealEntry, useVisibleResult, type TurnTarget } from './continuity.tsx'
 import { ios } from './device.ts'
-import { Loading, Orb } from './welcome.tsx'
+import { Loading } from './welcome.tsx'
 import { BotAvatar, coordinator } from './bots.tsx'
 import { Handoff } from './handoff.tsx'
 import { Questions } from './workflows.tsx'

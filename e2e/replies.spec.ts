@@ -15,6 +15,8 @@ test('an off-page DM keeps every attempt linked to its own message and work trac
   await page.goto(app.origin + '/console')
   const queue = page.getByRole('region', { name: 'Outgoing replies' })
   await page.getByRole('link', { name: 'Outgoing replies across all matching work' }).click()
+  await expect(queue).toBeFocused()
+  await expect(queue).toBeInViewport()
   await expect(queue.getByRole('link', { name: /Telegram DM/ }).first()).toBeVisible()
   await expect(page.getByRole('button', { name: /Check receipt/ })).toHaveCount(0)
   await page.getByLabel('Source', { exact: true }).selectOption('telegram')

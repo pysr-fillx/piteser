@@ -4,7 +4,7 @@ Use a workflow for investigations you repeat. A workflow saves the brief, the qu
 
 ## Save a workflow
 
-1. Open **Workflows → New workflow**. To start from a completed delegation, open its Board post and select **Save as workflow**. Remove one-time details and sensitive text from the draft before saving it.
+1. Open **Automations → Workflows → New workflow**. To start from a completed delegation, open its Board post and select **Save as workflow**. Remove one-time details and sensitive text from the draft before saving it.
 2. Name the workflow and choose an optional project. Project membership limits which specialists you can select. A project label grants no new access.
 3. Write the brief. For details that change between runs, enter up to six input names on separate lines. For example, a release review can ask for the version and affected service. Every input you define is required before the team starts.
 4. Describe the finish condition under **Done when**. Select the specialists in working order. Deselect and reselect someone to move them to the end.
@@ -26,10 +26,10 @@ The host offers a delivery workflow for each configured project with an eligible
 
 ## Schedule private runs or reminders
 
-1. In **Schedules → New schedule**, select a saved workflow.
+1. In **Automations → Schedules → New schedule**, select a saved workflow.
 2. Set a daily, weekday or weekly time and timezone, or select a local event. Task reports, failed tasks and completed manual Board discussions must match the workflow’s project. Workflows without a project match only work without a project. An event contributes its identity. The source report stays out of the brief. Results from other workflows and automatic Slack research cannot recursively trigger a schedule.
 3. For new research schedules without inputs, **Run privately on each trigger** starts selected. Check the brief, team, models and repository snapshots, then choose **Authorize private runs**. Turn off the checkbox and choose **Enable schedule** to prepare Inbox drafts instead. Existing schedules keep their prior mode. Workflows with required inputs and live verification always use drafts.
-4. Open **Operations → Automations** to check the next run, inspect recent outcomes and follow the links into Intake, Work and Activity. An event check can link to the triggering work as well as the resulting investigation.
+4. Open **Automations → Overview** to check the next run, inspect recent outcomes and follow the links into Intake, Work and Activity. An event check can link to the triggering work as well as the resulting investigation.
 
 ### What a trigger can do
 
