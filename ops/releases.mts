@@ -6,14 +6,14 @@ import { dirname, join } from 'node:path'
 import { promisify } from 'node:util'
 
 const exec = promisify(execFile)
-const repository = 'pysr-fillx/piteser'
-const repositoryId = 1509878906
-const workflowId = 466634821
+export const repository = 'pysr-fillx/piteser'
+export const repositoryId = 1509878906
+export const workflowId = 466634821
 const remote = 'https://github.com/' + repository + '.git'
 const api = 'https://api.github.com/repos/' + repository + '/actions/workflows/ci.yml/runs'
 
 // Both supervisor modules are copied to the host without node_modules.
-function isRecord(value: unknown): value is Record<string, unknown> {
+export function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null
 }
 

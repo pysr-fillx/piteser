@@ -43,8 +43,36 @@ jobs:
         if: matrix.node == 24
         run: npm audit --omit=dev --audit-level=high
 
+  browser-results:
+    name: Verify browser results for main
+    if: github.event_name == 'push' && github.run_attempt == '1'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 1
+    permissions:
+      actions: read
+      contents: read
+      pull-requests: read
+    outputs:
+      matched: ${{ steps.verify.outputs.matched }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - id: verify
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node ops/browser-results.mts
+
   webkit:
     name: webkit ${{ matrix.shard }}
+    needs: browser-results
+    # A skipped verifier (PRs, manual runs and full reruns) must run every shard.
+    if: &run-browsers ${{ !cancelled() && (needs.browser-results.result != 'success' || needs.browser-results.outputs.matched != 'true') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     strategy:
@@ -60,11 +88,16 @@ jobs:
         with:
           node-version-file: .nvmrc
           cache: npm
-      - name: Exercise chat and Work in the paired app
-        run: bash ops/check-browser.sh "${{ matrix.browser }}" "${{ matrix.shard }}"
+      # On PRs this is the tested merge commit, distinct from the branch tip.
+      - name: Exercise chat and Work at ${{ github.sha }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          bash ops/check-browser.sh "${{ matrix.browser }}" "${{ matrix.shard }}"
 
   chromium:
     name: chromium ${{ matrix.shard }}
+    needs: browser-results
+    if: *run-browsers
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     strategy:
