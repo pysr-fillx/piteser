@@ -47,6 +47,8 @@ import { roomName } from './components/message-parts.tsx'
 import { ContentPicker, GroupPicker } from './components/grouping.tsx'
 import { Conversations } from './components/conversations.tsx'
 import { roomKey, ConversationSidebar } from './components/chat-list.tsx'
+import { isSection, section, type Section } from './sections.ts'
+import { Operations } from './components/operations.tsx'
 import './styles.css'
 import './messages.css'
 
@@ -70,6 +72,15 @@ const providers = createRoute({
   validateSearch: z.object({ provider: z.enum(['codex', 'eopay']).optional().catch(undefined) }),
   component: () => <Workspace active="providers" />,
 })
+const operations = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/operations',
+  validateSearch: z.object({ tab: section.catch('agents') }),
+  component: OperationsRoute,
+})
+function OperationsRoute() {
+  return <Workspace active={operations.useSearch().tab} />
+}
 const legacyMessages = createRoute({
   getParentRoute: () => rootRoute,
   path: '/messages',
@@ -79,7 +90,7 @@ const legacyMessages = createRoute({
   },
 })
 const router = createRouter({
-  routeTree: rootRoute.addChildren([messages, providers, legacyMessages]),
+  routeTree: rootRoute.addChildren([messages, providers, operations, legacyMessages]),
 })
 declare module '@tanstack/react-router' {
   interface Register {
@@ -120,7 +131,7 @@ function Ingestion() {
   return <Workspace active={active} />
 }
 
-function Workspace({ active }: { active: View | 'providers' }) {
+function Workspace({ active }: { active: View | 'providers' | Section }) {
   const [help, setHelp] = useState(false)
   return (
     <>
@@ -128,6 +139,8 @@ function Workspace({ active }: { active: View | 'providers' }) {
       <SidebarInset>
         {active === 'providers' ? (
           <Providers />
+        ) : isSection(active) ? (
+          <Operations active={active} />
         ) : (
           <SourceFeed key={active} active={active} onHelp={() => setHelp(true)} />
         )}
