@@ -82,6 +82,51 @@ export async function switchRelease(
   }
 }
 
+const idleMs = 45_000
+const retryMs = 120_000
+
+// Looking up the branch tip uses Git. Only prepare() calls the public Actions
+// API. Check a fresh push more often while it is likely to finish, then fall
+// back to the original interval. Bound API calls even under repeated pushes.
+export function releasePoller(
+  releases: Pick<ReturnType<typeof releaseStore>, 'latest' | 'prepare' | 'prune'>,
+  listener: Listener,
+  current: () => string | undefined,
+  report: (message: string) => void,
+) {
+  let pending: { sha: string; since: number } | undefined
+  let blocked: string | undefined
+  const attempts: number[] = []
+  return async () => {
+    const sha = await releases.latest()
+    const previous = current()
+    if (sha === previous || sha === blocked) {
+      pending = undefined
+      return idleMs
+    }
+    const now = Date.now()
+    if (pending?.sha !== sha) pending = { sha, since: now }
+    while (attempts.length && attempts[0]! <= now - 3_600_000) attempts.shift()
+    if (attempts.length >= 50) {
+      report('Waiting for the release check budget to reset.')
+      return retryMs
+    }
+    attempts.push(now)
+    report('Checking CI for ' + sha)
+    if (!(await releases.prepare(sha))) return now - pending.since < retryMs ? 10_000 : retryMs
+
+    pending = undefined
+    if (await switchRelease(previous, sha, listener)) {
+      blocked = undefined
+      await releases.prune(previous ? [sha, previous] : [sha])
+    } else {
+      blocked = sha
+      report('Rolled back ' + sha + ' to ' + previous + '. Push a fix or restart to retry.')
+    }
+    return idleMs
+  }
+}
+
 async function main() {
   process.umask(0o077)
   const uid = process.getuid?.()
@@ -162,33 +207,21 @@ async function main() {
     await listener.start(status.sha, previous)
   }
 
-  let blocked: string | undefined
   let lastNotice: string | undefined
   const notice = (message: string) => {
     if (message !== lastNotice) log(message)
     lastNotice = message
   }
+  const poll = releasePoller(releases, listener, () => current, notice)
   while (!stopping) {
+    let next = retryMs
     try {
-      const sha = await releases.latest()
-      if (sha !== current && sha !== blocked) {
-        notice('Checking CI for ' + sha)
-        if (await releases.prepare(sha)) {
-          const previous = current
-          if (await switchRelease(previous, sha, listener)) {
-            blocked = undefined
-            await releases.prune(previous ? [sha, previous] : [sha])
-          } else {
-            blocked = sha
-            notice('Rolled back ' + sha + ' to ' + previous + '. Push a fix or restart to retry.')
-          }
-        }
-      }
+      next = await poll()
     } catch {
       if (!alive(child)) throw new Error('No active listener')
       notice('Release check or preparation failed. Keeping the current listener.')
     }
-    await delay(120000)
+    await delay(next)
   }
 }
 

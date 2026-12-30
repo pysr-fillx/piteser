@@ -21,8 +21,7 @@ jobs:
       matrix:
         node: [24, 26]
     runs-on: ubuntu-latest
-    # Node 24 also runs both browser suites and the production-only install.
-    timeout-minutes: ${{ matrix.node == 24 && 20 || 10 }}
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -30,31 +29,69 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ matrix.node }}
-          package-manager-cache: false
-      - run: npm ci --ignore-scripts --no-audit --no-fund
+          cache: npm
+      - run: npm ci --prefer-offline --ignore-scripts --no-audit --no-fund
       - run: npm run check
       - run: npm run build
-      - name: Exercise the paired PWA on Chromium and WebKit
-        if: matrix.node == 24
-        run: |
-          npx --no-install playwright install --with-deps --only-shell chromium webkit
-          npm run test:browser
       - name: Test CLI with production dependencies only
         if: matrix.node == 24
         run: |
-          npm ci --omit=dev --ignore-scripts --no-audit --no-fund
+          npm ci --omit=dev --prefer-offline --ignore-scripts --no-audit --no-fund
           node --test integration/cli.ts e2e/combined.ts
       - name: Check production dependencies
         if: matrix.node == 24
         run: npm audit --omit=dev --audit-level=high
 
+  webkit:
+    name: webkit ${{ matrix.shard }}
+    runs-on: ubuntu-24.04
+    # Keep this image in sync with @playwright/test in package-lock.json.
+    # It includes WebKit and the system libraries each runner would install.
+    container:
+      image: mcr.microsoft.com/playwright:v1.66.1-noble@sha256:6e51ecafc37cbc4a35e851b5610767561f89e7f0de7d2e91032b74a24f854199
+      options: --init --shm-size=1g
+    timeout-minutes: 5
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: [webkit]
+        shard: [1/11, 2/11, 3/11, 4/11, 5/11, 6/11, 7/11, 8/11, 9/11, 10/11, 11/11]
+    steps: &browser-steps
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci --prefer-offline --ignore-scripts --no-audit --no-fund
+      - run: npm run build
+      - if: matrix.browser == 'chromium'
+        run: npx --no-install playwright install --with-deps --only-shell chromium
+      - name: Exercise the paired PWA and console
+        run: >-
+          npm run test:browser --
+          --project=${{ matrix.browser }}
+          --fully-parallel --workers=3 --shard=${{ matrix.shard }}
+
+  chromium:
+    name: chromium ${{ matrix.shard }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: [chromium]
+        shard: [1/5, 2/5, 3/5, 4/5, 5/5]
+    steps: *browser-steps
+
   macos:
     # The deployment host runs these checks on every staged main release.
     # Pull requests never run on the deployment host.
     if: github.event_name != 'push'
-    name: macOS 27 (arm64)
-    runs-on: xcode-27
-    timeout-minutes: 10
+    name: macOS (arm64)
+    runs-on: macos-latest
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -62,6 +99,6 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .nvmrc
-          package-manager-cache: false
-      - run: npm ci --ignore-scripts --no-audit --no-fund
+          cache: npm
+      - run: npm ci --prefer-offline --ignore-scripts --no-audit --no-fund
       - run: bash ops/check-macos.sh

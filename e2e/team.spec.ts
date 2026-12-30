@@ -319,8 +319,9 @@ test('a server rollback pauses sending and keeps the specialist draft until a su
   await page.addInitScript(() => {
     const request = window.fetch
     window.fetch = async (path, init) => {
+      const rolledBack = path === '/api/state' && sessionStorage.getItem('simulate-rollback')
       const response = await request(path, init)
-      if (path !== '/api/state' || !sessionStorage.getItem('simulate-rollback')) return response
+      if (!rolledBack) return response
       const old = await response.json()
       delete old.bots
       return Response.json(old)
@@ -339,8 +340,16 @@ test('a server rollback pauses sending and keeps the specialist draft until a su
   const recover = async () => {
     await expect(dialog(page)).toContainText('Sending is paused.')
     await expect(button(page, 'Check for updates')).toBeVisible()
-    await page.evaluate(() => sessionStorage.removeItem('simulate-rollback'))
-    await button(page, 'Retry connection').click()
+    // The initial revision event can refetch state after a reload. Keep the
+    // simulated rollback in place until the real click starts the retry.
+    const retry = button(page, 'Retry connection')
+    await retry.evaluate((element) =>
+      element.addEventListener('click', () => sessionStorage.removeItem('simulate-rollback'), {
+        capture: true,
+        once: true,
+      }),
+    )
+    await retry.click()
     await expect(dialog(page)).toHaveCount(0)
   }
   await rollback()

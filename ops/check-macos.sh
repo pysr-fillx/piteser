@@ -3,9 +3,22 @@
 set -euo pipefail
 umask 077
 test "$(uname -s)" = Darwin
-npm run build
-npm test
-npm run test:integration
+# Only the build writes dist. Simulations and integrations use isolated
+# temporary workspaces. Reap every job, including when an earlier job fails.
+npm run build &
+build=$!
+simulations=()
+for shard in 1 2 3; do
+  npm test -- "--shard=$shard/3" &
+  simulations+=("$!")
+done
+npm run test:integration &
+integrations=$!
+failed=0
+for job in "$build" "${simulations[@]}" "$integrations"; do
+  wait "$job" || failed=1
+done
+if (( failed )); then exit 1; fi
 plist="$(mktemp "${TMPDIR:-/tmp}/piteser-launchd.XXXXXXXX")"
 trap 'rm -f "$plist"' EXIT
 python3 -I ops/launchd.py > "$plist"
