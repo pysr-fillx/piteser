@@ -35,14 +35,51 @@ const settings = z
   }))
   .readonly()
 
-export type SlackSettings = z.output<typeof settings>
+const agent = z
+  .object({
+    PITESER_SLACK_AGENT_URL: z.url().refine((value) => {
+      const url = URL.parse(value)
+      if (!url) return false
+      const local = ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)
+      return (
+        !url.username &&
+        !url.password &&
+        !url.hash &&
+        !url.search &&
+        (url.protocol === 'https:' || (local && url.protocol === 'http:'))
+      )
+    }),
+    PITESER_SLACK_AGENT_MODEL: z.string().trim().min(1),
+    PITESER_SLACK_AGENT_API_KEY: z.string().trim().default(''),
+  })
+  .transform((env) => ({
+    url: env.PITESER_SLACK_AGENT_URL,
+    model: env.PITESER_SLACK_AGENT_MODEL,
+    key: env.PITESER_SLACK_AGENT_API_KEY,
+  }))
+  .readonly()
+
+export type AgentSettings = z.output<typeof agent>
+export type SlackSettings = z.output<typeof settings> & { readonly agent?: AgentSettings }
 
 export function readSettings(env: Readonly<Record<string, string | undefined>>): SlackSettings {
-  const parsed = settings.safeParse(env)
-  if (!parsed.success) {
-    // Zod diagnostics can contain input. Only show the key from the schema.
-    const key = parsed.error.issues[0]?.path[0]
-    throw new SetupError(typeof key === 'string' ? `Check ${key} in .env.` : 'Check your .env.')
+  const slack = settings.safeParse(env)
+  if (!slack.success) throw invalidSetting(slack.error)
+  switch (env.PITESER_SLACK_REPLIES?.trim() || 'off') {
+    case 'off':
+      return slack.data
+    case 'on': {
+      const parsed = agent.safeParse(env)
+      if (!parsed.success) throw invalidSetting(parsed.error)
+      return Object.freeze({ ...slack.data, agent: parsed.data })
+    }
+    default:
+      throw new SetupError('Set PITESER_SLACK_REPLIES to on or off.')
   }
-  return parsed.data
+}
+
+function invalidSetting(error: z.ZodError) {
+  // Zod diagnostics can contain input. Only show the key from the schema.
+  const key = error.issues[0]?.path[0]
+  return new SetupError(typeof key === 'string' ? `Check ${key} in .env.` : 'Check your .env.')
 }

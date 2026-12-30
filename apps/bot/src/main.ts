@@ -12,13 +12,10 @@ try {
   if (command !== undefined && command !== '--doctor')
     throw new SetupError('Expected --doctor or no arguments.')
   const telegram = readTelegramSettings(env)
-  const hasSlack = [
-    'SLACK_TEAM_ID',
-    'SLACK_APP_ID',
-    'SLACK_APP_TOKEN',
-    'SLACK_BOT_TOKEN',
-    'SLACK_OWNER_ID',
-  ].some((key) => env[key]?.trim())
+  const hasSlack =
+    ['SLACK_TEAM_ID', 'SLACK_APP_ID', 'SLACK_APP_TOKEN', 'SLACK_BOT_TOKEN', 'SLACK_OWNER_ID'].some(
+      (key) => env[key]?.trim(),
+    ) || env.PITESER_SLACK_REPLIES?.trim() === 'on'
   if (!hasSlack && !telegram) throw new SetupError('Configure Slack or Telegram in .env.')
   const slack = hasSlack ? readSettings(env) : undefined
 
@@ -28,7 +25,9 @@ try {
       console.log('Bot and workspace verified through Slack auth.test.')
       console.log(
         check.scopesVerified
-          ? 'Required read scopes present.'
+          ? slack.agent
+            ? 'Slack read and chat:write scopes verified. Agent replies enabled.'
+            : 'Required read scopes present.'
           : 'Scope metadata unavailable. Check OAuth & Permissions.',
       )
       if (!check.appVerified) console.log('App identity will be checked on incoming events.')

@@ -1,8 +1,9 @@
 import { LogLevel, SocketModeClient } from '@slack/socket-mode'
-import type { Connector, Ingest } from '@piteser/core'
+import type { Connector, InboundEvent, Ingest } from '@piteser/core'
 import { SetupError, type SlackSettings } from './config.ts'
 import { normalize, type Identity } from './router.ts'
 import { apiOptions, checkInstallation, type SlackFetch } from './installation.ts'
+import { createSlackReplies } from './replies.ts'
 
 export { readSettings, type SlackSettings } from './config.ts'
 export { checkInstallation, type SlackFetch }
@@ -10,10 +11,17 @@ export { normalize } from './router.ts'
 
 type Envelope = { type: string; body: unknown; ack: () => Promise<void> }
 
-export function receiver(identity: Identity, ingest: Ingest, report = console.error) {
+export function receiver(
+  identity: Identity,
+  ingest: Ingest,
+  report = console.error,
+  onStored?: (event: InboundEvent) => void,
+) {
   return async ({ type, body, ack }: Envelope) => {
+    let stored: InboundEvent | undefined
     try {
-      ingest(type === 'events_api' ? normalize(body, identity) : 'ignored')
+      const delivery = type === 'events_api' ? normalize(body, identity) : 'ignored'
+      if (ingest(delivery) === 'stored' && typeof delivery !== 'string') stored = delivery
     } catch {
       // No acknowledgement on write failure. A redelivery can try again.
       report('Could not store a Slack event. Check the event database.')
@@ -24,6 +32,9 @@ export function receiver(identity: Identity, ingest: Ingest, report = console.er
     } catch {
       report('Could not acknowledge a Slack envelope.')
     }
+    // A lost acknowledgement can cause a redelivery, but only the first
+    // successful insert may start a reply. Never hold the socket for an agent.
+    if (stored) onStored?.(stored)
   }
 }
 
@@ -37,6 +48,7 @@ export function createSlackConnector(
   let startup: Promise<void> | undefined
   let socket: SocketModeClient | undefined
   let receive: ReturnType<typeof receiver> | undefined
+  let replies: ReturnType<typeof createSlackReplies>
 
   async function start(ingest: Ingest) {
     const identity = await checkInstallation(settings, fetchImpl)
@@ -54,7 +66,8 @@ export function createSlackConnector(
         error: () => report('Slack Socket Mode connection error.'),
       },
     })
-    receive = receiver(identity, ingest, report)
+    replies = createSlackReplies(settings, identity, { fetchImpl, report })
+    receive = receiver(identity, ingest, report, replies?.enqueue)
     socket.on('slack_event', receive)
     try {
       await socket.start()
@@ -68,7 +81,7 @@ export function createSlackConnector(
     async stop() {
       await startup?.catch(() => {})
       if (receive) socket?.off('slack_event', receive)
-      await socket?.disconnect()
+      await Promise.all([replies?.stop(), socket?.disconnect()])
     },
   }
 }

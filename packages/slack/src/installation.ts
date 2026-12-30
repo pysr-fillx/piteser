@@ -38,6 +38,10 @@ export async function checkInstallation(
   if (auth.user_id === ownerId) throw new SetupError('Use your human ID for SLACK_OWNER_ID.')
   if (auth.app_id && auth.app_id !== appId) throw new SetupError('Bot belongs to a different app.')
   const scopes = auth.response_metadata?.scopes
+  if (settings.agent && !scopes?.includes('chat:write'))
+    throw new SetupError(
+      'Slack replies require a verified chat:write scope. Reinstall the app or turn replies off.',
+    )
   if (Array.isArray(scopes)) {
     const missing = required.filter((s) => !scopes.includes(s))
     if (missing.length)

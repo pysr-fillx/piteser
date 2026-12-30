@@ -1,7 +1,7 @@
 {
   "display_information": {
     "name": "Piteser",
-    "description": "Receive Slack direct messages and mentions without sending replies.",
+    "description": "Receive direct messages and app mentions in Piteser.",
     "background_color": "#205348"
   },
   "features": {
