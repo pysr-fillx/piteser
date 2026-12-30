@@ -27,7 +27,8 @@
     "pair": "node --env-file-if-exists=.env apps/web/server/pair.ts",
     "demo:web": "npm run build && node demo/messages.ts",
     "simulate:web": "npm run build && node simulation/run.ts --browser",
-    "tools": "node --env-file-if-exists=.env apps/bot/src/tools-cli.ts"
+    "tools": "node --env-file-if-exists=.env apps/bot/src/tools-cli.ts",
+    "automate": "node --env-file-if-exists=.env apps/bot/src/automation/cli.ts"
   },
   "devDependencies": {
     "@piteser/core": "0.1.0",
