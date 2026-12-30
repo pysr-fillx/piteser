@@ -111,8 +111,8 @@ jobs:
     # The deployment host runs these checks on every staged main release.
     # Pull requests never run on the deployment host.
     if: github.event_name != 'push'
-    # Keep the process startup checks off the runners compiling the app
-    # and replaying simulations. Production still runs all groups together.
+    # Split the replays between the build and simulation runners. Keep
+    # process startup checks isolated. Production runs all groups together.
     name: macOS (x64) ${{ matrix.group }}
     runs-on: macos-26-intel
     timeout-minutes: 5
@@ -129,7 +129,7 @@ jobs:
           node-version-file: .nvmrc
           cache: npm
       - if: matrix.group == 'build'
-        run: npm ci --workspace=@piteser/web --include=dev --prefer-offline --ignore-scripts --no-audit --no-fund
+        run: npm ci --workspace=@piteser/web --workspace=@piteser/bot --include=dev --prefer-offline --ignore-scripts --no-audit --no-fund
       - if: matrix.group != 'build'
         run: npm ci --workspace=@piteser/bot --omit=dev --prefer-offline --ignore-scripts --no-audit --no-fund
-      - run: bash ops/check-macos.sh "${{ matrix.group }}"
+      - run: bash ops/check-macos.sh "ci-${{ matrix.group }}"
