@@ -5,11 +5,18 @@ import aws from '@lobehub/icons-static-svg/icons/aws-color.svg'
 import slack from '../slack.png'
 
 const marks = { slack, github, aws }
-export const platforms = { slack: 'Slack', telegram: 'Telegram Bot', github: 'GitHub', aws: 'AWS' }
+export const platforms = {
+  slack: 'Slack',
+  telegram: 'Telegram Bot',
+  'telegram-personal': 'Telegram Personal',
+  github: 'GitHub',
+  aws: 'AWS',
+}
 export const titles = new Map([
   ['slack_read_thread', 'Read thread'],
   ['slack_search', 'Search messages'],
   ['telegram_read_thread', 'Read thread'],
+  ['telegram_personal_read', 'Read selected messages'],
   ['telegram_search', 'Search messages'],
   ['github_runs', 'Workflow runs'],
   ['github_failed_jobs', 'Failed jobs'],
@@ -20,7 +27,7 @@ export const titles = new Map([
 ])
 
 export function Mark({ source }: { source: Integration }) {
-  return source === 'telegram' ? (
+  return source === 'telegram' || source === 'telegram-personal' ? (
     <Send size={17} className="text-sky-500" />
   ) : (
     <img

@@ -29,7 +29,13 @@ const actors = new Map([
   ['workflow', { title: agents.workflow.name, icon: Bot }],
   ['thread', { title: agents.thread.name, icon: Bot }],
 ])
-const systems = { slack: 'Slack', github: 'GitHub', telegram: 'Telegram', aws: 'AWS' }
+const systems = {
+  slack: 'Slack',
+  github: 'GitHub',
+  telegram: 'Telegram',
+  'telegram-personal': 'Telegram Personal',
+  aws: 'AWS',
+}
 const marks = { slack, github, aws }
 const outcomes = {
   allowed: { label: 'Allowed', icon: Check },
@@ -42,7 +48,7 @@ function ResourceCell({ resource }: { resource: Resource }) {
   return (
     <td className="iam-target">
       <div className="flex items-center gap-2">
-        {integration === 'telegram' ? (
+        {integration === 'telegram' || integration === 'telegram-personal' ? (
           <Send size={15} className="text-sky-500" />
         ) : (
           <img

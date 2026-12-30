@@ -428,3 +428,81 @@ test(
     audit.close()
   },
 )
+
+test('inbox reads only approved history and cannot authorize a message view or survive revocation', async (t) => {
+  const f = fixture(t, {
+    async rooms() {
+      return { rooms: [info, { ...info, id: '777', name: 'Unapproved' }], more: false }
+    },
+  })
+  const inbox = () => f.scribe.request('GET /api/telegram-personal/inbox', undefined, owner)
+  assert.deepEqual(await inbox(), { entries: [], partial: false })
+  await f.start()
+  const result = await inbox()
+  assert.ok('entries' in result)
+  assert.equal(result.entries.length, 2)
+  assert.equal(result.entries[0]?.text, incoming.text)
+  assert.deepEqual(f.calls, ['history ' + scope.roomId])
+  assert.deepEqual(f.seen, [])
+  await assert.rejects(f.request('view', { messageIds: ['72'] }), { status: 403 })
+  await f.access(false)
+  assert.deepEqual(await inbox(), { entries: [], partial: false })
+})
+
+test('revoke and reapprove during an inbox read drops the stale result', async (t) => {
+  const started = Promise.withResolvers<void>()
+  const finish = Promise.withResolvers<void>()
+  const f = fixture(t, {
+    async history() {
+      started.resolve()
+      await finish.promise
+      return { messages: [incoming] }
+    },
+  })
+  await f.start()
+  const pending = f.scribe.request('GET /api/telegram-personal/inbox', undefined, owner)
+  await started.promise
+  await f.access(false)
+  await f.access()
+  finish.resolve()
+  await assert.rejects(pending, generation)
+})
+
+test('agent context must still match the displayed text, even after history refreshes', async (t) => {
+  const f = fixture(t)
+  await f.start()
+  f.messages[0] = { ...incoming, contextEligible: true }
+  const grant = await f.access()
+  assert.ok('room' in grant && grant.room.approved)
+  const first = await f.request('messages')
+  assert.ok('messages' in first)
+  const contextVersion = first.messages[0]?.contextVersion
+  assert.ok(contextVersion)
+  assert.equal(first.messages[1]?.contextVersion, undefined)
+  let ran = false
+  const input = {
+    accessVersion: grant.room.accessVersion,
+    provider: 'cod',
+    task: 'ask',
+    prompt: 'Question',
+    consent: true,
+    messages: [{ id: incoming.id, contextVersion }],
+  }
+  const run = () =>
+    f.scribe.request(
+      'POST /api/telegram-personal/agent',
+      { ...scope, ...input },
+      {
+        ...owner,
+        agent: async () => {
+          ran = true
+          return 'Answer'
+        },
+      },
+    )
+  f.messages[0] = { ...incoming, contextEligible: true, text: 'An edit' }
+  await assert.rejects(run(), generation)
+  await f.request('messages')
+  await assert.rejects(run(), generation)
+  assert.equal(ran, false)
+})

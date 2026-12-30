@@ -14,8 +14,9 @@ export function samplePersonal(now = Date.now()) {
   const uploads = new Map<string, Uint8Array>()
   let id = 1
   function add(room: string, sender: string, text: string, minutes: number) {
-    const message = {
+    const message: Message = {
       id: String(id++),
+      contextEligible: true,
       sender,
       text,
       createdAt: now - minutes * 60000,

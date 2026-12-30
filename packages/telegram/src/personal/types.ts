@@ -10,7 +10,25 @@ export type Message = {
   createdAt: number
   editedAt?: number
   attachment?: Attachment
+  contextEligible?: true
 }
+export type DisplayMessage = Message & { contextVersion?: string }
+export type InboxEntry = {
+  key: string
+  accessVersion: string
+  chat: string
+  type: RoomInfo['type']
+  sender: string
+  text: string
+  createdAt: number
+}
+export type PersonalAgent = (request: {
+  provider: 'cod' | 'claudeo'
+  task: 'ask' | 'draft'
+  prompt: string
+  messages: Pick<Message, 'text' | 'outgoing'>[]
+  signal: AbortSignal
+}) => Promise<string>
 export type Delivery = { status: 'sent' | 'failed' | 'unknown'; messageId?: string }
 
 // This interface is the full extent of the account client's capabilities.
@@ -20,9 +38,14 @@ export interface TelegramClient {
   rooms(
     offset: number,
     limit: number,
+    include?: (id: string) => boolean,
   ): Promise<{ rooms: RoomInfo[]; more: boolean; nextOffset?: number }>
   room(id: string): Promise<RoomInfo | undefined>
-  history(roomId: string, before?: string): Promise<{ messages: Message[]; next?: string }>
+  history(
+    roomId: string,
+    before?: string,
+    limit?: number,
+  ): Promise<{ messages: Message[]; next?: string }>
   message(roomId: string, id: string): Promise<Message | undefined>
   view(roomId: string, ids: string[]): Promise<void>
   download?(roomId: string, messageId: string): Promise<Uint8Array>

@@ -109,6 +109,10 @@ export class Ledger {
       ?.generation as string | undefined
   }
 
+  grantCount() {
+    return Number(this.db.prepare('SELECT count(*) AS n FROM grants').get()?.n)
+  }
+
   access(id: string, approve: boolean) {
     const room = this.room(id)
     this.commit(approve ? 'room.approved' : 'room.revoked', room, () =>

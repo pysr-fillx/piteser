@@ -6,7 +6,10 @@ import {
   ScribeError,
   type Account,
   type Delivery,
+  type DisplayMessage,
+  type InboxEntry,
   type Message,
+  type PersonalAgent,
   type RoomInfo,
   type TelegramClient,
   type TelegramFile,
@@ -28,6 +31,11 @@ const selection = z
   .min(1)
   .max(50)
   .refine((ids) => new Set(ids).size === ids.length)
+const draftText = z
+  .string()
+  .max(4096)
+  .refine((s) => Boolean(s.trim()) && s.isWellFormed() && !s.includes('\0') && !s.includes('\r'))
+const version = z.string().regex(/^[a-f0-9]{64}$/)
 const command = z.discriminatedUnion('op', [
   roomRef.extend({ op: z.literal('access'), approve: z.boolean() }).strict(),
   roomRef.extend({ op: z.literal('messages'), before: numeric.optional() }).strict(),
@@ -47,13 +55,22 @@ const command = z.discriminatedUnion('op', [
   roomRef
     .extend({
       op: z.literal('draft'),
-      text: z
-        .string()
-        .max(4096)
-        .refine(
-          (s) => Boolean(s.trim()) && s.isWellFormed() && !s.includes('\0') && !s.includes('\r'),
-        ),
+      text: draftText,
       replyTo: numeric.optional(),
+    })
+    .strict(),
+  roomRef
+    .extend({
+      op: z.literal('agent'),
+      accessVersion: version,
+      task: z.enum(['ask', 'draft']),
+      provider: z.enum(['cod', 'claudeo']),
+      prompt: z.string().trim().min(1).max(2000),
+      messages: z
+        .array(z.strictObject({ id: numeric, contextVersion: version }))
+        .max(10)
+        .refine((rows) => new Set(rows.map((row) => row.id)).size === rows.length),
+      consent: z.boolean(),
     })
     .strict(),
   roomRef.extend({ op: z.literal('decide'), revision: z.uuid(), approve: z.boolean() }).strict(),
@@ -82,9 +99,15 @@ type Discovered = {
   key?: string
   preview?: Draft
   file?: TelegramFile
+  agent?: AbortController
 }
 type Device = Map<string, Discovered>
-type Authorization = { session: string; active: () => boolean }
+type Authorization = {
+  session: string
+  active: () => boolean
+  agent?: PersonalAgent
+  signal?: AbortSignal
+}
 type Job = {
   verify: () => Promise<void>
   send: () => Promise<Delivery>
@@ -175,6 +198,8 @@ export class Scribe {
 
   private invalidate(state: Discovered) {
     state.intent++
+    state.agent?.abort()
+    delete state.agent
     const key = state.key
     delete state.key
     delete state.preview
@@ -230,6 +255,56 @@ export class Scribe {
     return !!(await this.identity(auth))
   }
 
+  // A bounded, on-demand view of the most recent approved conversations.
+  // Never register these rows as opened, mark them read or persist their text.
+  private async inbox(auth: Authorization) {
+    const account = await this.identity(auth)
+    const revision = this.change
+    const check = () => {
+      this.ensure(auth)
+      auth.signal?.throwIfAborted()
+      if (!account || account.id !== this.accountId || this.change !== revision)
+        throw new ScribeError('Chat access changed. Refresh the inbox.')
+    }
+    check()
+    const count = this.ledger.grantCount()
+    const rooms = new Map<string, Draft['room']>()
+    let offset = 0
+    while (rooms.size < Math.min(20, count) && offset < 500) {
+      const result = await this.client.rooms(offset, 100, (id) => Boolean(this.ledger.grant(id)))
+      check()
+      for (const info of result.rooms) {
+        if (this.ledger.grant(info.id)) rooms.set(info.id, this.approved(info))
+        if (rooms.size >= 20) break
+      }
+      if (!result.more) break
+      const next = result.nextOffset ?? offset + 100
+      if (next <= offset) break
+      offset = next
+    }
+    const entries: InboxEntry[] = []
+    for (const room of rooms.values()) {
+      check()
+      const history = await this.client.history(room.id, undefined, 10)
+      check()
+      for (const message of history.messages.slice(-10)) {
+        if (!message.text.trim()) continue
+        entries.push({
+          key: this.ledger.digest('inbox', room.accessVersion, message.id),
+          accessVersion: room.accessVersion,
+          chat: room.name,
+          type: room.type,
+          sender: message.sender,
+          text: Array.from(message.text).slice(0, 240).join(''),
+          createdAt: message.createdAt,
+        })
+      }
+    }
+    await this.identity(auth)
+    check()
+    return { entries, partial: rooms.size < count }
+  }
+
   private async discover(auth: Authorization, query: string) {
     const { offset, limit } = page.parse(Object.fromEntries(new URLSearchParams(query)))
     const account = await this.identity(auth)
@@ -269,6 +344,7 @@ export class Scribe {
 
   private async handle(route: string, data: unknown, auth: Authorization) {
     this.ensure(auth)
+    if (route === 'GET /api/telegram-personal/inbox') return this.inbox(auth)
     if (/^GET \/api\/telegram-personal(?:\?|$)/.test(route))
       return this.discover(auth, route.split('?')[1] ?? '')
     if (route === 'POST /api/telegram-personal/revoke-all') {
@@ -285,7 +361,7 @@ export class Scribe {
       return { ok: true }
     }
     const path =
-      /^POST \/api\/telegram-personal\/(access|messages|view|draft|decide|file|file-draft)$/.exec(
+      /^POST \/api\/telegram-personal\/(access|messages|view|draft|decide|file|file-draft|agent)$/.exec(
         route,
       )
     if (!path) throw new ScribeError('Not found.', 404)
@@ -334,7 +410,7 @@ export class Scribe {
           this.invalidate(room)
         }
       }
-      return { room: { ...state.info, approved: false } }
+      return { room: { ...state.info, approved: false as const } }
     }
     const room = await this.client.room(roomId)
     check()
@@ -367,6 +443,10 @@ export class Scribe {
         throw new ScribeError('The selected message changed. Refresh this room.')
       return message
     }
+    const contextVersion = (message: Message) =>
+      message.contextEligible && !message.attachment && message.text.trim()
+        ? this.ledger.digest('context', auth.session, generation, message)
+        : undefined
     switch (input.op) {
       case 'file': {
         if (!this.client.download) throw new ScribeError('File downloads are unavailable.', 503)
@@ -386,10 +466,13 @@ export class Scribe {
           throw new ScribeError('Load the previous page first.', 400)
         const history = await this.client.history(roomId, input.before)
         await current()
-        for (const message of history.messages)
+        const messages: DisplayMessage[] = history.messages.map((message) => {
           state.shown.set(message.id, this.ledger.digest(message))
+          const token = contextVersion(message)
+          return token ? { ...message, contextVersion: token } : message
+        })
         if (history.next) state.before.add(history.next)
-        return history
+        return { ...history, messages }
       }
       case 'view': {
         for (const id of input.messageIds) shown(id)
@@ -397,9 +480,49 @@ export class Scribe {
         check()
         return { ok: true }
       }
+      case 'agent':
       case 'file-draft':
       case 'draft': {
-        const replyTo = input.replyTo ? await fresh(input.replyTo) : undefined
+        let text: string
+        if (input.op === 'agent') {
+          if (!auth.agent || input.accessVersion !== this.approved(room).accessVersion)
+            throw new ScribeError('Agent access is unavailable for this chat.', 403)
+          if (input.messages.length && !input.consent)
+            throw new ScribeError('Permission for this selection is required.', 403)
+          if (state.agent || (input.task === 'draft' && state.preview))
+            throw new ScribeError('Finish the current request or review first.')
+          const controller = new AbortController()
+          state.agent = controller
+          const signal = auth.signal
+            ? AbortSignal.any([controller.signal, auth.signal])
+            : controller.signal
+          try {
+            const selected = []
+            for (const item of input.messages) {
+              const message = await fresh(item.id)
+              if (contextVersion(message) !== item.contextVersion)
+                throw new ScribeError('The context changed. Select messages again.', 403)
+              selected.push({ text: message.text, outgoing: message.outgoing })
+            }
+            await current()
+            signal.throwIfAborted()
+            const answer = await auth.agent({
+              provider: input.provider,
+              task: input.task,
+              prompt: input.prompt,
+              messages: selected,
+              signal,
+            })
+            await current()
+            signal.throwIfAborted()
+            if (input.task === 'ask') return { answer }
+            text = draftText.parse(answer)
+          } finally {
+            if (state.agent === controller) delete state.agent
+          }
+        } else text = input.text
+        const replyTo =
+          input.op !== 'agent' && input.replyTo ? await fresh(input.replyTo) : undefined
         await current()
         if (intent !== state.intent) throw new ScribeError('The draft changed. Review it again.')
         let file: Draft['file']
@@ -414,7 +537,7 @@ export class Scribe {
         const preview: Draft = {
           account,
           room: this.approved(room, generation),
-          text: input.text,
+          text,
           ...(replyTo ? { replyTo } : {}),
           ...(file ? { file } : {}),
           expiresAt: this.now() + 300000,

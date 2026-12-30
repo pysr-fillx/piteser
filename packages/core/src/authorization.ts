@@ -8,7 +8,9 @@ function validResource(resource: Resource) {
   return (
     identifier(resource?.id) &&
     identifier(resource.connection?.id) &&
-    ['slack', 'telegram', 'github', 'aws'].includes(resource.connection.integration)
+    ['slack', 'telegram', 'telegram-personal', 'github', 'aws'].includes(
+      resource.connection.integration,
+    )
   )
 }
 

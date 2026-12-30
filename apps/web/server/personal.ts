@@ -8,6 +8,7 @@ import {
   type ScribeService,
 } from '@piteser/telegram/personal'
 import { deviceToken, sessionId, type Pairing } from './pairing.ts'
+import { personalAgent, sampleAgent } from './personal-agent.ts'
 
 const base = '/api/telegram-personal'
 const upload = z.strictObject({
@@ -36,9 +37,10 @@ async function payload(c: Context) {
 }
 
 // Registered behind the same device and origin checks as the private journal.
-// This API has no access to a model, ingestion store, CLI or general TDLib invoker.
+// No generic TDLib or CLI operation is exposed here.
 export function addPersonal(
   app: Hono,
+  directory: string,
   pairing: Pairing | undefined,
   sample: boolean,
   service?: ScribeService,
@@ -46,6 +48,11 @@ export function addPersonal(
   const client = (pairing || sample) && typeof service === 'object' ? service : undefined
   const unavailable =
     !pairing && !sample ? 'unpaired' : typeof service === 'string' ? service : 'off'
+  const agent = sample
+    ? sampleAgent
+    : pairing && process.env.PITESER_TOOLS === 'on' && process.env.PITESER_TELEGRAM_AGENTS === 'on'
+      ? personalAgent(directory)
+      : undefined
   function auth(c: Context) {
     if (!pairing) return { session: 'demo', active: () => sample }
     const id = sessionId(deviceToken(c.req.header('cookie')) ?? '')
@@ -59,6 +66,7 @@ export function addPersonal(
       return c.json({
         status: ready ? 'ready' : 'login',
         sample,
+        agents: !!agent,
         revision: client.revision,
         activity: client.activity,
       })
@@ -70,8 +78,12 @@ export function addPersonal(
     if (!client) return c.body(null, 403)
     try {
       const read = c.req.method === 'GET'
-      const route = read ? 'GET ' + base + new URL(c.req.url).search : 'POST ' + c.req.path
-      const result = await client.request(route, read ? undefined : await payload(c), auth(c))
+      const route = read ? 'GET ' + c.req.path + new URL(c.req.url).search : 'POST ' + c.req.path
+      const result = await client.request(route, read ? undefined : await payload(c), {
+        ...auth(c),
+        ...(agent && { agent }),
+        signal: c.req.raw.signal,
+      })
       if ('bytes' in result) {
         c.header('Content-Type', 'application/octet-stream')
         c.header('Content-Disposition', 'attachment')
@@ -89,6 +101,7 @@ export function addPersonal(
     }
   }
   app.get(base, handle)
+  app.get(base + '/inbox', handle)
   app.post(base + '/file-draft', bodyLimit({ maxSize: attachmentLimits.bytes + 16384 }), handle)
   app.post(base + '/:action', bodyLimit({ maxSize: 32768 }), handle)
 }

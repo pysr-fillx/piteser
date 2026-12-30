@@ -100,15 +100,22 @@ export class NativeAccount implements TelegramClient {
       this.owner = undefined
       this.interrupt()
     } else if (
+      this.owner &&
+      (event._ === 'updateMessageContent' ||
+        event._ === 'updateMessageEdited' ||
+        (event._ === 'updateDeleteMessages' && !event.from_cache))
+    ) {
+      this.changed?.(this.owner, String(event.chat_id))
+    } else if (
       event._ === 'updateNewMessage' &&
       this.owner &&
-      !event.message.is_outgoing &&
       (event.message.content._ === 'messageText' || Boolean(media(event.message))) &&
       supported(event.message, String(event.message.chat_id))
     ) {
       this.changed?.(this.owner, String(event.message.chat_id))
     } else if (event._ === 'updateMessageSendSucceeded' || event._ === 'updateMessageSendFailed') {
       const id = String(event.message.chat_id)
+      if (this.owner && event._ === 'updateMessageSendSucceeded') this.changed?.(this.owner, id)
       const key = id + ':' + event.old_message_id
       const result: Delivery =
         event._ === 'updateMessageSendFailed'
@@ -145,7 +152,7 @@ export class NativeAccount implements TelegramClient {
     return { id, name: person(me) }
   }
 
-  async rooms(offset: number, limit: number) {
+  async rooms(offset: number, limit: number, include?: (id: string) => boolean) {
     const count = offset + limit
     const list = () =>
       bounded(
@@ -174,7 +181,12 @@ export class NativeAccount implements TelegramClient {
       if (ended || chats.chat_ids.length <= previous) break
     }
     const ids = chats.chat_ids.slice(offset, count)
-    const entries = await Promise.all(ids.map((id) => this.room(String(id))))
+    const entries = await Promise.all(
+      ids
+        .map(String)
+        .filter((id) => !include || include(id))
+        .map((id) => this.room(id)),
+    )
     const more = ids.length > 0 && (!ended || chats.chat_ids.length > count)
     return {
       rooms: entries.filter((item): item is RoomInfo => Boolean(item)),
@@ -234,17 +246,29 @@ export class NativeAccount implements TelegramClient {
     const text = m.content._ === 'messageText' ? m.content.text.text : file?.caption
     if (text === undefined) return
     let sender = 'Group'
+    let regular = false
     if (m.sender_id._ === 'messageSenderUser') {
-      sender =
-        String(m.sender_id.user_id) === this.owner
-          ? 'You'
-          : person(
-              await bounded(this.client.invoke({ _: 'getUser', user_id: m.sender_id.user_id })),
-            )
+      if (String(m.sender_id.user_id) === this.owner) {
+        sender = 'You'
+        regular = true
+      } else {
+        const user = await bounded(
+          this.client.invoke({ _: 'getUser', user_id: m.sender_id.user_id }),
+        )
+        sender = person(user)
+        regular = user.type._ === 'userTypeRegular'
+      }
     }
     return {
       id: String(m.id),
       text,
+      ...(regular &&
+        m.can_be_saved &&
+        m.content._ === 'messageText' &&
+        !m.forward_info &&
+        !m.import_info &&
+        !m.reply_to &&
+        !m.via_bot_user_id && { contextEligible: true as const }),
       ...(file ? { attachment: file.metadata } : {}),
       sender,
       outgoing: m.is_outgoing,
@@ -253,7 +277,7 @@ export class NativeAccount implements TelegramClient {
     }
   }
 
-  async history(roomId: string, before?: string) {
+  async history(roomId: string, before?: string, limit = 40) {
     const read = () =>
       bounded(
         this.client.invoke({
@@ -261,7 +285,7 @@ export class NativeAccount implements TelegramClient {
           chat_id: Number(roomId),
           from_message_id: Number(before ?? 0),
           offset: 0,
-          limit: 40,
+          limit,
           only_local: false,
         }),
       )

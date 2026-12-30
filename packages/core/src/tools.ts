@@ -1,5 +1,5 @@
 // A connection identifies an installation. Its credentials stay in the adapter.
-export type Integration = 'slack' | 'telegram' | 'github' | 'aws'
+export type Integration = 'slack' | 'telegram' | 'telegram-personal' | 'github' | 'aws'
 export type Connection = Readonly<{ integration: Integration; id: string }>
 export type Resource = Readonly<{ connection: Connection; id: string }>
 
