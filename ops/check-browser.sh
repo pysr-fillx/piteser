@@ -24,7 +24,10 @@ trap - EXIT
 # external providers. With only loopback, Chromium reports navigator.onLine=false.
 network=$(docker network create --internal "piteser-browser-$$")
 trap 'docker network rm "$network" >/dev/null' EXIT
+# SQLite commits hundreds of events while seeding the console. Keep disposable
+# databases on tmpfs, still in separate directories across fixture restarts.
 docker run --rm --init --shm-size=1g --network="$network" \
+  --tmpfs /tmp:rw,nosuid,nodev,size=1g,mode=1777 \
   --volume "$PWD:/workspace:ro" --workdir /workspace \
   --volume "$(command -v node):/usr/local/bin/node:ro" \
   --env CI=true --env NODE_COMPILE_CACHE=/tmp/node-compile-cache \
