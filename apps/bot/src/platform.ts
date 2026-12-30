@@ -4,7 +4,8 @@ import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
 import { createChatModel } from '@piteser/core/chat'
 import type { AgentModel } from '@piteser/core/runner'
-import type { Binding, Policy, Role, RunContext, Tool } from '@piteser/core/tools'
+import type { Binding, Policy, Role, RunContext, Tool, ToolDefinition } from '@piteser/core/tools'
+import { retryDefinition } from './approvals.ts'
 import { awsTarget, awsTools } from './tools/aws.ts'
 import type { Command } from './tools/command.ts'
 import { githubTools, repositoryName } from './tools/github.ts'
@@ -20,6 +21,7 @@ const config = z.strictObject({
   github: z
     .strictObject({
       repository: repositoryName.toLowerCase(),
+      retry: z.boolean().default(false),
       automate: z.boolean().default(false),
       read: access,
     })
@@ -47,6 +49,7 @@ export type Platform = {
   model: AgentModel | undefined
   tools: Tool[]
   policy: Policy
+  retry: ToolDefinition | undefined
 }
 
 export function ownerRun(): RunContext {
@@ -87,7 +90,21 @@ export function createPlatform(
         journalTools(directory, { source, ...conversation }),
       )
   }
-  if (settings.github) bind('CI reader', settings.github.read, githubTools(settings.github, run))
+  let retry: ToolDefinition | undefined
+  if (settings.github) {
+    const group = githubTools(settings.github, run)
+    bind('CI reader', settings.github.read, group)
+    // Only an explicitly enabled private operator review can use this grant.
+    // Keep the definition out of both the read registry and the model's catalog.
+    if (settings.github.retry) {
+      const resource = group[0]!.definition.resource
+      retry = retryDefinition(resource)
+      const roleId = 'Retry approver'
+      roles.push({ id: roleId, permissions: [retry.permission] })
+      for (const principalId of ['owner', 'investigator'])
+        bindings.push({ roleId, principalId, resource, audiences: ['private'] })
+    }
+  }
   if (settings.aws) {
     const [service, logs] = awsTools(settings.aws.target, run)
     bind('Service reader', settings.aws.service, [service!])
@@ -95,6 +112,7 @@ export function createPlatform(
   }
   return {
     directory,
+    retry,
     model,
     tools,
     settings,

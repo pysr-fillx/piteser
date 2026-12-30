@@ -3,6 +3,7 @@ import { Hono } from 'hono'
 import { bodyLimit } from 'hono/body-limit'
 import { serveStatic } from '@hono/node-server/serve-static'
 import { request, scheduled, submission } from '../contract.ts'
+import { addOperations } from './operations.ts'
 import { readEvents } from './read.ts'
 import { writeJournal } from './local.ts'
 import { providerReader, type StatusCommand } from './providers.ts'
@@ -81,6 +82,7 @@ export function messagesApi(
       await next()
     })
   }
+  addOperations(app, directory, sample !== null, !!pairing)
   const providers = providerReader(sample !== null, runStatus)
   app.get('/api/providers', async (c) => c.json(await providers()))
   app.get('/api/:source', (c) => {
