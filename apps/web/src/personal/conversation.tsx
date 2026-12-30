@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Download, Paperclip, Reply, Send, Sparkles, X } from 'lucide-react'
+import { CreateWork } from './work.tsx'
 import { AgentPanel } from './agent.tsx'
 import type {
   Account,
@@ -25,6 +26,7 @@ function date(time: number) {
 }
 
 function Composer({
+  writable,
   agent,
   target,
   reply,
@@ -32,6 +34,7 @@ function Composer({
   refresh,
   sample,
 }: {
+  writable: boolean
   agent: { room: Extract<Room, { approved: true }>; messages: DisplayMessage[] } | undefined
   target: Target
   reply: Message | undefined
@@ -135,7 +138,7 @@ function Composer({
           {...agent}
           target={target}
           sample={sample}
-          canDraft={!file && !text && !reply}
+          canDraft={writable && !file && !text && !reply}
           close={() => setAssist(false)}
           onDraft={(draft) => {
             setAssist(false)
@@ -170,52 +173,59 @@ function Composer({
           </Button>
         </div>
       )}
-      <div className="personal-editor">
-        <input
-          ref={picker}
-          hidden
-          type="file"
-          accept=".jpg,.jpeg,.png,.webp,.txt,.md,.markdown,.csv,.pdf"
-          aria-label="Choose attachment"
-          onChange={(e) => {
-            const next = e.target.files?.[0]
-            if (next) setFile(next)
-            e.target.value = ''
-          }}
-        />
-        <Button
-          variant="ghost"
-          size="icon"
-          disabled={busy || uncertain}
-          aria-label="Attach file"
-          onClick={() => picker.current?.click()}
-        >
-          <Paperclip size={17} />
-        </Button>
-        <textarea
-          value={text}
-          disabled={busy || uncertain}
-          rows={2}
-          aria-label="Message"
-          placeholder="Write a message…"
-          autoComplete="off"
-          spellCheck={false}
-          onChange={(e) => setText(e.target.value)}
-        />
-        <Button
-          variant="solid"
-          size="small"
-          disabled={busy || uncertain || (!text.trim() && !file)}
-          onClick={() => void review()}
-        >
-          Review
-        </Button>
-      </div>
-      <small>
-        {sample
-          ? 'Simulated conversation · No messages leave this demo.'
-          : 'Every send requires review on a paired device.'}
-      </small>
+      {writable ? (
+        <>
+          {' '}
+          <div className="personal-editor">
+            <input
+              ref={picker}
+              hidden
+              type="file"
+              accept=".jpg,.jpeg,.png,.webp,.txt,.md,.markdown,.csv,.pdf"
+              aria-label="Choose attachment"
+              onChange={(e) => {
+                const next = e.target.files?.[0]
+                if (next) setFile(next)
+                e.target.value = ''
+              }}
+            />
+            <Button
+              variant="ghost"
+              size="icon"
+              disabled={busy || uncertain}
+              aria-label="Attach file"
+              onClick={() => picker.current?.click()}
+            >
+              <Paperclip size={17} />
+            </Button>
+            <textarea
+              value={text}
+              disabled={busy || uncertain}
+              rows={2}
+              aria-label="Message"
+              placeholder="Write a message…"
+              autoComplete="off"
+              spellCheck={false}
+              onChange={(e) => setText(e.target.value)}
+            />
+            <Button
+              variant="solid"
+              size="small"
+              disabled={busy || uncertain || (!text.trim() && !file)}
+              onClick={() => void review()}
+            >
+              Review
+            </Button>
+          </div>
+          <small>
+            {sample
+              ? 'Simulated conversation · No messages leave this demo.'
+              : 'Every send requires review on a paired device.'}
+          </small>
+        </>
+      ) : (
+        <small>Sending is disabled in chat permissions.</small>
+      )}
       {preview && (
         <Panel title="Review message" onClose={() => void decide(false)}>
           <div className="personal-review">
@@ -294,7 +304,7 @@ export function Conversation({
     setError('')
     void personal<History>(
       '/messages',
-      { accountId: account.id, roomId: room.id },
+      { accountId: account.id, roomId: room.id, accessVersion: room.accessVersion },
       controller.signal,
     ).then(
       (value) => {
@@ -314,7 +324,7 @@ export function Conversation({
       generation.current++
       controller.abort()
     }
-  }, [account.id, room.id, refresh, activity, reload])
+  }, [account.id, room.id, room.accessVersion, refresh, activity, reload])
 
   async function earlier() {
     if (!history?.next || pending) return
@@ -419,13 +429,16 @@ export function Conversation({
             <div className="personal-meta">
               <strong dir="auto">{message.sender}</strong>
               <time>{date(message.createdAt)}</time>
-              <button
-                aria-label={'Reply to ' + message.sender}
-                title="Reply"
-                onClick={() => setReply(message)}
-              >
-                <Reply size={15} />
-              </button>
+              <CreateWork compact accountId={account.id} room={room} message={message} />
+              {room.rules.write && (
+                <button
+                  aria-label={'Reply to ' + message.sender}
+                  title="Reply"
+                  onClick={() => setReply(message)}
+                >
+                  <Reply size={15} />
+                </button>
+              )}
             </div>
             {message.text && <p dir="auto">{message.text}</p>}
             {message.attachment && (
@@ -439,7 +452,8 @@ export function Conversation({
       </div>
       {history && (
         <Composer
-          agent={agents ? { room, messages: history.messages } : undefined}
+          writable={room.rules.write}
+          agent={agents && room.rules.context ? { room, messages: history.messages } : undefined}
           target={target}
           sample={sample}
           reply={reply}

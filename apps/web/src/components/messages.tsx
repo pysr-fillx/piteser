@@ -1,5 +1,7 @@
 import { useState } from 'react'
 import type { InboxEntry } from '@piteser/telegram/personal'
+import { PrivateSource } from '../personal/work.tsx'
+import { EventWork } from '../work/forms.tsx'
 import {
   AtSign,
   Check,
@@ -340,6 +342,8 @@ export function Detail({
   onClose: () => void
 }) {
   const [copy, setCopy] = useState('Copy text')
+  if (message.source === 'telegram' && message.accountId === 'personal')
+    return <PrivateSource token={message.eventId} onClose={onClose} />
   const name = sender(message, sample)
   const handle = senderHandle(message)
   const local = message.source === 'manual' || message.source === 'timer'
@@ -438,6 +442,7 @@ export function Detail({
         </>
       )}
       {github && <GitHubDetails row={message} sample={!!sample} />}
+      <EventWork message={message} sample={sample} onClose={onClose} />
       <h3>Ingestion details</h3>
       <dl>
         {fields.map(([label, value]) => (

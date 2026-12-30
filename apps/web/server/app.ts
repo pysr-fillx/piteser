@@ -3,6 +3,7 @@ import { Hono } from 'hono'
 import { bodyLimit } from 'hono/body-limit'
 import { serveStatic } from '@hono/node-server/serve-static'
 import { request, scheduled, submission } from '../contract.ts'
+import { addWork } from './work.ts'
 import { addOperations } from './operations.ts'
 import { readEvents } from './read.ts'
 import { writeJournal } from './local.ts'
@@ -89,6 +90,7 @@ export function messagesApi(
     })
   }
   addPersonal(app, directory, pairing, sample !== null, personal)
+  addWork(app, directory, sample)
   addOperations(app, directory, sample !== null, !!pairing)
   const providers = providerReader(sample !== null, runStatus)
   app.get('/api/providers', async (c) => c.json(await providers()))
@@ -149,6 +151,7 @@ export function messagesApp(
     })
   }
   app.get('/', index)
+  app.get('/work', index)
   app.get('/providers', index)
   app.get('/telegram-personal', index)
   app.get('/operations', index)

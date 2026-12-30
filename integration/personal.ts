@@ -1,3 +1,4 @@
+import { defaults } from '../packages/telegram/src/personal/rules.ts'
 import assert from 'node:assert/strict'
 import { mkdtemp, readFile, rm, stat } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -196,14 +197,16 @@ test(
     const initial = await version()
     assert.equal(await version(), initial)
     const first = (await f.list()).rooms[0]
-    assert.deepEqual(first, { ...info, approved: true, accessVersion: initial })
+    assert.deepEqual(first, { ...info, approved: true, rules: defaults, accessVersion: initial })
     const preview = await f.draft()
     assert.deepEqual(preview.room, first)
     await f.request('messages')
     assert.deepEqual(await decision(false), { room: { ...info, approved: false } })
     const renewed = await version()
     assert.notEqual(renewed, initial)
-    assert.deepEqual((await f.list()).rooms, [{ ...info, approved: true, accessVersion: renewed }])
+    assert.deepEqual((await f.list()).rooms, [
+      { ...info, approved: true, rules: defaults, accessVersion: renewed },
+    ])
     await assert.rejects(f.decide(preview.revision), generation)
     await assert.rejects(f.request('view', { messageIds: [incoming.id] }), generation)
     assert.deepEqual(f.seen, [])

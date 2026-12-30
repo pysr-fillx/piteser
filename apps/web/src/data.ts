@@ -1,7 +1,7 @@
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query'
 import { providerSnapshot, snapshot, type RequestParams, type Submission } from '../contract.ts'
 
-function checkResponse(response: Response, message: string) {
+export function checkResponse(response: Response, message: string) {
   if (response.status === 401) window.location.reload()
   if (!response.ok) throw new Error(message)
 }

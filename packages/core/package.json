@@ -15,7 +15,9 @@
     "./runner": "./server/runner.ts",
     "./chat": "./server/chat.ts",
     "./aws": "./src/aws.ts",
-    "./github": "./src/github.ts"
+    "./github": "./src/github.ts",
+    "./work": "./src/work.ts",
+    "./request": "./src/request.ts"
   },
   "scripts": {
     "typecheck": "tsrs --noEmit"

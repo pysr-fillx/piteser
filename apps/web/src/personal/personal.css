@@ -507,3 +507,116 @@
   accent-color: var(--accent);
   flex: none;
 }
+
+.personal .personal-all {
+  margin: 8px 5px 2px;
+  font-weight: 550;
+  gap: 9px;
+  padding: 9px 10px;
+}
+.personal .personal-all[aria-pressed='true'],
+.personal .personal-all[aria-pressed='true'] > svg {
+  color: var(--accent);
+}
+.personal-feed {
+  container-type: inline-size;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+.personal-feed .workspace {
+  width: 100%;
+  min-height: 0;
+}
+.personal-feed .snippet {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.personal-origin {
+  display: grid;
+  gap: 6px;
+}
+.personal-rule-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--muted);
+}
+.personal-rule-title bdi {
+  color: var(--ink);
+  font-weight: 550;
+}
+.personal-rules fieldset {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+.personal-rules legend {
+  font-size: 14px;
+  font-weight: 600;
+  margin-bottom: 6px;
+}
+.personal-rules fieldset label {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  cursor: pointer;
+  padding: 8px;
+  border-radius: 8px;
+}
+.personal-rules fieldset label:hover {
+  background: var(--hover);
+}
+.personal-rules label small {
+  display: block;
+  line-height: 1.45;
+  color: var(--muted);
+  font-size: 12px;
+  margin-top: 2px;
+}
+.personal-rules fieldset input {
+  margin-top: 4px;
+}
+.personal-rules input[type='text'] {
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+@container (max-width: 55rem) {
+  .personal-settings-label {
+    display: none;
+  }
+}
+.personal-requests {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 520;
+  padding: 7px;
+  border-radius: 7px;
+}
+.personal-requests:hover {
+  background: var(--hover);
+  color: var(--ink);
+}
+.personal-rules .personal-save {
+  position: sticky;
+  bottom: 0;
+}
+@media (max-height: 900px) {
+  .personal-rules {
+    gap: 10px;
+  }
+  .personal-rules fieldset label {
+    padding-block: 6px;
+  }
+}
+
+@container (max-width: 28rem) {
+  .personal-feed-approved {
+    display: none;
+  }
+}

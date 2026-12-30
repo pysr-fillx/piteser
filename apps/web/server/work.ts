@@ -1,0 +1,212 @@
+import type { DatabaseSync } from 'node:sqlite'
+import type { Hono } from 'hono'
+import { bodyLimit } from 'hono/body-limit'
+import { z } from 'zod'
+import { workCommand } from '@piteser/core/work'
+import { requestCommand } from '@piteser/core/request'
+import { getWork } from '../../bot/src/work.ts'
+import {
+  requestFromRow,
+  legacyRequests,
+  MissingReference,
+  WorkConflict,
+} from '../../bot/src/requests.ts'
+import { receiptFields, requestInfo, requests } from './requests.ts'
+import type { Snapshot } from '../contract.ts'
+import { workDetail, workList, workQuery, requestQuery } from '../work-contract.ts'
+import { writeJournal } from './local.ts'
+import { hasTable, projectReceipts, readJournal } from './read.ts'
+
+const joinOrigin = 'e.source=s.source AND e.account_id=s.accountId AND e.event_id=s.eventId'
+// Direct evidence/context and current request assignments are independent.
+// Group by receipt so two requests from one message produce one source.
+const origins = `SELECT workId,source,accountId,eventId,id,role,linkedAt,NULL AS requestId FROM work_sources
+    WHERE removedAt IS NULL AND role!='request'
+  UNION ALL SELECT workId,source,accountId,eventId,NULL,NULL,NULL,id FROM work_requests WHERE workId IS NOT NULL`
+const counts = { all: 0, open: 0, active: 0, waiting: 0, completed: 0, cancelled: 0, followup: 0 }
+function list(db: DatabaseSync, query: z.infer<typeof workQuery>, sample: boolean) {
+  const params: (number | string)[] = []
+  const where: string[] = []
+  if (query.event) {
+    where.push(`w.id IN (SELECT s.workId FROM events e JOIN origins s ON ${joinOrigin}
+      WHERE e.seq=?)`)
+    params.push(query.event)
+  }
+  if (query.q) {
+    where.push(`(lower('W-'||w.id)=lower(?) OR
+      EXISTS (SELECT 1 FROM json_tree(w.definition) WHERE type='text' AND instr(lower(value),lower(?))) OR
+      EXISTS (SELECT 1 FROM work_requests r WHERE r.workId=w.id AND
+        (instr(lower(r.description),lower(?)) OR instr(lower(r.expectedResponse),lower(?)) OR lower('R-'||r.id)=lower(?))))`)
+    params.push(query.q, query.q, query.q, query.q, query.q)
+  }
+  // Fulfillment and completion have independent filters. A closed outcome
+  // with an outstanding request still appears under Follow-up.
+  const base = `WITH origins AS (${origins}), items AS (
+    SELECT w.id,w.version,w.updatedAt,w.state->>'status' AS status,
+      w.definition->>'title' AS title,w.definition->>'priority' AS priority,
+      w.definition->>'project' AS project,
+      (SELECT json_group_array(DISTINCT s.source) FROM origins s WHERE s.workId=w.id) AS sources,
+      count(r.id) AS requests,count(r.id) FILTER (WHERE r.status='accepted') AS pending
+    FROM work w LEFT JOIN work_requests r ON r.workId=w.id
+      ${where.length ? 'WHERE ' + where.join(' AND ') : ''}
+    GROUP BY w.id
+  )`
+  const followup = "(status IN ('completed','cancelled') AND pending>0)"
+  const totals = { ...counts }
+  for (const group of db
+    .prepare(
+      base +
+        ` SELECT status,count(*) AS n, sum(${followup}) AS followup FROM items GROUP BY status`,
+    )
+    .all(...params)) {
+    totals[group.status as keyof typeof counts] = Number(group.n)
+    totals.all += Number(group.n)
+    totals.followup += Number(group.followup)
+  }
+  const { filter, offset } = query
+  const whereStatus = filter === 'all' ? '1' : filter === 'followup' ? followup : 'status=?'
+  if (whereStatus === 'status=?') params.push(filter)
+  const rows = db
+    .prepare(
+      base +
+        ` SELECT * FROM items WHERE ${whereStatus} ORDER BY updatedAt DESC,id DESC LIMIT 40 OFFSET ?`,
+    )
+    .all(...params, offset)
+    .map((r) => ({ ...r, sources: JSON.parse(String(r.sources)) }))
+  return workList.parse({
+    now: Date.now(),
+    sample,
+    counts: totals,
+    rows,
+    next: offset + rows.length < totals[filter] ? offset + rows.length : null,
+  })
+}
+
+function detail(db: DatabaseSync, id: number, sample: Snapshot['sample']) {
+  const item = getWork(db, id)
+  // A request may have left this item and returned. Its current assignment
+  // starts one revision after its last different (or null) workId.
+  const rows = db
+    .prepare(`
+    WITH origins AS (${origins})
+    SELECT max(s.id) AS linkId,coalesce(max(s.role),'request') AS role,
+      min(coalesce(s.linkedAt,assigned.snapshot->>'updatedAt')) AS linkedAt,${receiptFields}
+    FROM origins s JOIN events e ON ${joinOrigin}
+    LEFT JOIN request_history assigned ON assigned.requestId=s.requestId AND assigned.version=(
+      SELECT coalesce(max(h.version),0)+1 FROM request_history h
+      WHERE h.requestId=s.requestId AND h.snapshot->>'workId' IS NOT s.workId
+    )
+    WHERE s.workId=? GROUP BY e.seq ORDER BY linkedAt, e.seq`)
+    .all(id)
+  const events = projectReceipts(db, rows)
+  const sources = rows.map((row, index) => ({
+    id: row.linkId,
+    role: row.role,
+    linkedAt: row.linkedAt,
+    event: events[index],
+  }))
+  const assigned = db
+    .prepare('SELECT * FROM work_requests WHERE workId=? ORDER BY id')
+    .all(id)
+    .map(requestFromRow)
+  const history = db
+    .prepare(`
+    SELECT h.version,h.at,h.note,coalesce(h.command->>'$.state.summary',h.command->>'$.state.reason',
+      h.command->>'$.definition.title',h.command->>'$.link.description',h.command->>'$.description',r.snapshot->>'description') AS detail,
+      h.command->>'$.state.evidence' AS evidence
+    FROM work_history h LEFT JOIN request_history r ON r.requestId=h.command->>'$.requestId' AND r.version=1
+    WHERE h.workId=? ORDER BY h.version DESC
+  `)
+    .all(id)
+  return workDetail.parse({ item, sample, sources, requests: assigned, history })
+}
+
+// Registered behind the same session and origin checks as the journal.
+// No dependency on tool grants, agent providers, or outbound transports.
+export function addWork(app: Hono, directory: string, sample: Snapshot['sample']) {
+  // Upgrade only journals that already have the previous Work schema.
+  // Empty and ingestion-only journals stay untouched on a dashboard read.
+  if (directory !== ':memory:' && readJournal(directory, legacyRequests))
+    writeJournal(directory, () => undefined)
+  function read<T>(fn: (db: DatabaseSync) => T) {
+    return readJournal(directory, (db) => {
+      db.exec('BEGIN')
+      const value = hasTable(db, 'work') ? fn(db) : undefined
+      db.exec('COMMIT')
+      return value
+    })
+  }
+  app.get('/api/work', (c) => {
+    const query = workQuery.safeParse(c.req.query())
+    if (!query.success) return c.json({ error: 'Invalid work filter.' }, 400)
+    try {
+      return c.json(
+        read((db) => list(db, query.data, !!sample)) ?? {
+          now: Date.now(),
+          sample: !!sample,
+          counts,
+          rows: [],
+          next: null,
+        },
+      )
+    } catch {
+      return c.json({ error: 'Could not read work.' }, 503)
+    }
+  })
+  app.get('/api/work/:id', (c) => {
+    const id = z.coerce.number().int().positive().safeParse(c.req.param('id'))
+    if (!id.success) return c.json({ error: 'Invalid work ID.' }, 400)
+    try {
+      const result = read((db) => detail(db, id.data, sample))
+      if (result) return c.json(result)
+    } catch (error) {
+      if (!(error instanceof MissingReference))
+        return c.json({ error: 'Could not read work.' }, 503)
+    }
+    return c.json({ error: 'Work item not found.' }, 404)
+  })
+  app.get('/api/requests', (c) => {
+    const query = requestQuery.safeParse(c.req.query())
+    if (!query.success) return c.json({ error: 'Invalid request filter.' }, 400)
+    try {
+      return c.json(
+        read((db) => requests(db, query.data, sample)) ?? requests(undefined, query.data, sample),
+      )
+    } catch {
+      return c.json({ error: 'Could not read requests.' }, 503)
+    }
+  })
+  app.get('/api/requests/:id', (c) => {
+    const id = z.coerce.number().int().positive().safeParse(c.req.param('id'))
+    if (!id.success) return c.json({ error: 'Invalid request ID.' }, 400)
+    try {
+      const result = read((db) => requestInfo(db, id.data, sample))
+      if (result) return c.json(result)
+    } catch (error) {
+      if (!(error instanceof MissingReference))
+        return c.json({ error: 'Could not read this request.' }, 503)
+    }
+    return c.json({ error: 'Request not found.' }, 404)
+  })
+  for (const path of ['/api/work', '/api/requests'])
+    app.post(path, bodyLimit({ maxSize: 98_304 }), async (c) => {
+      if (c.req.header('content-type')?.split(';')[0] !== 'application/json')
+        return c.body(null, 415)
+      const body: unknown = await c.req.json().catch(() => null)
+      try {
+        if (path === '/api/requests') {
+          const parsed = requestCommand.safeParse(body)
+          if (!parsed.success) return c.json({ error: 'Check the request details.' }, 400)
+          return c.json({ id: writeJournal(directory, (store) => store.saveRequest(parsed.data)) })
+        }
+        const parsed = workCommand.safeParse(body)
+        if (!parsed.success) return c.json({ error: 'Check the work details.' }, 400)
+        return c.json({ id: writeJournal(directory, (store) => store.saveWork(parsed.data)) })
+      } catch (error) {
+        if (error instanceof MissingReference)
+          return c.json({ error: 'The item or source is unavailable.' }, 404)
+        if (error instanceof WorkConflict) return c.json({ error: error.message }, 409)
+        return c.json({ error: 'Could not save the change.' }, 503)
+      }
+    })
+}

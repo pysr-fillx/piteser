@@ -5,6 +5,7 @@ import {
   Check,
   ChevronRight,
   LockKeyhole,
+  MessagesSquare,
   RefreshCw,
   Search,
   ShieldCheck,
@@ -16,6 +17,9 @@ import { Button } from '../components/ui/button.tsx'
 import { Panel } from '../components/ui/controls.tsx'
 import { personal, errorText, type Rooms, type Status } from './api.ts'
 import { PersonalSetup } from './connection.tsx'
+import { AllMessages } from './all-messages.tsx'
+import { ChatSettings } from './work.tsx'
+import { useSidebar } from '../components/ui/sidebar.tsx'
 import { Conversation } from './conversation.tsx'
 
 function Avatar({ room }: { room: Room }) {
@@ -44,7 +48,9 @@ function Chats({
   focus: string | undefined
 }) {
   const initial = useRef(focus)
-  const [data, setData] = useState<Rooms>()
+  const { isMobile } = useSidebar()
+  const [snapshot, setData] = useState<Rooms & { revision?: string | undefined }>()
+  const data = snapshot?.revision === connection.revision ? snapshot : undefined
   const [selected, select] = useState('')
   const [query, setQuery] = useState('')
   const [approvedOnly, setApprovedOnly] = useState(false)
@@ -71,25 +77,33 @@ function Chats({
     const signal = controller.signal
     async function read() {
       const pages = new Map<string, Room>()
+      const approved = new Set<string>()
       let offset: number | undefined = 0
       let result: Rooms | undefined
-      let loaded = 0
-      for (let i = 0; (i <= page || (initial.current && i < 5)) && offset !== undefined; i++) {
-        const next: Rooms = await personal('?offset=' + offset, undefined, signal)
+
+      for (
+        let i = 0;
+        (i <= page || (result && approved.size < result.approvedCount)) && offset !== undefined;
+        i++
+      ) {
+        const next: Rooms = await personal(
+          '?offset=' + offset + (i > page ? '&approved=1' : ''),
+          undefined,
+          signal,
+        )
         if (next.status !== 'ready' || (result && next.account.id !== result.account.id))
           throw new Error('Account changed. Refresh Telegram Personal.')
-        result = next
-        loaded = i
-        for (const item of result.rooms) pages.set(item.id, item)
-        offset = result.nextOffset
-        if (
-          initial.current &&
-          result.rooms.some((item) => item.approved && item.accessVersion === initial.current)
-        )
-          break
+        if (next.nextOffset !== undefined && next.nextOffset <= offset) break
+        if (i <= page) result = next
+        for (const item of next.rooms) {
+          pages.set(item.id, item)
+          if (item.approved) approved.add(item.id)
+          else approved.delete(item.id)
+        }
+        offset = next.nextOffset
       }
       if (!result || signal.aborted) return
-      setData({ ...result, rooms: [...pages.values()] })
+      setData({ ...result, revision: connection.revision, rooms: [...pages.values()] })
       setError('')
       if (initial.current) {
         const target = [...pages.values()].find(
@@ -98,7 +112,6 @@ function Chats({
         initial.current = undefined
         if (target) {
           select(target.id)
-          setPage(loaded)
         } else setError('Access changed. Choose a chat again.')
       }
     }
@@ -150,7 +163,7 @@ function Chats({
     }
   }
   return (
-    <div className="directory personal" data-open={!!room}>
+    <div className="directory personal" data-open={!!room || selected === 'all'}>
       <aside className="directory-sidebar" aria-label="Telegram chats">
         <div className="page-head">
           <PageTitle title="Telegram Personal" sample={connection.sample} />
@@ -168,6 +181,14 @@ function Chats({
             <RefreshCw size={14} />
           </Button>
         </div>
+        <button
+          className="directory-option personal-all"
+          aria-pressed={!room}
+          onClick={() => select('all')}
+        >
+          <MessagesSquare size={17} />
+          All messages
+        </button>
         <label className="personal-search">
           <Search size={14} />
           <input
@@ -257,9 +278,33 @@ function Chats({
                   {room.name}
                 </h2>
                 <small>
-                  {kind[room.type]} · {room.approved ? 'Approved' : 'Closed'}
+                  {kind[room.type]} ·{' '}
+                  {room.approved
+                    ? room.rules.mode === 'assign'
+                      ? 'Auto-assign'
+                      : room.rules.mode === 'propose'
+                        ? 'Proposals on'
+                        : 'Approved'
+                    : 'Closed'}
                 </small>
               </div>
+              {room.approved && (
+                <ChatSettings
+                  key={room.accessVersion}
+                  accountId={account.id}
+                  room={room}
+                  onSaved={(updated) => {
+                    setData(
+                      (current) =>
+                        current && {
+                          ...current,
+                          rooms: current.rooms.map((r) => (r.id === updated.id ? updated : r)),
+                        },
+                    )
+                    refreshRooms()
+                  }}
+                />
+              )}
               {room.approved && (
                 <Button size="small" disabled={busy} onClick={() => void access(room)}>
                   Revoke access
@@ -292,17 +337,16 @@ function Chats({
               </div>
             )}
           </>
-        ) : (
-          <div className="personal-center">
-            <ShieldCheck size={25} />
-            <h2>Choose a chat</h2>
-            <p>
-              Approve chats to see recent messages in All. Choose what to share with an agent for
-              each request. You review every send.
-            </p>
-            {connection.sample && <small>Sample account · Nothing is sent to Telegram</small>}
-          </div>
-        )}
+        ) : data && (!isMobile || selected === 'all') ? (
+          <AllMessages
+            key={data.account.id + connection.revision}
+            accountId={data.account.id}
+            rooms={data.rooms}
+            activity={connection.activity}
+            approvedCount={data.approvedCount}
+            select={select}
+          />
+        ) : null}
       </section>
       {confirm && (
         <Panel title="Revoke all chat access?" onClose={() => setConfirm(false)}>

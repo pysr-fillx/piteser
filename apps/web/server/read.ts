@@ -1,6 +1,6 @@
 import { statSync } from 'node:fs'
 import { join } from 'node:path'
-import { DatabaseSync } from 'node:sqlite'
+import { DatabaseSync, type SQLOutputValue } from 'node:sqlite'
 import {
   awsFeed,
   isPhoto,
@@ -32,6 +32,8 @@ function messages(db: DatabaseSync, query: RequestParams, start: number, end: nu
   const details = columns.has('details')
   const activity = query.source === 'github' || query.source === 'aws'
   const where = [
+    // Private Work references are never bot deliveries or global feed rows.
+    "NOT (source='telegram' AND account_id='personal')",
     activity ? 'coalesce(occurred_at, received_at) BETWEEN ? AND ?' : 'received_at BETWEEN ? AND ?',
   ]
   const params: (string | number)[] = [start, end]
@@ -146,40 +148,7 @@ function messages(db: DatabaseSync, query: RequestParams, start: number, end: nu
     FROM ${from} WHERE ${where.join(' AND ')} ORDER BY ${time} DESC, seq DESC LIMIT ?
   `)
     .all(...params, limit + 1)
-  // Only expose profiles referenced by this receipt, scoped to its installation.
-  const lookup =
-    profiles &&
-    db.prepare(`
-    SELECT user_id AS id, name, username FROM profiles
-    WHERE source = ? AND account_id = ? AND user_id IN (SELECT value FROM json_each(?))
-  `)
-  const messages = rows.slice(0, limit).map((row) => {
-    const ids = [row.senderId]
-    if (row.source === 'telegram') ids.push(row.accountId)
-    if (row.source === 'slack')
-      for (const tag of String(row.text).matchAll(/<@([UW][A-Z0-9]+)(?:\|[^<>]*)?>/g))
-        ids.push(tag[1])
-    const people =
-      (row.source === 'slack' || row.source === 'telegram') &&
-      lookup &&
-      lookup.all(String(row.source), String(row.accountId), JSON.stringify(ids))
-    return receipt.parse({
-      ...row,
-      github: row.source === 'github' && row.details ? JSON.parse(String(row.details)) : undefined,
-      aws: row.source === 'aws' && row.details ? JSON.parse(String(row.details)) : undefined,
-      senderLabel: row.senderLabel ?? undefined,
-      entities: row.entities ? JSON.parse(String(row.entities)) : undefined,
-      ...(people &&
-        people.length && {
-          profiles: people.map(({ id, name, username }) => ({
-            id,
-            ...(name && { name }),
-            ...(username && { username }),
-          })),
-        }),
-      attachments: JSON.parse(String(row.attachments)),
-    })
-  })
+  const messages = projectReceipts(db, rows.slice(0, limit))
   const repositories =
     query.source === 'github' && !query.before && details
       ? db
@@ -218,6 +187,44 @@ function messages(db: DatabaseSync, query: RequestParams, start: number, end: nu
   }
 }
 
+export function projectReceipts(db: DatabaseSync, rows: Record<string, SQLOutputValue>[]) {
+  const profiles = hasTable(db, 'profiles')
+  // Only expose profiles referenced by this receipt, scoped to its installation.
+  const lookup =
+    profiles &&
+    db.prepare(`
+    SELECT user_id AS id, name, username FROM profiles
+    WHERE source = ? AND account_id = ? AND user_id IN (SELECT value FROM json_each(?))
+  `)
+  return rows.map((row) => {
+    const ids = [row.senderId]
+    if (row.source === 'telegram') ids.push(row.accountId)
+    if (row.source === 'slack')
+      for (const tag of String(row.text).matchAll(/<@([UW][A-Z0-9]+)(?:\|[^<>]*)?>/g))
+        ids.push(tag[1])
+    const people =
+      (row.source === 'slack' || row.source === 'telegram') &&
+      lookup &&
+      lookup.all(String(row.source), String(row.accountId), JSON.stringify(ids))
+    return receipt.parse({
+      ...row,
+      github: row.source === 'github' && row.details ? JSON.parse(String(row.details)) : undefined,
+      aws: row.source === 'aws' && row.details ? JSON.parse(String(row.details)) : undefined,
+      senderLabel: row.senderLabel ?? undefined,
+      entities: row.entities ? JSON.parse(String(row.entities)) : undefined,
+      ...(people &&
+        people.length && {
+          profiles: people.map(({ id, name, username }) => ({
+            id,
+            ...(name && { name }),
+            ...(username && { username }),
+          })),
+        }),
+      attachments: JSON.parse(String(row.attachments)),
+    })
+  })
+}
+
 // Reopen on refresh to handle the listener creating its first database.
 export function readJournal<T>(directory: string, read: (db: DatabaseSync) => T) {
   const file = join(directory, 'events.sqlite')
@@ -230,7 +237,7 @@ export function readJournal<T>(directory: string, read: (db: DatabaseSync) => T)
   }
 }
 
-function hasTable(db: DatabaseSync, name: string) {
+export function hasTable(db: DatabaseSync, name: string) {
   return Boolean(db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name=?").get(name))
 }
 

@@ -8,6 +8,7 @@ import {
   type ScribeService,
 } from '@piteser/telegram/personal'
 import { deviceToken, sessionId, type Pairing } from './pairing.ts'
+import { writeJournal } from './local.ts'
 import { personalAgent, sampleAgent } from './personal-agent.ts'
 
 const base = '/api/telegram-personal'
@@ -46,6 +47,7 @@ export function addPersonal(
   service?: ScribeService,
 ) {
   const client = (pairing || sample) && typeof service === 'object' ? service : undefined
+  client?.attachWork((signal) => writeJournal(directory, (store) => store.personalWork(signal)))
   const unavailable =
     !pairing && !sample ? 'unpaired' : typeof service === 'string' ? service : 'off'
   const agent = sample

@@ -25,7 +25,7 @@ export function PersonalConnection({ access }: { access: boolean }) {
         <strong>Telegram Personal</strong>
         <p>
           {access
-            ? 'Approve chats for paired devices. Share selected messages per request and review every send.'
+            ? 'Manage approved chats, work triggers, agent context and reviewed sends.'
             : 'Your account · Approved chats in Ingestion'}
         </p>
       </div>

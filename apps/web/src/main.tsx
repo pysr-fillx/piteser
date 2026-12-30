@@ -51,14 +51,17 @@ import { Conversations } from './components/conversations.tsx'
 import { roomKey, ConversationSidebar } from './components/chat-list.tsx'
 import { isSection, section, type Section } from './sections.ts'
 import { agent } from '../agents.ts'
+import { WorkDashboard } from './work/dashboard.tsx'
 import { Operations } from './components/operations.tsx'
 import { usePersonalInbox } from './personal/inbox.ts'
+import { useChatFocus, ChatProvider } from './personal/work.tsx'
 import { TelegramPersonal } from './personal/workspace.tsx'
 import { ActivitySidebar } from './components/activity.tsx'
 import { awsFilters, AwsCoverage } from './components/aws.tsx'
 import { githubFilters } from './components/github.tsx'
 import './styles.css'
 import './messages.css'
+import './work/work.css'
 
 const searchSchema = z.object({
   source: view.or(z.literal('personal')).optional().catch(undefined),
@@ -89,6 +92,15 @@ const personal = createRoute({
     throw redirect({ to: '/', search: { source: 'personal' }, replace: true })
   },
 })
+const workRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/work',
+  validateSearch: z.object({
+    view: z.literal('requests').optional().catch(undefined),
+    id: z.coerce.number().int().positive().optional().catch(undefined),
+  }),
+  component: () => <Workspace active="work" />,
+})
 const operations = createRoute({
   getParentRoute: () => rootRoute,
   path: '/operations',
@@ -110,7 +122,14 @@ const legacyMessages = createRoute({
   },
 })
 const router = createRouter({
-  routeTree: rootRoute.addChildren([messages, providers, personal, operations, legacyMessages]),
+  routeTree: rootRoute.addChildren([
+    messages,
+    providers,
+    personal,
+    workRoute,
+    operations,
+    legacyMessages,
+  ]),
 })
 declare module '@tanstack/react-router' {
   interface Register {
@@ -153,10 +172,10 @@ const speeds = [
 function Ingestion() {
   const { source: active = 'slack' } = messages.useSearch()
   const navigate = useNavigate()
-  const [focus, setFocus] = useState<string>()
+  const { focus, select: setFocus } = useChatFocus()
   useEffect(() => {
     if (active !== 'personal') setFocus(undefined)
-  }, [active])
+  }, [active, setFocus])
   return (
     <Workspace
       active={active}
@@ -174,7 +193,7 @@ function Workspace({
   focus,
   openChat,
 }: {
-  active: View | 'personal' | 'providers' | Section
+  active: View | 'personal' | 'work' | 'providers' | Section
   focus?: string | undefined
   openChat?: (version: string) => void
 }) {
@@ -185,6 +204,8 @@ function Workspace({
       <SidebarInset>
         {active === 'personal' ? (
           <TelegramPersonal focus={focus} />
+        ) : active === 'work' ? (
+          <WorkDashboard />
         ) : active === 'providers' ? (
           <Providers />
         ) : isSection(active) ? (
@@ -216,6 +237,10 @@ function Workspace({
               Manual and Timer stay local. Open Telegram Personal for your own account. Approve
               individual chats and review each send there. Auto-refresh reads the journal and cannot
               check the connection.
+            </p>
+            <p>
+              Use Work to track outcomes. Open All requests to review requests before assigning them
+              to work. You can create either from any recorded event. Changes never send a message.
             </p>
             <p>
               Providers checks the local Codex and claudeo sign-ins. Select a provider for setup
@@ -669,7 +694,9 @@ createRoot(document.getElementById('root')!).render(
     <QueryClientProvider client={client}>
       <DevicePairing>
         <SidebarProvider>
-          <RouterProvider router={router} />
+          <ChatProvider>
+            <RouterProvider router={router} />
+          </ChatProvider>
         </SidebarProvider>
       </DevicePairing>
     </QueryClientProvider>

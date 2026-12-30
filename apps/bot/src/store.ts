@@ -4,6 +4,11 @@ import { DatabaseSync, type StatementSync } from 'node:sqlite'
 import type { Append, Checkpoints, InboundEvent, Source } from '@piteser/core'
 import { awsDetails } from '@piteser/core/aws'
 import { githubDetails } from '@piteser/core/github'
+import type { WorkCommand } from '@piteser/core/work'
+import type { RequestCommand } from '@piteser/core/request'
+import type { WorkSignal } from '@piteser/telegram/personal'
+import { commitPersonal, commitRequest, commitWork } from './work.ts'
+import { upgradeRequests } from './requests.ts'
 
 export class EventStore {
   private readonly db: DatabaseSync
@@ -94,6 +99,7 @@ export class EventStore {
             `ALTER TABLE events ADD COLUMN ${name} TEXT CHECK (${name} IS NULL OR json_valid(${name}))`,
           )
       }
+      upgradeRequests(this.db)
       this.db.exec('COMMIT')
       this.insert = this.db.prepare(`
         INSERT INTO events (
@@ -202,6 +208,24 @@ export class EventStore {
       text,
       attachments: [],
     })
+  }
+
+  personalWork(signal: WorkSignal) {
+    return commitPersonal(this.db, signal, this.now(), this.append)
+  }
+
+  saveWork(command: WorkCommand) {
+    const now = this.now()
+    return commitWork(this.db, command, now, (id, text) =>
+      this.appendLocal('manual', id, text, now),
+    )
+  }
+
+  saveRequest(command: RequestCommand) {
+    const now = this.now()
+    return commitRequest(this.db, command, now, (id, text) =>
+      this.appendLocal('manual', id, text, now),
+    )
   }
 
   schedule(id: string, text: string, delaySeconds: number) {

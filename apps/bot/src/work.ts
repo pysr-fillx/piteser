@@ -1,0 +1,336 @@
+import { randomUUID } from 'node:crypto'
+import type { Append } from '@piteser/core'
+import type { WorkSignal, WorkResult } from '@piteser/telegram/personal'
+import type { DatabaseSync } from 'node:sqlite'
+import { canTransition, closed, work, workCommand, type WorkCommand } from '@piteser/core/work'
+import { requestCommand, type RequestCommand } from '@piteser/core/request'
+import {
+  changeRequest,
+  createRequest,
+  getRequest,
+  installRequests,
+  MissingReference,
+  receiptFor,
+  recordReply,
+  WorkConflict,
+} from './requests.ts'
+
+// Only explicit commands install Work. The listener can operate with a journal
+// containing receipts alone, with no implicit creation or backfill.
+function install(db: DatabaseSync) {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS work (
+      id INTEGER PRIMARY KEY,
+      version INTEGER NOT NULL,
+      createdAt INTEGER NOT NULL,
+      updatedAt INTEGER NOT NULL,
+      definition TEXT NOT NULL CHECK(json_valid(definition)),
+      state TEXT NOT NULL CHECK(json_valid(state))
+    ) STRICT;
+    CREATE INDEX IF NOT EXISTS work_recent ON work(updatedAt, id);
+    CREATE TABLE IF NOT EXISTS work_sources (
+      id INTEGER PRIMARY KEY,
+      workId INTEGER NOT NULL REFERENCES work(id),
+      source TEXT NOT NULL, accountId TEXT NOT NULL, eventId TEXT NOT NULL,
+      role TEXT NOT NULL CHECK(role IN ('context','evidence')),
+      linkedAt INTEGER NOT NULL, removedAt INTEGER,
+      FOREIGN KEY(source, accountId, eventId) REFERENCES events(source, account_id, event_id)
+    ) STRICT;
+    CREATE UNIQUE INDEX IF NOT EXISTS work_active_source
+      ON work_sources(workId, source, accountId, eventId) WHERE removedAt IS NULL AND role!='request';
+    CREATE INDEX IF NOT EXISTS work_origin ON work_sources(source, accountId, eventId);
+    CREATE TABLE IF NOT EXISTS work_history (
+      workId INTEGER NOT NULL REFERENCES work(id),
+      version INTEGER NOT NULL,
+      at INTEGER NOT NULL,
+      commandId TEXT NOT NULL UNIQUE,
+      command TEXT NOT NULL CHECK(json_valid(command)),
+      note TEXT NOT NULL,
+      PRIMARY KEY(workId, version)
+    ) STRICT;
+  `)
+  installRequests(db)
+}
+
+export function getWork(db: DatabaseSync, id: number) {
+  const row = db.prepare('SELECT * FROM work WHERE id=?').get(id)
+  if (!row) throw new MissingReference()
+  return work.parse({
+    ...row,
+    definition: JSON.parse(String(row.definition)),
+    state: JSON.parse(String(row.state)),
+  })
+}
+
+function logWork(
+  db: DatabaseSync,
+  id: number,
+  at: number,
+  commandId: string,
+  command: string,
+  note: string,
+) {
+  const result = db
+    .prepare('UPDATE work SET version=version+1,updatedAt=? WHERE id=? RETURNING version')
+    .get(at, id)
+  if (!result) throw new MissingReference()
+  db.prepare(
+    'INSERT INTO work_history(workId,version,at,commandId,command,note) VALUES(?,?,?,?,?,?)',
+  ).run(id, Number(result.version), at, commandId, command, note)
+}
+
+function update(
+  db: DatabaseSync,
+  cmd: Exclude<WorkCommand, { action: 'create' | 'fromRequest' }>,
+  at: number,
+) {
+  const item = getWork(db, cmd.id)
+  if (item.version !== cmd.version)
+    throw new WorkConflict('This item changed. Refresh before saving again.')
+  switch (cmd.action) {
+    case 'edit':
+      if (closed(item.state.status)) throw new WorkConflict('Reopen the item before editing it.')
+      db.prepare('UPDATE work SET definition=? WHERE id=?').run(
+        JSON.stringify(cmd.definition),
+        cmd.id,
+      )
+      return 'Edited work details'
+    case 'transition':
+      if (!canTransition(item.state.status, cmd.state.status))
+        throw new WorkConflict('Invalid status change.')
+      db.prepare('UPDATE work SET state=? WHERE id=?').run(JSON.stringify(cmd.state), cmd.id)
+      return closed(item.state.status) ? 'Reopened work' : 'Changed status to ' + cmd.state.status
+    case 'link': {
+      if (cmd.link.role === 'request') {
+        const requestId = createRequest(db, cmd.origin, cmd.id, cmd.link, at)
+        return 'Accepted request R-' + requestId
+      }
+      const { source, accountId, eventId } = cmd.origin
+      const { seq } = receiptFor(db, cmd.origin)
+      const linked = db
+        .prepare(`INSERT INTO work_sources(workId,source,accountId,eventId,role,linkedAt)
+        VALUES(?,?,?,?,?,?) ON CONFLICT DO NOTHING`)
+        .run(cmd.id, source, accountId, eventId, cmd.link.role, at)
+      if (!linked.changes) throw new WorkConflict('That event is already linked.')
+      return 'Linked ' + source + ' event #' + seq + ' as ' + cmd.link.role
+    }
+    case 'unlink': {
+      const link = db
+        .prepare(`UPDATE work_sources SET removedAt=? WHERE id=? AND workId=?
+        AND removedAt IS NULL AND role!='request' RETURNING source,eventId`)
+        .get(at, cmd.linkId, cmd.id)
+      if (!link) throw new MissingReference()
+      return 'Unlinked ' + String(link.source) + ' event ' + String(link.eventId)
+    }
+    case 'request': {
+      // Older clients have only the Work revision. Request changes made while
+      // assigned also revise that work so a stale client cannot overwrite them.
+      const request = getRequest(db, cmd.requestId)
+      if (request.workId !== cmd.id)
+        throw new WorkConflict('The request is no longer assigned here.')
+      changeRequest(db, request, { status: cmd.status }, at)
+      return 'Request R-' + cmd.requestId + ' marked ' + cmd.status
+    }
+  }
+}
+
+type AppendManual = (id: string, text: string) => 'stored' | 'duplicate'
+function manual(append: AppendManual, commandId: string, text: string) {
+  if (append(commandId, text) !== 'stored') throw new WorkConflict('Manual entry already exists.')
+  return { source: 'manual' as const, accountId: 'local', eventId: commandId }
+}
+
+function saveWork(db: DatabaseSync, cmd: WorkCommand, at: number, append: AppendManual) {
+  let id: number
+  let note: string
+  if (cmd.action === 'create' || cmd.action === 'fromRequest') {
+    id = Number(
+      db
+        .prepare(`INSERT INTO work(version,createdAt,updatedAt,definition,state)
+      VALUES(0,?,?,?,'{"status":"open"}')`)
+        .run(at, at, JSON.stringify(cmd.definition)).lastInsertRowid,
+    )
+    if (cmd.action === 'create') {
+      const origin = cmd.origin ?? manual(append, cmd.commandId, cmd.request)
+      const requestId = createRequest(
+        db,
+        origin,
+        id,
+        { description: cmd.request, expectedResponse: cmd.expectedResponse },
+        at,
+      )
+      note = 'Created from ' + origin.source + ' request R-' + requestId
+    } else {
+      const existing = getRequest(db, cmd.requestId, cmd.requestVersion)
+      if (existing.workId !== null)
+        throw new WorkConflict('Unassign the request before creating work from it.')
+      changeRequest(db, existing, { workId: id }, at)
+      note = 'Created from request R-' + cmd.requestId
+    }
+  } else {
+    id = cmd.id
+    note = update(db, cmd, at)
+  }
+  logWork(db, id, at, cmd.commandId, JSON.stringify(cmd), note)
+  return id
+}
+
+function saveRequest(db: DatabaseSync, cmd: RequestCommand, at: number, append: AppendManual) {
+  if (cmd.action === 'create') {
+    const origin = cmd.origin ?? manual(append, cmd.commandId, cmd.description)
+    return createRequest(db, origin, null, cmd, at, cmd)
+  }
+  const previous = getRequest(db, cmd.id, cmd.version)
+  const note = changeRequest(
+    db,
+    previous,
+    cmd.action === 'edit'
+      ? { description: cmd.description, expectedResponse: cmd.expectedResponse }
+      : cmd.action === 'transition'
+        ? { status: cmd.status }
+        : { workId: cmd.workId },
+    at,
+    cmd,
+  )
+  const affected = new Set([previous.workId])
+  if (cmd.action === 'assign') affected.add(cmd.workId)
+  // A move is one command with one request revision and an entry in both
+  // Work histories. Snapshot the description so future edits cannot rewrite it.
+  for (const workId of affected) {
+    if (workId === null) continue
+    logWork(
+      db,
+      workId,
+      at,
+      cmd.commandId + ':' + workId,
+      JSON.stringify({
+        requestId: cmd.id,
+        description: cmd.action === 'edit' ? cmd.description : previous.description,
+      }),
+      'R-' + cmd.id + ' · ' + note,
+    )
+  }
+  return cmd.id
+}
+
+function commit(db: DatabaseSync, cmd: WorkCommand | RequestCommand, apply: () => number) {
+  db.exec('BEGIN IMMEDIATE')
+  try {
+    install(db)
+    const prior = db
+      .prepare(`SELECT workId AS id,command FROM work_history WHERE commandId=?
+      UNION ALL SELECT requestId AS id,command FROM request_history WHERE commandId=?`)
+      .get(cmd.commandId, cmd.commandId)
+    if (prior && prior.command !== JSON.stringify(cmd))
+      throw new WorkConflict('That action ID was already used.')
+    const id = prior ? Number(prior.id) : apply()
+    db.exec('COMMIT')
+    return id
+  } catch (error) {
+    db.exec('ROLLBACK')
+    throw error
+  }
+}
+
+export function commitWork(db: DatabaseSync, input: WorkCommand, at: number, append: AppendManual) {
+  const cmd = workCommand.parse(input)
+  return commit(db, cmd, () => saveWork(db, cmd, at, append))
+}
+export function commitRequest(
+  db: DatabaseSync,
+  input: RequestCommand,
+  at: number,
+  append: AppendManual,
+) {
+  const cmd = requestCommand.parse(input)
+  return commit(db, cmd, () => saveRequest(db, cmd, at, append))
+}
+
+// One generic receipt per private conversation thread. No Telegram account,
+// chat, message ID, sender, text, attachment or model input enters the journal.
+export function commitPersonal(db: DatabaseSync, signal: WorkSignal, at: number, append: Append) {
+  const { key, parent, reason, owner } = signal
+  const origin = { source: 'telegram' as const, accountId: 'personal', eventId: parent ?? key }
+  db.exec('BEGIN IMMEDIATE')
+  try {
+    install(db)
+    const row = db
+      .prepare(`SELECT id FROM work_requests WHERE source='telegram'
+      AND accountId='personal' AND eventId=? ORDER BY id LIMIT 1`)
+      .get(origin.eventId)
+    let result: WorkResult | undefined
+    if (row) {
+      const item = getRequest(db, Number(row.id))
+      if (reason !== 'reply') {
+        result = { requestId: item.id, workId: item.workId }
+      } else if (
+        (item.status === 'accepted' || item.status === 'proposed') &&
+        (item.workId === null || !closed(getWork(db, item.workId).state.status))
+      ) {
+        if (recordReply(db, item, key, at) && item.workId !== null) {
+          logWork(
+            db,
+            item.workId,
+            at,
+            'telegram-reply:' + key,
+            JSON.stringify({ requestId: item.id }),
+            'New Telegram Personal reply on R-' + item.id,
+          )
+        }
+        result = { requestId: item.id, workId: item.workId }
+      }
+    } else if (reason !== 'reply') {
+      const description = {
+        command: 'Review a /work command in Telegram Personal',
+        mention: 'Review a mention in Telegram Personal',
+        request: 'Review a direct request in Telegram Personal',
+        manual: 'Follow up on a Telegram Personal message',
+      }[reason]
+      append({
+        ...origin,
+        kind: reason === 'mention' ? 'mention' : 'dm',
+        channelId: 'private',
+        threadId: key,
+        messageId: key,
+        senderId: 'Telegram Personal',
+        senderKind: 'system',
+        senderLabel: 'Telegram Personal',
+        occurredAt: null,
+        text: description,
+        attachments: [],
+      })
+      const requestId = createRequest(db, origin, null, { description }, at)
+      let workId: number | null = null
+      if (signal.create) {
+        const request = getRequest(db, requestId)
+        changeRequest(db, request, { status: 'accepted' }, at)
+        workId = saveWork(
+          db,
+          workCommand.parse({
+            commandId: randomUUID(),
+            action: 'fromRequest',
+            requestId,
+            requestVersion: 2,
+            definition: {
+              title: description + ' · R-' + requestId,
+              priority: 'normal',
+              owner,
+              objective: 'Review the private source and address the request.',
+              acceptanceCriteria: ['Record the outcome and review any reply in Telegram Personal.'],
+            },
+          }),
+          at,
+          () => {
+            throw new MissingReference()
+          },
+        )
+      }
+      result = { requestId, workId }
+    }
+    db.exec('COMMIT')
+    return result
+  } catch (error) {
+    db.exec('ROLLBACK')
+    throw error
+  }
+}

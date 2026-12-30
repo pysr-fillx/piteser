@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { z } from 'zod'
+import { rules, matchRule, type RecordWork } from './rules.ts'
 import { Ledger, type ScribeNotice } from './ledger.ts'
 import { validateAttachment } from './file-check.ts'
 import {
@@ -10,6 +11,7 @@ import {
   type InboxEntry,
   type Message,
   type PersonalAgent,
+  type Room,
   type RoomInfo,
   type TelegramClient,
   type TelegramFile,
@@ -38,7 +40,15 @@ const draftText = z
 const version = z.string().regex(/^[a-f0-9]{64}$/)
 const command = z.discriminatedUnion('op', [
   roomRef.extend({ op: z.literal('access'), approve: z.boolean() }).strict(),
-  roomRef.extend({ op: z.literal('messages'), before: numeric.optional() }).strict(),
+  roomRef
+    .extend({
+      op: z.literal('messages'),
+      before: numeric.optional(),
+      accessVersion: version.optional(),
+    })
+    .strict(),
+  roomRef.extend({ op: z.literal('rules'), accessVersion: version, rules }).strict(),
+  roomRef.extend({ op: z.literal('work'), accessVersion: version, messageId: numeric }).strict(),
   roomRef.extend({ op: z.literal('file'), messageId: numeric }).strict(),
   roomRef
     .extend({
@@ -77,6 +87,7 @@ const command = z.discriminatedUnion('op', [
 ])
 const page = z
   .object({
+    approved: z.literal('1').optional(),
     offset: z.coerce.number().int().min(0).max(1000000).default(0),
     limit: z.coerce.number().int().min(1).max(100).default(100),
   })
@@ -84,7 +95,7 @@ const page = z
 
 export type Draft = {
   account: Account
-  room: RoomInfo & { approved: true; accessVersion: string }
+  room: Extract<Room, { approved: true }>
   revision: string
   expiresAt: number
   text: string
@@ -170,6 +181,110 @@ export class Scribe {
     }, 30000).unref()
   }
 
+  private recordWork: RecordWork | undefined
+  private readonly queues = new Map<string, Promise<void>>()
+
+  attachWork(record: RecordWork) {
+    this.recordWork = record
+    // Bind the ledger after a service restart even with no browser open.
+    this.client.onReady?.(() => {
+      if (this.closing) return
+      const call = this.identity({ session: '', active: () => true }).catch(() => undefined)
+      this.calls.add(call)
+      void call.finally(() => this.calls.delete(call))
+    })
+    this.client.onIncoming?.((account, room, message) => {
+      void this.receive(account, room, message).catch(() => {
+        console.warn('Could not process a Telegram Personal work trigger.')
+      })
+    })
+  }
+
+  // Serialize per chat so an immediate reply cannot overtake its parent.
+  // Authorization is pinned when the update arrives, before waiting.
+  async receive(accountId: string, roomId: string, messageId: string) {
+    if (this.closing || !this.recordWork || this.accountId !== accountId) return
+    const generation = this.ledger.grant(roomId)
+    if (!generation) return
+    const { rules: policy, revision, since } = this.ledger.policy(generation)
+    if (policy.mode === 'off') return
+    const epoch = this.epoch
+    const valid = () =>
+      !this.closing &&
+      this.accountId === accountId &&
+      this.epoch === epoch &&
+      this.ledger.grant(roomId) === generation &&
+      this.ledger.policy(generation).revision === revision
+    const key = this.ledger.digest('work', generation, messageId)
+    const run = async () => {
+      if (!valid() || this.ledger.root(key)) return
+      const room = await this.client.room(roomId)
+      if (!valid() || !room || room.id !== roomId) return
+      const message = await this.client.message(roomId, messageId)
+      if (!valid() || !message || message.id !== messageId || message.createdAt < since) return
+      const reply = message.incoming?.replyTo
+      const parent = reply && this.ledger.root(this.ledger.digest('work', generation, reply))
+      const reason = matchRule(room, message, policy, parent)
+      if (!reason) return
+      const account = await this.client.account()
+      if (!valid() || account?.id !== accountId) return
+      const root = reason === 'reply' && parent ? parent : key
+      const assigned = policy.mode === 'assign'
+      const result = this.recordWork?.({
+        key,
+        reason,
+        create: assigned || (room.type === 'saved' && reason === 'command'),
+        ...(root !== key && { parent: root }),
+        ...(assigned && { owner: policy.owner }),
+      })
+      if (result) this.ledger.remember(generation, key, root, roomId, messageId)
+    }
+    const task = (this.queues.get(roomId) ?? Promise.resolve()).then(run, run)
+    this.queues.set(roomId, task)
+    this.calls.add(task)
+    try {
+      await task
+    } finally {
+      this.calls.delete(task)
+      if (this.queues.get(roomId) === task) this.queues.delete(roomId)
+    }
+  }
+
+  private async source(auth: Authorization, data: unknown) {
+    const { key } = z.strictObject({ key: version }).parse(data)
+    const account = await this.identity(auth)
+    const pointers = this.ledger.pointers(key)
+    const pointer = pointers[0]
+    if (!account || !pointer) throw new ScribeError('This private source is unavailable.', 403)
+    const { roomId, generation } = pointer
+    const revision = this.change
+    const check = () => {
+      this.ensure(auth)
+      auth.signal?.throwIfAborted()
+      if (
+        account.id !== this.accountId ||
+        this.change !== revision ||
+        this.ledger.grant(roomId) !== generation
+      )
+        throw new ScribeError('Access to this private source changed.', 403)
+    }
+    check()
+    const room = await this.client.room(roomId)
+    check()
+    if (room?.id !== roomId) throw new ScribeError('This private source is unavailable.', 403)
+    const messages: Message[] = []
+    for (const link of pointers) {
+      if (link.roomId !== roomId || link.generation !== generation) continue
+      const message = await this.client.message(roomId, link.messageId)
+      check()
+      if (message?.id === link.messageId) messages.push(message)
+    }
+    await this.identity(auth)
+    check()
+    if (!messages.length) throw new ScribeError('Message no longer available.', 404)
+    return { room: this.approved(room), thread: messages.sort((a, b) => a.createdAt - b.createdAt) }
+  }
+
   subscribe(listener: (notice: ScribeNotice) => void) {
     return this.ledger.subscribe(listener)
   }
@@ -247,7 +362,13 @@ export class Scribe {
   private approved(info: RoomInfo, generation = this.ledger.grant(info.id)): Draft['room'] {
     if (!generation)
       throw new ScribeError('Room permissions changed. Reopen Telegram Personal.', 403)
-    return { ...info, approved: true, accessVersion: this.ledger.digest('access', generation) }
+    const { rules, revision } = this.ledger.policy(generation)
+    return {
+      ...info,
+      approved: true,
+      rules,
+      accessVersion: this.ledger.digest('access', generation, revision),
+    }
   }
 
   async connected(auth: Authorization) {
@@ -306,11 +427,15 @@ export class Scribe {
   }
 
   private async discover(auth: Authorization, query: string) {
-    const { offset, limit } = page.parse(Object.fromEntries(new URLSearchParams(query)))
+    const { offset, limit, approved } = page.parse(Object.fromEntries(new URLSearchParams(query)))
     const account = await this.identity(auth)
     if (!account) return { status: 'login', rooms: [], more: false }
     const epoch = this.epoch
-    const result = await this.client.rooms(offset, limit)
+    const result = await this.client.rooms(
+      offset,
+      limit,
+      approved ? (id) => !!this.ledger.grant(id) : undefined,
+    )
     if ((await this.identity(auth))?.id !== account.id || epoch !== this.epoch)
       throw new ScribeError('Account changed. Refresh the chat list.')
     let device = this.devices.get(auth.session)
@@ -318,19 +443,22 @@ export class Scribe {
       device = new Map()
       this.devices.set(auth.session, device)
     }
-    const rooms = result.rooms.map((info) => {
-      const old = device.get(info.id)
-      if (!old || old.info.name !== info.name || old.info.type !== info.type) {
-        if (old) this.invalidate(old)
-        device.set(info.id, { info: { ...info }, shown: new Map(), before: new Set(), intent: 0 })
-      }
-      const generation = this.ledger.grant(info.id)
-      return generation ? this.approved(info, generation) : { ...info, approved: false as const }
-    })
+    const rooms = result.rooms
+      .filter((info) => !approved || this.ledger.grant(info.id))
+      .map((info) => {
+        const old = device.get(info.id)
+        if (!old || old.info.name !== info.name || old.info.type !== info.type) {
+          if (old) this.invalidate(old)
+          device.set(info.id, { info: { ...info }, shown: new Map(), before: new Set(), intent: 0 })
+        }
+        const generation = this.ledger.grant(info.id)
+        return generation ? this.approved(info, generation) : { ...info, approved: false as const }
+      })
     return {
       status: 'ready',
       account,
       rooms,
+      approvedCount: this.ledger.grantCount(),
       more: result.more,
       ...(result.more ? { nextOffset: result.nextOffset ?? offset + limit } : {}),
     }
@@ -344,6 +472,7 @@ export class Scribe {
 
   private async handle(route: string, data: unknown, auth: Authorization) {
     this.ensure(auth)
+    if (route === 'POST /api/telegram-personal/source') return this.source(auth, data)
     if (route === 'GET /api/telegram-personal/inbox') return this.inbox(auth)
     if (/^GET \/api\/telegram-personal(?:\?|$)/.test(route))
       return this.discover(auth, route.split('?')[1] ?? '')
@@ -361,7 +490,7 @@ export class Scribe {
       return { ok: true }
     }
     const path =
-      /^POST \/api\/telegram-personal\/(access|messages|view|draft|decide|file|file-draft|agent)$/.exec(
+      /^POST \/api\/telegram-personal\/(access|messages|view|draft|decide|file|file-draft|agent|rules|work)$/.exec(
         route,
       )
     if (!path) throw new ScribeError('Not found.', 404)
@@ -371,6 +500,7 @@ export class Scribe {
     const state = device?.get(roomId)
     if (!device || !state) throw new ScribeError('Open this room in Telegram Personal first.', 403)
     const generation = this.ledger.grant(roomId)
+    const policy = generation ? this.ledger.policy(generation) : undefined
     const epoch = this.epoch
     const permission = (this.permissions.get(roomId) ?? 0) + 1
     const check = () => {
@@ -382,7 +512,10 @@ export class Scribe {
         device.get(roomId) !== state
       )
         throw new ScribeError('The room or account changed. Refresh the chat list.')
-      if (generation !== this.ledger.grant(roomId))
+      if (
+        generation !== this.ledger.grant(roomId) ||
+        (generation && this.ledger.policy(generation).revision !== policy?.revision)
+      )
         throw new ScribeError('Room permissions changed. Reopen Telegram Personal.', 403)
     }
     const current = async () => {
@@ -430,6 +563,30 @@ export class Scribe {
       this.ledger.access(roomId, true)
       return { room: this.approved(room) }
     }
+    const authorized = this.approved(room, generation)
+    if (
+      'accessVersion' in input &&
+      input.accessVersion &&
+      input.accessVersion !== authorized.accessVersion
+    )
+      throw new ScribeError('Chat access changed. Reopen the conversation.', 403)
+    if (input.op === 'rules') {
+      if (!generation) throw new ScribeError('Approve this chat first.', 403)
+      this.ledger.configure(roomId, generation, input.rules, this.now())
+      for (const entries of this.devices.values()) {
+        const entry = entries.get(roomId)
+        if (entry) this.invalidate(entry)
+      }
+      return { room: this.approved(room) }
+    }
+    if (
+      !authorized.rules.write &&
+      (input.op === 'draft' ||
+        input.op === 'file-draft' ||
+        (input.op === 'agent' && input.task === 'draft') ||
+        (input.op === 'decide' && input.approve))
+    )
+      throw new ScribeError('Sending is disabled for this chat.', 403)
     const shown = (id: string) => {
       const stamp = state.shown.get(id)
       if (!stamp) throw new ScribeError('Open the message first.', 403)
@@ -444,10 +601,24 @@ export class Scribe {
       return message
     }
     const contextVersion = (message: Message) =>
-      message.contextEligible && !message.attachment && message.text.trim()
+      authorized.rules.context &&
+      message.contextEligible &&
+      !message.attachment &&
+      message.text.trim()
         ? this.ledger.digest('context', auth.session, generation, message)
         : undefined
     switch (input.op) {
+      case 'work': {
+        if (!this.recordWork || !generation) throw new ScribeError('Work is unavailable.', 503)
+        const message = await fresh(input.messageId)
+        await current()
+        const key = this.ledger.digest('work', generation, message.id)
+        const root = this.ledger.root(key) ?? key
+        const result = this.recordWork({ key: root, reason: 'manual', create: true })
+        if (!result) throw new ScribeError('This request is no longer active.')
+        this.ledger.remember(generation, key, root, roomId, message.id)
+        return result
+      }
       case 'file': {
         if (!this.client.download) throw new ScribeError('File downloads are unavailable.', 503)
         const { attachment } = await fresh(input.messageId)
@@ -485,7 +656,7 @@ export class Scribe {
       case 'draft': {
         let text: string
         if (input.op === 'agent') {
-          if (!auth.agent || input.accessVersion !== this.approved(room).accessVersion)
+          if (!auth.agent || !authorized.rules.context)
             throw new ScribeError('Agent access is unavailable for this chat.', 403)
           if (input.messages.length && !input.consent)
             throw new ScribeError('Permission for this selection is required.', 403)

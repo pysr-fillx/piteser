@@ -183,3 +183,40 @@ test('paired inbox and agent routes enforce distinct chat and host permissions',
   await call('/access', { ...target, approve: false })
   assert.deepEqual(await (await call('/inbox')).json(), { entries: [], partial: false })
 })
+
+test('private Work sources require pairing and are separate from global and bot history', async (t) => {
+  const { call, app, cookie } = await fixture(t)
+  await call('')
+  const grant = (await (await call('/access', { ...target, approve: true })).json()) as {
+    room: { accessVersion: string }
+  }
+  const list = (await (await call('?approved=1')).json()) as {
+    approvedCount: number
+    rooms: { id: string }[]
+  }
+  assert.equal(list.approvedCount, 1)
+  assert.deepEqual(
+    list.rooms.map((r) => r.id),
+    [target.roomId],
+  )
+  const { accessVersion } = grant.room
+  const history = (await (await call('/messages', { ...target, accessVersion })).json()) as {
+    messages: { id: string }[]
+  }
+  const action = { ...target, accessVersion, messageId: history.messages[0]!.id }
+  assert.equal((await call('/work', action, '')).status, 401)
+  assert.equal((await call('/work', action)).status, 200)
+  const detail = await app.request(origin + '/api/requests/1', { headers: { ...headers, cookie } })
+  const data = (await detail.json()) as { item: { eventRef: { eventId: string } } }
+  assert.doesNotMatch(JSON.stringify(data), /proofs|studio|Mira Chen|-402/)
+  const key = data.item.eventRef.eventId
+  assert.equal((await call('/source', { key }, '')).status, 401)
+  assert.equal((await call('/source', { key }, cookie, 'https://other.invalid')).status, 403)
+  assert.match(await (await call('/source', { key })).text(), /print proofs/)
+  for (const name of ['all', 'telegram']) {
+    const feed = await app.request(origin + '/api/' + name, { headers: { ...headers, cookie } })
+    assert.doesNotMatch(await feed.text(), /Telegram Personal|proofs|studio/)
+  }
+  await call('/revoke-all', { accountId: target.accountId, confirm: true })
+  assert.equal((await call('/source', { key })).status, 403)
+})

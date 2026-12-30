@@ -25,7 +25,8 @@ export function attachment(
   }
 }
 
-export type Source = 'slack' | 'telegram' | 'github' | 'aws' | 'timer' | 'manual'
+export const sources = ['slack', 'telegram', 'github', 'aws', 'timer', 'manual'] as const
+export type Source = (typeof sources)[number]
 
 // Display metadata never participates in routing or authorization.
 export type Profile = Readonly<{
