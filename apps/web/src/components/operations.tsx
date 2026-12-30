@@ -19,7 +19,9 @@ import { sections, type Section } from '../sections.ts'
 import { Button } from './ui/button.tsx'
 import { PageTitle } from './page-title.tsx'
 import { Permissions } from './permissions.tsx'
+import { Automations } from './automations.tsx'
 import { Catalog, Connections } from './catalog.tsx'
+import { Reviews } from './reviews.tsx'
 import './operations.css'
 
 const key = ['operations']
@@ -252,12 +254,16 @@ function Content({ active, ...props }: Props & { active: Section }) {
       return <Investigator {...props} />
     case 'access':
       return <Permissions policy={data.policy} definitions={data.definitions} />
+    case 'automations':
+      return <Automations events={data.events} rules={data.rules} />
     case 'activity':
       return <Activity data={data} />
     case 'tools':
       return <Catalog {...props} />
     case 'connections':
       return <Connections data={data} />
+    case 'approvals':
+      return <Reviews {...props} />
   }
 }
 

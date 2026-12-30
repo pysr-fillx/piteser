@@ -60,3 +60,18 @@ Journal tools return up to ten recent matching excerpts in one thread. GitHub re
 The paired workspace can optionally retry the failed jobs of one GitHub Actions run. Only enable this on a private owner installation where every paired device is trusted to approve changes. Set `retry` to `true` inside the specific `github` configuration. The host GitHub CLI needs Actions write access to that repository. This creates an owner-only review path. Models and automation cannot submit or approve retries. The ordinary unpaired web server cannot use live tools. Demo mode simulates the provider.
 
 A proposal pins the repository, workflow run ID and attempt for ten minutes. Approval reloads the configuration, checks the grant, consumes the proposal and verifies the current failed attempt immediately before requesting the retry. A concurrent external retry can still race this check because GitHub accepts only the run ID. A submitted request does not establish that a build passed. Failed or interrupted submissions may have reached GitHub. Check the run there before taking further action. Piteser never automatically repeats a claimed action. Rejected, failed and expired proposals for the same attempt cannot be reopened. Approval history stays in the private `approvals.sqlite` database.
+
+## Explore the workspace
+
+Run `npm run demo:web` and open [the sample investigator](http://127.0.0.1:4174/operations?tab=agents). The demo uses fixed sample responses for the model and both CLIs. It sends no requests to a provider or chat. Its SQLite files are removed when you stop the demo.
+
+- **Agents** runs a private investigation. The example traces a deployment failure through GitHub Actions, ECS events and a log excerpt.
+- **Integrations** lists configured accounts and resources. **Tools** lets the operator inspect an individual read and test its arguments. A successful configuration check does not establish live access.
+- **Access** lists role bindings and simulates tool decisions by caller and audience. The simulator never executes a tool. Change grants in the host’s private configuration file. Open the page again or select Refresh to reload it.
+- **Activity** keeps the latest 50 tool receipts visible. Filter by run ID, caller, resource or operation. Expand a row for the precise time and permission.
+- **Automations** shows [incoming event decisions](automation.md) and private reports. A recorded alarm can stay passive even while a workflow failure starts a private investigation.
+- **Approvals** separates proposing a retry from confirming or rejecting it. The demo uses workflow 1842, attempt 1. Look up the current attempt in Tools before proposing a live retry.
+
+To capture the same desktop and mobile journeys using synthetic data, set `PITESER_SIM_CAPTURE` to a local directory and run `npm run simulate:web`. The replay works through the built application and exercises both approval decisions.
+
+The normal web server can show setup guidance but cannot access host tools. To use the real operations UI, enable the [paired HTTPS workspace](../README.md#paired-https-deployment) and tool configuration on the listener. Each paired device acts as the same owner, with access to all displayed reports. Pair only trusted owner devices. The monitor identity is separate and has no access to the review API.

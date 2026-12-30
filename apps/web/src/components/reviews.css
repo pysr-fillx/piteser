@@ -1,0 +1,126 @@
+.reviews {
+  container: reviews / inline-size;
+  min-width: 0;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.reviews section + section {
+  margin-top: 24px;
+}
+.reviews h2 {
+  margin-bottom: 9px;
+  font-size: 15px;
+  font-weight: 590;
+  letter-spacing: -0.22px;
+}
+.dark .reviews h2 img {
+  filter: invert(1);
+}
+.review-form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(9rem, 20%) 6rem auto;
+  align-items: end;
+  gap: 12px;
+  padding: 16px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+}
+.review-form label {
+  display: grid;
+  min-width: 0;
+  gap: 6px;
+  font-weight: 500;
+}
+.review-form input {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  height: 36px;
+  padding-inline: 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+}
+.review-form input[readonly] {
+  background: var(--paper);
+  padding-right: 32px;
+  text-overflow: ellipsis;
+}
+.review-form input:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.review-form input[aria-invalid='true'] {
+  border-color: var(--orange);
+}
+.review-form p {
+  grid-column: 1 / -1;
+  font-size: 12px;
+  color: var(--muted);
+}
+.reviews li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 10px 20px;
+  padding: 12px 14px;
+}
+.reviews li + li {
+  border-top: 1px solid var(--faint);
+}
+.review-time,
+.review-buttons {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.review-time {
+  color: var(--muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.review-buttons {
+  justify-content: flex-end;
+}
+.dark .review-buttons .bg-accent {
+  color: var(--panel);
+}
+.review-state {
+  --tone: var(--muted);
+  padding: 3px 8px;
+  font-size: 12px;
+  font-weight: 500;
+  border-radius: 6px;
+  color: color-mix(in srgb, var(--tone) 52%, var(--ink));
+  background: color-mix(in srgb, var(--tone) 10%, var(--panel));
+}
+.review-state[data-state='submitted'] {
+  --tone: var(--teal);
+}
+.review-state:is([data-state='failed'], [data-state='denied']) {
+  --tone: var(--orange);
+}
+@container reviews (max-width: 690px) {
+  .review-form {
+    grid-template-columns: minmax(0, 1fr) 6rem;
+    padding: 12px;
+  }
+  .review-form label:first-child,
+  .review-form button {
+    grid-column: 1 / -1;
+  }
+  .reviews li {
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 6px;
+    padding: 12px;
+  }
+  .review-time,
+  .reviews .review-buttons {
+    grid-column: 1 / -1;
+  }
+  .review-state {
+    grid-area: 1 / 2;
+  }
+}
