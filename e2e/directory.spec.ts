@@ -1,15 +1,16 @@
 import { test as base, expect, type Page } from '@playwright/test'
-import { serve, type Fixture } from './fixture.ts'
+import { serveWith, type Fixture } from './fixture.ts'
 import { sidebar } from './navigation.ts'
 
-const test = base.extend<{ app: Fixture }>({ app: serve })
+const test = base.extend<{ app: Fixture }>({
+  app: serveWith({ specialists: true, mentions: true, autoBoard: true, decisions: true }),
+})
 const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true })
 
 test('the agent and tool directories agree about project knowledge, limits and owner-only actions', async ({
   page,
   app,
 }) => {
-  await app.restart({ specialists: true, mentions: true, autoBoard: true, decisions: true })
   await page.setViewportSize({ width: 320, height: 568 })
   await page.addInitScript(() => Object.defineProperty(navigator, 'standalone', { value: true }))
   await page.goto(app.origin)

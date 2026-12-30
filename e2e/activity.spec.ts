@@ -1,16 +1,15 @@
 import { expect, test as base, type Page } from '@playwright/test'
 import { promptLimit, type Workspace } from '@piteser/core'
-import { serve, type Fixture } from './fixture.ts'
+import { serveWith, type Fixture } from './fixture.ts'
 import { channels, sidebar } from './navigation.ts'
 
-const test = base.extend<{ app: Fixture }>({ app: serve })
+const test = base.extend<{ app: Fixture }>({ app: serveWith({ pastChats: 'sample' }) })
 const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true })
 const editor = (page: Page) => page.getByRole('textbox', { name: 'Message Piteser' })
 const state = async (page: Page, app: Fixture): Promise<Workspace> =>
   (await page.request.get(app.origin + '/api/state')).json()
 
 test.beforeEach(async ({ page, app }) => {
-  await app.restart({ pastChats: 'sample' })
   await page.setViewportSize({ width: 402, height: 874 })
   await page.addInitScript(() => {
     Object.defineProperty(navigator, 'standalone', { value: true })

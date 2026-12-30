@@ -1,10 +1,12 @@
 import { expect, test as base, type Page } from '@playwright/test'
 import { slackChecks, slackReplyLimit, type Command, type Workspace } from '@piteser/core'
-import { serve, type Fixture } from './fixture.ts'
+import { serveWith, type Fixture } from './fixture.ts'
 import { channels } from './navigation.ts'
 import { emitMention } from './mention-fixture.ts'
 
-const test = base.extend<{ app: Fixture }>({ app: serve })
+const test = base.extend<{ app: Fixture }>({
+  app: serveWith({ mentions: true, pastChats: 'sample' }),
+})
 const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true })
 const dialog = (page: Page) => page.getByRole('dialog', { name: 'Slack mention' })
 const reply = (page: Page) => dialog(page).getByRole('textbox', { name: 'Reply to Slack' })
@@ -25,7 +27,6 @@ function commands(page: Page, app: Fixture) {
 }
 
 test.beforeEach(async ({ page, app }) => {
-  await app.restart({ mentions: true, pastChats: 'sample' })
   await page.setViewportSize({ width: 402, height: 874 })
   await page.addInitScript(() => {
     Object.defineProperties(navigator, {

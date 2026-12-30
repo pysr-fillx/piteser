@@ -1,8 +1,9 @@
 import { test as base, expect, type Page, type Request } from '@playwright/test'
-import { serve, type Fixture } from './fixture.ts'
+import { serve, serveWith, type Fixture } from './fixture.ts'
 import { sidebar } from './navigation.ts'
 
-const test = base.extend<{ app: Fixture }>({ app: serve })
+const setup = base.extend<{ app: Fixture }>({ app: serve })
+const test = base.extend<{ app: Fixture }>({ app: serveWith({ scribe: true }) })
 const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true })
 const draft = (page: Page) => page.getByRole('textbox', { name: 'Telegram draft' })
 const target = { accountId: '701', roomId: '202' }
@@ -48,29 +49,28 @@ async function stores(page: Page) {
   })
 }
 
-test('Scribe setup stays separate from team bots and accepts no account credentials', async ({
-  app,
-  page,
-}) => {
-  const sent = await pair(page, app)
-  await expect(page.getByRole('heading', { name: 'Set up Scribe' })).toBeVisible()
-  const panel = page.getByRole('dialog')
-  await expect(panel).toContainText('npm run telegram:login')
-  await expect(panel).toContainText('PITESER_TDLIB=1')
-  await expect(panel.locator('input, textarea')).toHaveCount(0)
-  await button(page, 'Check connection').click()
-  await expect.poll(() => sent('telegram').length).toBe(2)
-  expect(sent('telegram/events')).toHaveLength(0)
-  await button(page, 'Close Scribe').click()
-  await button(page, 'Agent directory').click()
-  await expect(panel).not.toContainText('Scribe')
-})
+setup(
+  'Scribe setup stays separate from team bots and accepts no account credentials',
+  async ({ app, page }) => {
+    const sent = await pair(page, app)
+    await expect(page.getByRole('heading', { name: 'Set up Scribe' })).toBeVisible()
+    const panel = page.getByRole('dialog')
+    await expect(panel).toContainText('npm run telegram:login')
+    await expect(panel).toContainText('PITESER_TDLIB=1')
+    await expect(panel.locator('input, textarea')).toHaveCount(0)
+    await button(page, 'Check connection').click()
+    await expect.poll(() => sent('telegram').length).toBe(2)
+    expect(sent('telegram/events')).toHaveLength(0)
+    await button(page, 'Close Scribe').click()
+    await button(page, 'Agent directory').click()
+    await expect(panel).not.toContainText('Scribe')
+  },
+)
 
 test('room access, visible receipts, cursors and a reviewed reply use the exact account and text', async ({
   app,
   page,
 }) => {
-  await app.restart({ scribe: true })
   const sent = await pair(page, app)
   await button(page, 'More rooms').click()
   await expect(page.getByText('No supported rooms on this page.')).toBeVisible()
@@ -149,7 +149,6 @@ test('only owner examples build a local English and Thai guide, distinct from Te
   app,
   page,
 }) => {
-  await app.restart({ scribe: true })
   const sent = await pair(page, app)
   await grant(page)
   await button(page, 'Message counts').click()
@@ -232,7 +231,6 @@ test('access and activity on a second paired device preserve drafts until a room
   browser,
   page,
 }) => {
-  await app.restart({ scribe: true })
   const sent = await pair(page, app)
   await grant(page)
   const pending = 'Private response awaiting review'
@@ -285,7 +283,6 @@ test('a lost event stream hides private content and a new grant cannot revive th
   page,
   browser,
 }) => {
-  await app.restart({ scribe: true })
   // Simulate losing only the notification stream. Keep real paired HTTP
   // requests, permissions and a second browser session for both decisions.
   await page.addInitScript(() => {
@@ -338,7 +335,6 @@ test('declines, uncertain delivery and going offline never queue or repeat a Tel
   app,
   page,
 }) => {
-  await app.restart({ scribe: true })
   const sent = await pair(page, app)
   await grant(page)
   const review = async (text: string) => {

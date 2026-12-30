@@ -66,6 +66,9 @@ async function runFixture(
     ) =>
       spawn(process.execPath, ['e2e/server.ts'], {
         env: {
+          // Reuse compiled modules within the CI job. Each process still owns
+          // a fresh database, build directory, listener and provider fixtures.
+          NODE_COMPILE_CACHE: process.env.NODE_COMPILE_CACHE,
           PITESER_TEST_DIR: dir,
           PITESER_TEST_PORT: port,
           PITESER_TEST_BUILD: build,
