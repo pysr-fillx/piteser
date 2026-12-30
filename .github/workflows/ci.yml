@@ -34,6 +34,11 @@ jobs:
       - run: npm run check:source
       - name: Replay ingestion and release simulations and run integrations
         run: bash ops/check-app.sh
+      - name: Replay the ingestion UI in Chromium
+        if: matrix.node == 24
+        run: |
+          npx playwright install --with-deps --only-shell chromium
+          npm run simulate:web
       - name: Verify the listener with production dependencies only
         if: matrix.node == 24
         run: |

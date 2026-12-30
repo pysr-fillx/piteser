@@ -14,3 +14,6 @@ coverage/
 # Private event data, including SQLite journals
 *.sqlite
 *.sqlite-*
+
+# Generated web application
+apps/web/dist/

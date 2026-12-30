@@ -15,5 +15,5 @@
     "checkJs": true
   },
   "include": ["**/*.ts", "**/*.mts", "src/main.js", ".husky/*.ts"],
-  "exclude": ["node_modules"]
+  "exclude": ["node_modules", "apps/web/src", "apps/web/vite.config.ts", "simulation/browser"]
 }

@@ -1,0 +1,156 @@
+import { useEffect, useState } from 'react'
+import { Link } from '@tanstack/react-router'
+import {
+  ChevronRight,
+  CircleHelp,
+  Inbox,
+  Layers,
+  Moon,
+  Plug,
+  Send,
+  SquarePen,
+  Sun,
+  Timer,
+} from 'lucide-react'
+import { view, viewNames, type View } from '../../contract.ts'
+import brand from '../mark.svg'
+import slack from '../slack.png'
+import {
+  Sidebar,
+  SidebarContent,
+  SidebarFooter,
+  SidebarHeader,
+  SidebarMenu,
+  SidebarMenuButton,
+  SidebarMenuItem,
+  SidebarMenuSub,
+  SidebarMenuSubButton,
+  SidebarMenuSubItem,
+  SidebarTrigger,
+  useSidebar,
+} from './ui/sidebar.tsx'
+
+export function SourceIcon({ value }: { value: View }) {
+  switch (value) {
+    case 'all':
+      return <Layers size={15} />
+    case 'slack':
+      return <img src={slack} width="15" height="15" alt="" />
+    case 'telegram':
+      return <Send size={15} className="text-sky-500" />
+    case 'timer':
+      return <Timer size={15} />
+    case 'manual':
+      return <SquarePen size={15} />
+  }
+}
+
+export function WorkspaceSidebar({
+  active,
+  onHelp,
+}: {
+  active: View | 'providers'
+  onHelp: () => void
+}) {
+  const { state, toggleSidebar, setOpenMobile } = useSidebar()
+  const [open, setOpen] = useState(true)
+  const expanded = open && state === 'expanded'
+  const [dark, setDark] = useState(() => localStorage.getItem('theme') === 'dark')
+  useEffect(() => {
+    document.documentElement.classList.toggle('dark', dark)
+    localStorage.setItem('theme', dark ? 'dark' : 'light')
+  }, [dark])
+
+  return (
+    <Sidebar>
+      <SidebarHeader>
+        <div className="brand">
+          <img src={brand} width="24" height="24" alt="" />
+          Piteser
+        </div>
+        <SidebarTrigger />
+      </SidebarHeader>
+      <nav aria-label="Workspace" className="flex min-h-0 flex-1 flex-col">
+        <SidebarContent>
+          <SidebarMenu>
+            <SidebarMenuItem>
+              <SidebarMenuButton
+                tooltip="Ingestion"
+                isActive={!expanded && active !== 'providers'}
+                aria-expanded={expanded}
+                aria-controls={expanded ? 'ingestion-sources' : undefined}
+                onClick={() => {
+                  if (state === 'collapsed') toggleSidebar()
+                  setOpen(!expanded)
+                }}
+              >
+                <Inbox size={16} />
+                <span>Ingestion</span>
+                <ChevronRight size={14} className="menu-chevron ml-auto" />
+              </SidebarMenuButton>
+              {expanded && (
+                <SidebarMenuSub id="ingestion-sources" aria-label="Ingestion sources">
+                  {view.options.map((value) => (
+                    <SidebarMenuSubItem key={value}>
+                      <SidebarMenuSubButton
+                        isActive={value === active}
+                        render={
+                          <Link
+                            to="/"
+                            search={{ source: value }}
+                            aria-current={value === active ? 'page' : undefined}
+                            activeOptions={{ explicitUndefined: true }}
+                          />
+                        }
+                        onClick={() => setOpenMobile(false)}
+                      >
+                        <SourceIcon value={value} />
+                        <span>{viewNames[value]}</span>
+                      </SidebarMenuSubButton>
+                    </SidebarMenuSubItem>
+                  ))}
+                </SidebarMenuSub>
+              )}
+            </SidebarMenuItem>
+          </SidebarMenu>
+        </SidebarContent>
+        <SidebarFooter>
+          <SidebarMenu>
+            <SidebarMenuItem>
+              <SidebarMenuButton
+                tooltip="Help"
+                onClick={() => {
+                  setOpenMobile(false)
+                  onHelp()
+                }}
+              >
+                <CircleHelp size={16} />
+                <span>Help</span>
+              </SidebarMenuButton>
+            </SidebarMenuItem>
+            <SidebarMenuItem>
+              <SidebarMenuButton
+                tooltip={dark ? 'Use light theme' : 'Use dark theme'}
+                onClick={() => setDark(!dark)}
+              >
+                {dark ? <Sun size={16} /> : <Moon size={16} />}
+                <span>{dark ? 'Light theme' : 'Dark theme'}</span>
+              </SidebarMenuButton>
+            </SidebarMenuItem>
+            <SidebarMenuItem>
+              <SidebarMenuButton
+                tooltip="Providers"
+                render={<Link to="/providers" />}
+                isActive={active === 'providers'}
+                onClick={() => setOpenMobile(false)}
+              >
+                <Plug size={16} />
+                <span>Providers</span>
+              </SidebarMenuButton>
+            </SidebarMenuItem>
+          </SidebarMenu>
+        </SidebarFooter>
+      </nav>
+    </Sidebar>
+  )
+}

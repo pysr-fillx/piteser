@@ -18,8 +18,12 @@ export type Simulation = {
   directory: string
   choose: <T>(options: readonly T[]) => T
 }
-export function scenario(name: string, run: (sim: Simulation) => Promise<void>) {
-  return { name, run }
+export function scenario(
+  name: string,
+  run: (sim: Simulation) => Promise<void>,
+  clock: 'node' | 'browser' = 'node',
+) {
+  return { name, run, clock }
 }
 export type Scenario = ReturnType<typeof scenario>
 
@@ -60,7 +64,12 @@ async function runScenario(script: Scenario, seed: number) {
       timeout.reject(new Error(script.name + ' stalled at ' + (trace.at(-1)?.name ?? 'startup'))),
     30_000,
   )
-  mock.timers.enable({ apis: ['Date', 'setTimeout', 'setInterval'], now: epoch })
+  // Playwright drives page timers with page.clock. Its own Node transport
+  // needs real timers while the journal and page share a virtual date.
+  mock.timers.enable({
+    apis: script.clock === 'browser' ? ['Date'] : ['Date', 'setTimeout', 'setInterval'],
+    now: epoch,
+  })
   globalThis.fetch = () => {
     forbidden++
     throw new Error('Simulations cannot contact external services')

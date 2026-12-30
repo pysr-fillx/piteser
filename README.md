@@ -1,6 +1,49 @@
 # Piteser
 
-Piteser receives new Slack and Telegram events and saves them in a private SQLite database. There is no web server, device pairing, message composer, agent, model, automation, or publisher. Text such as `ping`, `approve`, or `ask` is stored verbatim. It cannot trigger an action or a reply.
+Piteser records Slack, Telegram, Timer and Manual events in a private SQLite journal. Slack and Telegram only receive messages by default. You can [enable timed agent replies in Slack](#enable-timed-agent-replies-in-slack) separately.
+
+## Ingestion
+
+With Node.js 24 or newer, run `npm ci` and `npm run web`, then open [Piteser](http://127.0.0.1:4173). Expand **Ingestion** in the [shadcn Base UI sidebar](https://ui.shadcn.com/docs/components/base/sidebar) to choose a source. Toggle the sidebar with ⌘B or Ctrl+B. On a phone, use the button beside the title.
+
+- [**All**](http://127.0.0.1:4173/?source=all) combines Slack, Telegram, completed timers and manual entries, newest receipt first. Search or filter by event type and time range. Pending timers stay in **Timer**.
+- **Slack** shows owner direct messages and app mentions. Use the message-type menu to filter these or find messages with files.
+- **Telegram** shows private messages, documents and photos sent to the bot by its owner.
+- **Timer** schedules local events. In **All timers** or **Scheduled**, enter text, choose a delay in seconds, minutes or hours, then select **Start timer**. Select a reminder under **Up next** to see its full text and deadline or cancel it. **Completed** shows the searchable history. The web server handles deadlines while the tab is closed. On restart, it records any overdue events with their original scheduled time.
+- **Manual** records typed text immediately. Press Enter or select **Submit event**. Use Shift+Enter for a new line.
+
+### Browse Slack and Telegram
+
+Both sources have three views. Switch views above the feed. Search, message type and time range narrow the results across the journal.
+
+- **Day** groups receipts by local calendar day, newest first.
+- **Content** separates text messages, photos and documents. Captions stay with their attachments. A message with both images and other files appears in both categories and once in **All**.
+- **Conversation** uses the platform’s own identifiers. Slack groups channels and direct messages by installation. Select a reply count to read the captured thread. Telegram separates private chats and topics by bot and chat ID. Each timeline uses the original message time when available. Select a message to see its details.
+
+In the secondary sidebar, expand **Channels** or **Direct messages** in Slack, or choose a Telegram chat or topic. Your selection carries across the three views. In an open conversation, search and filters apply to that chat. **All Slack** and **All Telegram** return to the full feed for that source. On phones, use the picker above the feed or open a conversation from the list.
+
+Slack groups consecutive messages from the same sender in five-minute intervals. Telegram shows topic names alongside their parent chat. Piteser shows only messages it has received. It never fetches conversation history or file contents.
+
+### Local events and demo
+
+Manual and Timer work without Slack or Telegram credentials. They write local events only and cannot start an agent or send messages. To receive messages, [start the listener](#start-the-listener) separately. Both processes must see the same `PITESER_DATA_DIR`. The web app reads that setting from the environment or the root `.env`. Set `PITESER_WEB_PORT` in the shell for a different port.
+
+Search each source by text, sender ID, channel ID or filename. The time range uses receipt time. Open a row for details. Auto-refresh reads the journal every five seconds by default and cannot check the external connection.
+
+For a disposable journal, run `npm run demo:web` and open [the sample inbox](http://127.0.0.1:4174). It opens on **All** with synthetic Slack conversations, Telegram messages and file metadata, manual entries and completed timers. **Timer** also has a pending reminder you can cancel. Ctrl+C stops the demo and removes its data, including any entries you added.
+
+The web app reads Slack and Telegram history without modifying it. It never downloads files or sends messages. It listens on IPv4 loopback and has no sign-in. Keep it on a trusted machine and do not expose its port through a tunnel or public proxy. The [Slack mark](https://slack.com/media-kit) and fonts are served locally.
+
+## Providers
+
+Open [Providers](http://127.0.0.1:4173/providers) at the bottom of the sidebar. Choose Codex or pool.eopay.xyz in the secondary sidebar to see its status and setup instructions. Use the up and down arrow keys to move between providers. The URL keeps your selection when you refresh the page. The [provider icons](https://github.com/lobehub/lobe-icons) are bundled locally.
+
+The server checks both local sign-ins when you open the page or select **Refresh provider status**. Run the server from a shell that can find the launchers on `PATH`.
+
+- **Codex** uses `codex login status`. Sign in with `codex login` under the same operating system account as the web server.
+- **pool.eopay.xyz** uses `claudeo auth status --json`. The local `claudeo` launcher manages the pool endpoint and credential.
+
+**Available** means the local tool reports a sign-in. The check does not test remote service health or model access. Only the statuses and check time go to the browser. Selecting a provider changes the details you see and leaves agent routing and Slack replies unchanged. The [demo](http://127.0.0.1:4174/providers) simulates both statuses without running commands.
 
 ## Start the listener
 
@@ -13,7 +56,7 @@ npm run init
 
 Fill in one or both groups in the private `.env` file. [The template](.env.example) lists the settings. Keep unused groups blank. A partially configured source fails startup.
 
-- **Slack** uses Socket Mode. Install the app with [the manifest](manifest.json) and create an app-level token with `connections:write`. Set the workspace, app and human owner IDs, bot token and app token. The bot needs only `im:history` and `app_mentions:read`. Invite it to channels where it should receive mentions.
+- **Slack** uses Socket Mode. Install the app with [the manifest](manifest.json) and create an app-level token with `connections:write`. Set the workspace, app and human owner IDs, bot token and app token. Ingestion needs only `im:history` and `app_mentions:read`. Invite it to channels where it should receive mentions.
 - **Telegram** uses the Bot API. Set `TELEGRAM_BOT_TOKEN` and the numeric `TELEGRAM_OWNER_ID`. Use a single long poller per token with no active webhook.
 
 ```sh
@@ -23,12 +66,26 @@ npm start
 
 The diagnostic command verifies the configured bot identities with Slack `auth.test` and Telegram `getMe`. It does not start receiving events or test delivery. The listener opens Socket Mode and/or polls `getUpdates`. Stop it with Ctrl+C or SIGTERM.
 
+## Enable timed agent replies in Slack
+
+Only enable replies if the chosen agent may receive the text of owner DMs and human app mentions. The listener sends the current message text without the leading bot tag. It sends no files, journal history or Slack credentials. Telegram and local events never trigger Slack replies.
+
+1. Add the [`chat:write` bot scope](https://docs.slack.dev/reference/scopes/chat.write/) to the existing installation alongside the two read scopes and reinstall the Slack app. The repository manifest keeps its read-only defaults.
+2. In the listener's private `.env`, set `PITESER_SLACK_REPLIES=on`, set `PITESER_SLACK_AGENT_URL` to the complete Chat Completions endpoint, and set `PITESER_SLACK_AGENT_MODEL` to a model it serves. Set `PITESER_SLACK_AGENT_API_KEY` if the endpoint needs a bearer token. Use HTTPS or an HTTP loopback URL such as `http://127.0.0.1:8080/v1/chat/completions`.
+3. Run `npm run doctor` and restart the listener. The diagnostic checks the bot scopes and configuration without sending a prompt or posting a message. To disable replies, set `PITESER_SLACK_REPLIES=off` and restart.
+
+After storing a new message and attempting to acknowledge delivery, the listener [posts](https://docs.slack.dev/reference/methods/chat.postMessage/) **Thinking…** in the DM or originating thread. Channel mentions start a thread if needed. The listener times the agent request and [edits that same reply](https://docs.slack.dev/reference/methods/chat.update/) with the answer and a [context footer](https://docs.slack.dev/reference/block-kit/blocks/context-block/) such as **Took 1m 2s**. Bot messages, duplicates, bare mentions and file-only messages never start the agent.
+
+An agent error or a five-minute timeout replaces the placeholder with a short failure message. Replies are best effort. A restart does not replay stored prompts, and a crash or failed Slack edit can leave a placeholder behind. The journal records the original inbound event only.
+
 ## What is recorded
 
 | Source   | Accepted events                                                                                                    | Delivery key                |
 | -------- | ------------------------------------------------------------------------------------------------------------------ | --------------------------- |
 | Slack    | Human owner's direct messages and explicit app mentions from the configured workspace, including threaded mentions | Workspace, app and event ID |
 | Telegram | Owner's private bot messages including text, supported documents and photos                                        | Bot ID and update ID        |
+| Timer    | Local text when the delay expires                                                                                  | Local timer ID              |
+| Manual   | Text submitted in the web app                                                                                      | Local submission ID         |
 
 The adapters check the installation, sender and channel before writing. Slack rejects self-events, wrong workspaces, unrelated channel messages and edits. Telegram rejects groups, forwards, protected messages, bot senders and messages from other users. There is no history scan or backfill.
 
@@ -57,7 +114,7 @@ Implement the [connector interface](packages/core/src/index.ts) and register the
 
 The default file is `~/.local/share/piteser/ingest/events.sqlite`. Set `PITESER_DATA_DIR` to choose a private directory. The listener opens a separate file even if the directory also contains a legacy `piteser.sqlite`. It never reads or migrates old tasks, sessions or conversations.
 
-The [events table](apps/bot/src/store.ts) records source, account, provider event ID, message and thread IDs, sender, original text, attachment metadata and timestamps in Unix milliseconds. `seq` is local insertion order. Treat the database and its journals as private message data. Rows are retained until you remove them. Use SQLite-aware backups.
+The [events table](apps/bot/src/store.ts) records source, account, provider event ID, message and thread IDs, sender, original text, attachment metadata and timestamps in Unix milliseconds. `seq` is local insertion order. Pending timers live in the same database. Recording a timer event and removing it from the queue share one transaction. Treat the database and its journals as private message data. Rows are retained until you remove them. Use SQLite-aware backups.
 
 To check counts without printing message text, use the following query with the path adjusted for any custom directory.
 
@@ -68,9 +125,20 @@ sqlite3 -readonly "$HOME/.local/share/piteser/ingest/events.sqlite" \
 
 ### Moving from a previous release
 
-Stop the old listener before switching. Remove unused credentials and any public route to the old web server. Updating the manifest in this repository does not change an installed Slack app. Apply the read-only bot scopes to the installation and reinstall as needed. See the [macOS supervisor instructions](ops/README.md) for the release staging change.
+Stop the old listener before switching. Remove unused credentials and any public route to the old web server. Updating the manifest in this repository does not change an installed Slack app. Reinstall with the scopes needed for your chosen reply setting. See the [macOS supervisor instructions](ops/README.md) for the release staging change.
 
 ## Offline verification
+
+The web app uses deterministic simulation testing. Install Chromium once with `npx playwright install --only-shell chromium`. After installation, the following replays run offline.
+
+```sh
+npm test -- messages grouping ingestion local-ingestion providers slack-replies
+npm run simulate:web
+```
+
+The first command replays deliveries through SQLite and the local API. It checks duplicate submissions, timer cancellation, deadlines and restart recovery. Scripted launcher results cover setup, sign-in, timeouts and concurrent refreshes. Simulated Slack and agent responses exercise in-place replies, timing, rate limits, redelivery and cancellation. The second builds the web app and runs Chromium with a virtual page clock. Browser requests go directly to the local Hono application inside the simulation. The runner compares observations from at least two replays of each seed. Set `PITESER_SIM_CAPTURE` to a directory to save screenshots from the synthetic browser run.
+
+### Other repository checks
 
 ```sh
 npm run demo

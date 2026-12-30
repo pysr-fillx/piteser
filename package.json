@@ -15,13 +15,17 @@
     "init": "node apps/bot/src/init.ts",
     "doctor": "node --env-file-if-exists=.env src/main.js --doctor",
     "start": "node --env-file-if-exists=.env src/main.js",
-    "typecheck": "tsrs --noEmit && npm run typecheck --workspaces --if-present",
+    "typecheck": "tsrs --noEmit && tsrs --noEmit -p simulation/browser && npm run typecheck --workspaces --if-present",
     "prepare": "node .husky/install.ts",
     "lint": "oxlint --deny-warnings",
     "format": "oxfmt --write",
     "format:check": "oxfmt --check",
     "check:source": "npm run typecheck && npm run lint && npm run format:check",
-    "check": "npm run check:source && npm test && npm run test:integration"
+    "check": "npm run check:source && npm test && npm run test:integration",
+    "build": "npm run build -w @piteser/web",
+    "web": "npm run build && node apps/web/server/main.ts",
+    "demo:web": "npm run build && node demo/messages.ts",
+    "simulate:web": "npm run build && node simulation/run.ts --browser"
   },
   "devDependencies": {
     "@piteser/core": "0.1.0",
