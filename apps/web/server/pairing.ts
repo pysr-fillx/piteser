@@ -7,6 +7,8 @@ export const cookieName = '__Host-piteser'
 export const sessionSeconds = 30 * 86400
 const digest = (value: string) => createHash('sha256').update(value).digest('hex')
 
+export const sessionId = digest
+
 export function pairingSettings(directory: string, env: NodeJS.ProcessEnv) {
   const url = URL.parse(env.PITESER_PUBLIC_ORIGIN?.trim() ?? '')
   if (!url || url.protocol !== 'https:' || url.href !== url.origin + '/')
@@ -82,11 +84,12 @@ export class Pairing {
   }
 
   active(token: string | undefined) {
+    return !!token && this.activeId(digest(token))
+  }
+
+  activeId(id: string) {
     return Boolean(
-      token &&
-      this.db
-        .prepare('SELECT 1 FROM sessions WHERE id=? AND expires>?')
-        .get(digest(token), Date.now()),
+      this.db.prepare('SELECT 1 FROM sessions WHERE id=? AND expires>?').get(id, Date.now()),
     )
   }
 

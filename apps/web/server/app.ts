@@ -7,7 +7,9 @@ import { addOperations } from './operations.ts'
 import { readEvents } from './read.ts'
 import { writeJournal } from './local.ts'
 import { providerReader, type StatusCommand } from './providers.ts'
-import { deviceCookie, deviceToken, type Pairing } from './pairing.ts'
+import type { ScribeService } from '@piteser/telegram/personal'
+import { addPersonal } from './personal.ts'
+import { deviceCookie, deviceToken, sessionId, type Pairing } from './pairing.ts'
 
 export function messagesApi(
   directory: string,
@@ -15,6 +17,7 @@ export function messagesApi(
   timersChanged?: () => void,
   runStatus?: StatusCommand,
   pairing?: Pairing,
+  personal?: ScribeService,
 ) {
   const app = new Hono()
   app.use('*', async (c, next) => {
@@ -72,7 +75,10 @@ export function messagesApi(
     })
     app.delete('/api/session', (c) => {
       const token = deviceToken(c.req.header('cookie'))
-      if (token) pairing.revoke(token)
+      if (token) {
+        pairing.revoke(token)
+        if (typeof personal === 'object') personal.forget(sessionId(token))
+      }
       c.header('Set-Cookie', deviceCookie(''))
       return c.json({ paired: false })
     })
@@ -82,6 +88,7 @@ export function messagesApi(
       await next()
     })
   }
+  addPersonal(app, pairing, sample !== null, personal)
   addOperations(app, directory, sample !== null, !!pairing)
   const providers = providerReader(sample !== null, runStatus)
   app.get('/api/providers', async (c) => c.json(await providers()))
@@ -130,8 +137,9 @@ export function messagesApp(
   sample: Record<string, string> | null = null,
   timersChanged?: () => void,
   pairing?: Pairing,
+  personal?: ScribeService,
 ) {
-  const app = messagesApi(directory, sample, timersChanged, undefined, pairing)
+  const app = messagesApi(directory, sample, timersChanged, undefined, pairing, personal)
   const root = fileURLToPath(new URL('../dist/', import.meta.url))
   const index = serveStatic({ root, path: 'index.html' })
   if (sample) {
@@ -142,6 +150,7 @@ export function messagesApp(
   }
   app.get('/', index)
   app.get('/providers', index)
+  app.get('/telegram-personal', index)
   app.get('/operations', index)
   app.get('/messages', index)
   if (pairing) app.get('/sw.js', serveStatic({ root, path: 'sw.js' }))
