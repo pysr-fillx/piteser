@@ -5,6 +5,7 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
+    "./tools": "./src/tools.ts",
     "./errors": "./src/errors.ts",
     "./deadlines": "./server/deadlines.ts"
   },

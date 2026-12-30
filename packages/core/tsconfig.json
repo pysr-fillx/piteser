@@ -1,5 +1,5 @@
 {
   "extends": "../../tsconfig.json",
-  "compilerOptions": { "types": [], "skipLibCheck": true },
+  "compilerOptions": { "types": [], "lib": ["ES2024", "DOM"], "skipLibCheck": true },
   "include": ["src/**/*.ts"]
 }
