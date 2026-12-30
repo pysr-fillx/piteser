@@ -111,18 +111,22 @@ export function Dashboard({
   work: WorkProps
 }) {
   const [title, Page] = domain === 'work' ? (['Work', null] as const) : pages[domain]
+  const content = useRef<HTMLDivElement>(null)
   const heading = useRef<HTMLHeadingElement>(null)
   useLayoutEffect(() => {
     const previous = document.title
     document.title = title + ' · Piteser'
-    if (visit) heading.current?.focus({ preventScroll: true })
+    // A cached Board discussion can already have focused the requested result.
+    if (visit && !content.current?.contains(document.activeElement)) {
+      heading.current?.focus({ preventScroll: true })
+    }
     return () => {
       document.title = previous
     }
   }, [title, visit])
   return (
     <div className="dashboard-scroll">
-      <div className="dashboard-content">
+      <div ref={content} className="dashboard-content">
         <header className="dashboard-heading">
           <h1 ref={heading} tabIndex={-1} className="outline-none">
             {title}
