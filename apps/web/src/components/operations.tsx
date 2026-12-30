@@ -19,6 +19,7 @@ import { sections, type Section } from '../sections.ts'
 import { Button } from './ui/button.tsx'
 import { PageTitle } from './page-title.tsx'
 import { Permissions } from './permissions.tsx'
+import { Catalog, Connections } from './catalog.tsx'
 import './operations.css'
 
 const key = ['operations']
@@ -253,6 +254,10 @@ function Content({ active, ...props }: Props & { active: Section }) {
       return <Permissions policy={data.policy} definitions={data.definitions} />
     case 'activity':
       return <Activity data={data} />
+    case 'tools':
+      return <Catalog {...props} />
+    case 'connections':
+      return <Connections data={data} />
   }
 }
 

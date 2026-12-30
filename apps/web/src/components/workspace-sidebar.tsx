@@ -119,7 +119,7 @@ export function WorkspaceSidebar({
               return (
                 <SidebarMenuItem
                   key={tab}
-                  className={tab === 'access' ? 'mt-3 border-t border-line pt-3' : ''}
+                  className={tab === 'connections' ? 'mt-3 border-t border-line pt-3' : ''}
                 >
                   <SidebarMenuButton
                     tooltip={title}
