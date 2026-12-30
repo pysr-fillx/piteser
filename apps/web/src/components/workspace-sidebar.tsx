@@ -12,6 +12,7 @@ import {
   Sun,
   Timer,
 } from 'lucide-react'
+import { section, sections, isSection, type Section } from '../sections.ts'
 import { view, viewNames, type View } from '../../contract.ts'
 import brand from '../mark.svg'
 import slack from '../slack.png'
@@ -50,7 +51,7 @@ export function WorkspaceSidebar({
   active,
   onHelp,
 }: {
-  active: View | 'providers'
+  active: View | 'providers' | Section
   onHelp: () => void
 }) {
   const { state, toggleSidebar, setOpenMobile } = useSidebar()
@@ -77,7 +78,7 @@ export function WorkspaceSidebar({
             <SidebarMenuItem>
               <SidebarMenuButton
                 tooltip="Ingestion"
-                isActive={!expanded && active !== 'providers'}
+                isActive={!expanded && active !== 'providers' && !isSection(active)}
                 aria-expanded={expanded}
                 aria-controls={expanded ? 'ingestion-sources' : undefined}
                 onClick={() => {
@@ -113,6 +114,32 @@ export function WorkspaceSidebar({
                 </SidebarMenuSub>
               )}
             </SidebarMenuItem>
+            {section.options.map((tab) => {
+              const { title, icon: Icon } = sections[tab]
+              return (
+                <SidebarMenuItem
+                  key={tab}
+                  className={tab === 'access' ? 'mt-3 border-t border-line pt-3' : ''}
+                >
+                  <SidebarMenuButton
+                    tooltip={title}
+                    isActive={active === tab}
+                    render={
+                      <Link
+                        to="/operations"
+                        search={{ tab }}
+                        aria-current={active === tab ? 'page' : undefined}
+                        activeOptions={{ exact: true }}
+                      />
+                    }
+                    onClick={() => setOpenMobile(false)}
+                  >
+                    <Icon size={16} />
+                    <span>{title}</span>
+                  </SidebarMenuButton>
+                </SidebarMenuItem>
+              )
+            })}
           </SidebarMenu>
         </SidebarContent>
         <SidebarFooter>

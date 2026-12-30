@@ -37,6 +37,9 @@ function virtualDeadline(milliseconds: number) {
 
 // Replays use real SQLite commits, a virtual clock and scripted source traffic.
 export function replay(script: Scenario, seed: number) {
+  // Browser replays only mock Date in Node. Keep native unref'ed deadlines
+  // there so a completed tool call cannot hold the process open for 90s.
+  if (script.clock === 'browser') return runScenario(script, seed)
   return withDeadlines(virtualDeadline, () => runScenario(script, seed))
 }
 

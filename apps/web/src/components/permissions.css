@@ -1,0 +1,207 @@
+.iam {
+  container: permissions / inline-size;
+  min-width: 0;
+  font-size: 13px;
+}
+.iam-tabs,
+.iam-tabs button,
+.iam-controls,
+.iam-decision span {
+  display: flex;
+  align-items: center;
+}
+.iam-tabs {
+  justify-content: space-between;
+  border-bottom: 1px solid var(--line);
+}
+.iam-tabs button {
+  height: 36px;
+  gap: 6px;
+  color: var(--muted);
+  border-bottom: 2px solid transparent;
+  font-weight: 500;
+}
+.iam-tabs button:hover {
+  color: var(--ink);
+}
+.iam-tabs button[aria-selected='true'] {
+  color: var(--accent);
+  border-color: currentColor;
+}
+.iam-controls {
+  margin-block: 16px;
+  gap: 18px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.iam-controls .group-picker {
+  margin: 4px 0 0;
+}
+.iam-summary {
+  margin-left: auto;
+}
+.iam-summary > div:first-child {
+  font-size: 13px;
+  font-weight: 550;
+  color: var(--ink);
+  margin-bottom: 2px;
+}
+.iam-meter {
+  display: flex;
+  height: 4px;
+  gap: 3px;
+  margin-top: 6px;
+}
+.iam-meter span {
+  flex: 1;
+  background: var(--mark);
+  border-radius: 3px;
+}
+.iam [data-decision='allowed'] {
+  --mark: var(--teal);
+}
+.iam [data-decision='approval'] {
+  --mark: var(--orange);
+}
+.iam [data-decision='denied'] {
+  --mark: var(--muted);
+}
+.iam-table {
+  width: 100%;
+  table-layout: fixed;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.iam-table :is(th, td) {
+  padding: 9px 14px;
+}
+.iam-table th {
+  font-weight: 500;
+}
+.iam-table thead th {
+  background: var(--paper);
+  color: var(--muted);
+  font-size: 12px;
+  padding-block: 7px;
+  border-bottom: 1px solid var(--line);
+}
+.iam-table tr + tr {
+  border-top: 1px solid var(--faint);
+}
+.iam-table:not(.iam-grants) th:nth-child(3) {
+  width: 164px;
+}
+.iam-table code,
+.iam-reason {
+  color: var(--muted);
+  font-weight: 400;
+  font-size: 12px;
+}
+.iam-table code {
+  display: block;
+  margin-top: 1px;
+  font-size: 11.5px;
+}
+.iam-decision span {
+  color: color-mix(in srgb, var(--mark) 52%, var(--ink));
+  background: color-mix(in srgb, var(--mark) 10%, var(--panel));
+  padding: 3px 7px;
+  font-size: 12px;
+  width: fit-content;
+  border-radius: 6px;
+  gap: 5px;
+  font-weight: 500;
+}
+.iam-grantees .capitalize {
+  display: none;
+}
+.dark .iam :is([data-service='github'], [data-service='aws']) {
+  filter: invert(1) hue-rotate(180deg);
+}
+@container permissions (max-width: 710px) {
+  .iam-controls {
+    flex-wrap: wrap;
+    gap: 12px;
+  }
+  .iam-controls > div {
+    flex: 1;
+  }
+  .iam-controls .group-picker {
+    width: 100%;
+  }
+  .iam-controls button {
+    flex: 1;
+  }
+  .iam-controls .iam-summary {
+    flex-basis: 100%;
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: 4px;
+  }
+  .iam-meter {
+    flex-basis: 100%;
+    margin-top: 0;
+  }
+  .iam-table,
+  .iam-table tbody {
+    display: block;
+  }
+  .iam-table thead {
+    display: none;
+  }
+  .iam-table tr {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    padding: 12px;
+    gap: 6px;
+  }
+  .iam-table :is(th, td) {
+    padding: 0;
+  }
+  .iam-decision {
+    grid-area: 1 / 2;
+  }
+  .iam-target,
+  .iam-reason {
+    grid-column: 1 / -1;
+  }
+  .iam-target {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 2px 8px;
+    font-size: 12px;
+  }
+  .iam-grants tr {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .iam-grants th {
+    grid-column: 1 / -1;
+  }
+  .iam-grantees .capitalize {
+    display: block;
+    font-size: 12px;
+    color: var(--muted);
+  }
+}
+@container permissions (max-width: 410px) {
+  .iam-controls .group-picker svg {
+    display: none;
+  }
+  .iam-controls .group-picker button {
+    padding-inline: 3px;
+  }
+  .iam-decision {
+    max-width: 96px;
+  }
+}
+@container permissions (max-width: 300px) {
+  .iam-controls > div {
+    flex-basis: 100%;
+  }
+  .iam-tabs > span {
+    display: none;
+  }
+}

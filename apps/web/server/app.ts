@@ -142,6 +142,7 @@ export function messagesApp(
   }
   app.get('/', index)
   app.get('/providers', index)
+  app.get('/operations', index)
   app.get('/messages', index)
   if (pairing) app.get('/sw.js', serveStatic({ root, path: 'sw.js' }))
   app.get('/assets/*', serveStatic({ root }))
