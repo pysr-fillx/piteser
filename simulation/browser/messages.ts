@@ -13,7 +13,7 @@ export default scenario(
   'messages',
   async (sim) => {
     const browser = await chromium.launch()
-    const origin = 'http://127.0.0.1:4173'
+    const origin = 'http://127.0.0.1:41739'
     const errors: string[] = []
     const capture = process.env.PITESER_SIM_CAPTURE
     const shots = join(sim.directory, 'samples')
@@ -182,7 +182,13 @@ export default scenario(
       await chooseMenu(/Auto-refresh/, 'Every 5 seconds')
       await seedJournal(shots, sim.now())
       app = sample
-      await page.goto(origin)
+      // Chromium follows HTTP redirects outside the original route handler.
+      // Check the real redirect in-process and intercept its target as a new navigation.
+      const entry = await sample.request(origin + '/')
+      assert.equal(entry.status, 302)
+      const location = entry.headers.get('location')
+      assert.equal(location, '/?source=all')
+      await page.goto(origin + location)
       await page.getByText('Sample data').waitFor()
       assert.equal(new URL(page.url()).searchParams.get('source'), 'all')
       const toggle = page.getByRole('button', { name: 'Toggle sidebar' })
