@@ -1,6 +1,11 @@
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query'
 import { providerSnapshot, snapshot, type RequestParams, type Submission } from '../contract.ts'
 
+function checkResponse(response: Response, message: string) {
+  if (response.status === 401) window.location.reload()
+  if (!response.ok) throw new Error(message)
+}
+
 export function useProviders() {
   return useQuery({
     queryKey: ['providers'],
@@ -11,7 +16,7 @@ export function useProviders() {
         cache: 'no-store',
         redirect: 'error',
       })
-      if (!response.ok) throw new Error('Provider status unavailable')
+      checkResponse(response, 'Provider status unavailable')
       return providerSnapshot.parse(await response.json())
     },
     refetchOnWindowFocus: false,
@@ -41,7 +46,7 @@ export function useEvents(params: RequestParams, seconds: number, enabled = true
         cache: 'no-store',
         redirect: 'error',
       })
-      if (!response.ok) throw new Error('Journal unavailable')
+      checkResponse(response, 'Journal unavailable')
       return snapshot.parse(await response.json())
     },
     getNextPageParam: (last) => last.next,
@@ -68,5 +73,5 @@ export async function writeEvent(action: Submission | { cancel: string }) {
           redirect: 'error',
         })
   const result = await request
-  if (!result.ok) throw new Error('Could not save the change.')
+  checkResponse(result, 'Could not save the change.')
 }

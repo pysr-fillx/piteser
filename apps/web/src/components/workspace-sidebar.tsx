@@ -15,6 +15,7 @@ import {
 import { view, viewNames, type View } from '../../contract.ts'
 import brand from '../mark.svg'
 import slack from '../slack.png'
+import { DisconnectDevice } from './device-pairing.tsx'
 import {
   Sidebar,
   SidebarContent,
@@ -116,6 +117,7 @@ export function WorkspaceSidebar({
         </SidebarContent>
         <SidebarFooter>
           <SidebarMenu>
+            <DisconnectDevice />
             <SidebarMenuItem>
               <SidebarMenuButton
                 tooltip="Help"

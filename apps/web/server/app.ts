@@ -6,12 +6,14 @@ import { request, scheduled, submission } from '../contract.ts'
 import { readEvents } from './read.ts'
 import { writeJournal } from './local.ts'
 import { providerReader, type StatusCommand } from './providers.ts'
+import { deviceCookie, deviceToken, type Pairing } from './pairing.ts'
 
 export function messagesApi(
   directory: string,
   sample: Record<string, string> | null = null,
   timersChanged?: () => void,
   runStatus?: StatusCommand,
+  pairing?: Pairing,
 ) {
   const app = new Hono()
   app.use('*', async (c, next) => {
@@ -24,21 +26,61 @@ export function messagesApi(
     )
     const url = new URL(c.req.url)
     const site = c.req.header('sec-fetch-site')
-    if (
-      !['127.0.0.1', 'localhost'].includes(url.hostname) ||
-      (site && site !== 'same-origin' && site !== 'none') ||
-      (c.req.header('origin') && c.req.header('origin') !== url.origin)
-    ) {
+    const origin = pairing?.origin ?? url.origin
+    if (pairing) {
+      // The HTTPS reverse proxy preserves Host and overwrites X-Forwarded-Proto.
+      if (url.host !== new URL(origin).host || c.req.header('x-forwarded-proto') !== 'https')
+        return c.text('Use the configured HTTPS site.', 403)
+      c.header('Strict-Transport-Security', 'max-age=31536000')
+    } else if (!['127.0.0.1', 'localhost'].includes(url.hostname)) {
       return c.text('Local requests only.', 403)
+    }
+    if (
+      (site && site !== 'same-origin' && site !== 'none' && c.req.path.startsWith('/api/')) ||
+      (c.req.header('origin') && c.req.header('origin') !== origin)
+    ) {
+      return c.text('Unexpected origin.', 403)
     }
     await next()
   })
   app.use('/api/*', async (c, next) => {
     if (c.req.header('x-piteser') !== 'messages') return c.text('Web app requests only.', 403)
-    if (c.req.method !== 'GET' && c.req.header('origin') !== new URL(c.req.url).origin)
+    if (
+      c.req.method !== 'GET' &&
+      c.req.header('origin') !== (pairing?.origin ?? new URL(c.req.url).origin)
+    )
       return c.text('Same-origin writes only.', 403)
     await next()
   })
+  app.get('/api/session', (c) =>
+    c.json({
+      required: !!pairing,
+      paired: pairing?.active(deviceToken(c.req.header('cookie'))) ?? false,
+    }),
+  )
+  if (pairing) {
+    app.post('/api/session', bodyLimit({ maxSize: 512 }), async (c) => {
+      if (c.req.header('content-type') !== 'application/json') return c.body(null, 415)
+      const body: unknown = await c.req.json().catch(() => null)
+      if (!body || typeof body !== 'object' || !('code' in body) || typeof body.code !== 'string')
+        return c.body(null, 400)
+      const token = pairing.pair(body.code)
+      if (!token) return c.body(null, 401)
+      c.header('Set-Cookie', deviceCookie(token))
+      return c.json({ paired: true })
+    })
+    app.delete('/api/session', (c) => {
+      const token = deviceToken(c.req.header('cookie'))
+      if (token) pairing.revoke(token)
+      c.header('Set-Cookie', deviceCookie(''))
+      return c.json({ paired: false })
+    })
+    app.use('/api/*', async (c, next) => {
+      if (!pairing.active(deviceToken(c.req.header('cookie'))))
+        return c.json({ error: 'Pair this device.' }, 401)
+      await next()
+    })
+  }
   const providers = providerReader(sample !== null, runStatus)
   app.get('/api/providers', async (c) => c.json(await providers()))
   app.get('/api/:source', (c) => {
@@ -85,8 +127,9 @@ export function messagesApp(
   directory: string,
   sample: Record<string, string> | null = null,
   timersChanged?: () => void,
+  pairing?: Pairing,
 ) {
-  const app = messagesApi(directory, sample, timersChanged)
+  const app = messagesApi(directory, sample, timersChanged, undefined, pairing)
   const root = fileURLToPath(new URL('../dist/', import.meta.url))
   const index = serveStatic({ root, path: 'index.html' })
   if (sample) {
@@ -98,6 +141,7 @@ export function messagesApp(
   app.get('/', index)
   app.get('/providers', index)
   app.get('/messages', index)
+  if (pairing) app.get('/sw.js', serveStatic({ root, path: 'sw.js' }))
   app.get('/assets/*', serveStatic({ root }))
   return app
 }

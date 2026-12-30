@@ -32,7 +32,13 @@ Search each source by text, sender ID, channel ID or filename. The time range us
 
 For a disposable journal, run `npm run demo:web` and open [the sample inbox](http://127.0.0.1:4174). It opens on **All** with synthetic Slack conversations, Telegram messages and file metadata, manual entries and completed timers. **Timer** also has a pending reminder you can cancel. Ctrl+C stops the demo and removes its data, including any entries you added.
 
-The web app reads Slack and Telegram history without modifying it. It never downloads files or sends messages. It listens on IPv4 loopback and has no sign-in. Keep it on a trusted machine and do not expose its port through a tunnel or public proxy. The [Slack mark](https://slack.com/media-kit) and fonts are served locally.
+The web app reads Slack and Telegram history without modifying it. It never downloads files or sends messages. The [Slack mark](https://slack.com/media-kit) and fonts are served locally. Both `npm run web` and `npm run demo:web` listen on IPv4 loopback without sign-in. Keep these commands private to a trusted machine.
+
+### Paired HTTPS deployment
+
+For access from other devices, set `PITESER_PAIRED_WEB=on`, `PITESER_PUBLIC_ORIGIN=https://your-host.example` and a dedicated `PITESER_WEB_PORT` in the listener's private configuration. Run `npm run build` and [start the listener](#start-the-listener). The listener serves the built workspace on IPv4 loopback and requires a paired device for all journal and provider requests. Route only this port through a trusted HTTPS proxy that preserves the public Host and overwrites `X-Forwarded-Proto` with `https`.
+
+Run `npm run pair` on the host with the same configuration. Enter the one-time code on the device within five minutes. A new code replaces the previous code. Each device stays paired for up to 30 days or until you choose **Sign out**. The [macOS supervisor](ops/README.md) uses a separate private environment file.
 
 ## Providers
 
@@ -112,7 +118,7 @@ Implement the [connector interface](packages/core/src/index.ts) and register the
 
 ### Storage
 
-The default file is `~/.local/share/piteser/ingest/events.sqlite`. Set `PITESER_DATA_DIR` to choose a private directory. The listener opens a separate file even if the directory also contains a legacy `piteser.sqlite`. It never reads or migrates old tasks, sessions or conversations.
+The default file is `~/.local/share/piteser/ingest/events.sqlite`. Set `PITESER_DATA_DIR` to choose a private directory. The journal is separate from any legacy `piteser.sqlite`. Device pairing defaults to `pairing.sqlite` in the same directory. To retain paired devices during an upgrade, set `PITESER_PAIRING_DB` to the absolute path of the previous database. Only the pairing and sessions tables are used. Old tasks and messages stay in the old database.
 
 The [events table](apps/bot/src/store.ts) records source, account, provider event ID, message and thread IDs, sender, original text, attachment metadata and timestamps in Unix milliseconds. `seq` is local insertion order. Pending timers live in the same database. Recording a timer event and removing it from the queue share one transaction. Treat the database and its journals as private message data. Rows are retained until you remove them. Use SQLite-aware backups.
 
@@ -125,14 +131,14 @@ sqlite3 -readonly "$HOME/.local/share/piteser/ingest/events.sqlite" \
 
 ### Moving from a previous release
 
-Stop the old listener before switching. Remove unused credentials and any public route to the old web server. Updating the manifest in this repository does not change an installed Slack app. Reinstall with the scopes needed for your chosen reply setting. See the [macOS supervisor instructions](ops/README.md) for the release staging change.
+Stop the old listener before switching. Remove unused credentials and retire any public route unless you enable paired HTTPS access. Updating the manifest in this repository does not change an installed Slack app. Reinstall with the scopes needed for your chosen reply setting. See the [macOS supervisor instructions](ops/README.md) for the release staging change.
 
 ## Offline verification
 
 The web app uses deterministic simulation testing. Install Chromium once with `npx playwright install --only-shell chromium`. After installation, the following replays run offline.
 
 ```sh
-npm test -- messages grouping ingestion local-ingestion providers slack-replies
+npm test -- messages grouping ingestion local-ingestion providers slack-replies pairing
 npm run simulate:web
 ```
 

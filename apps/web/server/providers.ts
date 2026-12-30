@@ -16,7 +16,7 @@ const localStatus: StatusCommand = (command, args) => {
   return execute(command, args, {
     cwd: homedir(),
     env: {
-      PATH,
+      PATH: process.env.PITESER_PROVIDER_PATH?.trim() || PATH,
       HOME,
       CODEX_HOME,
       CLAUDE_CONFIG_DIR,

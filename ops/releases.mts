@@ -61,7 +61,7 @@ type StageCommand = (
   timeout: number,
 ) => Promise<unknown>
 
-// Only a verified main push reaches this step. Test in a disposable copy so
+// Only a verified main push reaches this step. Build in a disposable copy so
 // npm can install the runtime in the original clean checkout at the same time.
 export async function checkCandidate(stage: StageCommand, directory: string) {
   const flags = ['--prefer-offline', '--ignore-scripts', '--no-fund', '--no-audit']
@@ -71,6 +71,7 @@ export async function checkCandidate(stage: StageCommand, directory: string) {
     async function check() {
       await stage('Test install', 'npm', ['ci', '--include=dev', ...flags], build, 180000)
       await stage('Native checks', '/bin/bash', ['ops/check-macos.sh'], build, 120000)
+      await stage('Web build', 'npm', ['run', 'build'], build, 120000)
     }
     // Both installs must stop writing before either directory can be removed.
     const results = await Promise.allSettled([
@@ -78,7 +79,7 @@ export async function checkCandidate(stage: StageCommand, directory: string) {
       stage(
         'Runtime install',
         'npm',
-        ['ci', '--workspace=@piteser/bot', '--omit=dev', ...flags],
+        ['ci', '--workspace=@piteser/bot', '--workspace=@piteser/web', '--omit=dev', ...flags],
         directory,
         180000,
       ),
@@ -86,6 +87,7 @@ export async function checkCandidate(stage: StageCommand, directory: string) {
     for (const result of results) {
       if (result.status === 'rejected') throw result.reason
     }
+    await rename(join(build, 'apps/web/dist'), join(directory, 'apps/web/dist'))
   } finally {
     await rm(build, { recursive: true, force: true })
   }

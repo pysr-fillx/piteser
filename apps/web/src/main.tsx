@@ -40,6 +40,7 @@ import { LocalEvents } from './components/local-events.tsx'
 import { TimerSidebar, timerViews, type TimerSelection } from './components/timer-sidebar.tsx'
 import { WorkspaceSidebar } from './components/workspace-sidebar.tsx'
 import { Providers } from './components/providers.tsx'
+import { DevicePairing } from './components/device-pairing.tsx'
 import { PageTitle } from './components/page-title.tsx'
 import { Detail, MessageList } from './components/messages.tsx'
 import { roomName } from './components/message-parts.tsx'
@@ -524,9 +525,11 @@ function SourceFeed({ active, onHelp }: { active: View; onHelp: () => void }) {
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <QueryClientProvider client={client}>
-      <SidebarProvider>
-        <RouterProvider router={router} />
-      </SidebarProvider>
+      <DevicePairing>
+        <SidebarProvider>
+          <RouterProvider router={router} />
+        </SidebarProvider>
+      </DevicePairing>
     </QueryClientProvider>
   </StrictMode>,
 )

@@ -18,6 +18,11 @@ try {
     ) || env.PITESER_SLACK_REPLIES?.trim() === 'on'
   if (!hasSlack && !telegram) throw new SetupError('Configure Slack or Telegram in .env.')
   const slack = hasSlack ? readSettings(env) : undefined
+  const directory = env.PITESER_DATA_DIR?.trim() || join(homedir(), '.local/share/piteser/ingest')
+  const startWeb =
+    env.PITESER_PAIRED_WEB === 'on'
+      ? (await import('../../web/server/listen.ts')).pairedWeb(directory)
+      : undefined
 
   if (command === '--doctor') {
     if (slack) {
@@ -39,14 +44,13 @@ try {
     console.log('No message sent. Start the listener to receive events.')
   } else {
     const { startListener } = await import('./listener.ts')
-    const directory = env.PITESER_DATA_DIR?.trim() || join(homedir(), '.local/share/piteser/ingest')
     const connectors: Connector[] = []
     if (slack) {
       const { createSlackConnector } = await import('@piteser/slack')
       connectors.push(createSlackConnector(slack))
     }
     if (telegram) connectors.push(createTelegramConnector(telegram))
-    await startListener(directory, connectors)
+    await startListener(directory, connectors, startWeb)
   }
 } catch (error) {
   console.error(

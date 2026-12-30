@@ -24,6 +24,7 @@
     "check": "npm run check:source && npm test && npm run test:integration",
     "build": "npm run build -w @piteser/web",
     "web": "npm run build && node apps/web/server/main.ts",
+    "pair": "node --env-file-if-exists=.env apps/web/server/pair.ts",
     "demo:web": "npm run build && node demo/messages.ts",
     "simulate:web": "npm run build && node simulation/run.ts --browser"
   },
