@@ -20,6 +20,14 @@ const byContent = {
 }
 
 function messages(db: DatabaseSync, query: RequestParams, start: number, end: number) {
+  // The web reader can open a journal last written by an older listener.
+  const profiles = hasTable(db, 'profiles')
+  const columns = new Set(
+    db
+      .prepare('PRAGMA table_info(events)')
+      .all()
+      .map((column) => column.name),
+  )
   const where = ['received_at BETWEEN ? AND ?']
   const params: (string | number)[] = [start, end]
   if (query.source !== 'all') {
@@ -31,11 +39,24 @@ function messages(db: DatabaseSync, query: RequestParams, start: number, end: nu
     where.push('kind = ?')
     params.push(query.kind)
   }
-  if (query.q.trim()) {
-    where.push(`(instr(lower(text), lower(?)) OR instr(lower(sender_id), lower(?))
-      OR instr(lower(channel_id), lower(?)) OR EXISTS
-        (SELECT 1 FROM json_each(attachments) WHERE instr(lower(value ->> 'name'), lower(?))))`)
-    params.push(...Array<string>(4).fill(query.q.trim()))
+  const search = query.q.trim()
+  if (search) {
+    const matches = (column: string) => {
+      params.push(search)
+      return `instr(lower(${column}), lower(?))`
+    }
+    const fields = [matches('text'), matches('sender_id'), matches('channel_id')]
+    if (columns.has('sender_label')) fields.push(matches('sender_label'))
+    if (profiles)
+      fields.push(`EXISTS (
+        SELECT 1 FROM profiles p WHERE p.source = events.source AND p.account_id = events.account_id
+          AND p.user_id = events.sender_id
+          AND (${matches('p.name')} OR ${matches("'@' || p.username")})
+      )`)
+    fields.push(
+      `EXISTS (SELECT 1 FROM json_each(attachments) WHERE ${matches("value ->> 'name'")})`,
+    )
+    where.push('(' + fields.join(' OR ') + ')')
   }
   // Slack channels and DMs share a timeline. Each Telegram topic has its own.
   const keys =
@@ -64,7 +85,8 @@ function messages(db: DatabaseSync, query: RequestParams, start: number, end: nu
     if (query.content && query.content !== 'all') where.push(byContent[query.content])
   }
   let from = 'events'
-  let extra = ''
+  let extra = columns.has('entities') ? ', entities' : ''
+  if (columns.has('sender_label')) extra += ', sender_label AS senderLabel'
   if (query.group === 'conversation') {
     if (query.thread) {
       where.push('thread_id = ?')
@@ -85,7 +107,7 @@ function messages(db: DatabaseSync, query: RequestParams, start: number, end: nu
         FROM events WHERE ${where.join(' AND ')}
       ) ranked JOIN events USING (seq)`
       where.splice(0, where.length, 'ranked.position = 1')
-      if (collapseThreads) extra = ', ranked.replyCount'
+      if (collapseThreads) extra += ', ranked.replyCount'
     }
   }
   // Chat history follows the platform timestamp, even for delayed deliveries.
@@ -107,10 +129,36 @@ function messages(db: DatabaseSync, query: RequestParams, start: number, end: nu
     FROM ${from} WHERE ${where.join(' AND ')} ORDER BY ${time} DESC, seq DESC LIMIT ?
   `)
     .all(...params, limit + 1)
-  // Parse the allowlist before crossing into the browser, including JSON fields.
-  const messages = rows
-    .slice(0, limit)
-    .map((row) => receipt.parse({ ...row, attachments: JSON.parse(String(row.attachments)) }))
+  // Only expose profiles referenced by this receipt, scoped to its installation.
+  const lookup =
+    profiles &&
+    db.prepare(`
+    SELECT user_id AS id, name, username FROM profiles
+    WHERE source = ? AND account_id = ? AND user_id IN (SELECT value FROM json_each(?))
+  `)
+  const messages = rows.slice(0, limit).map((row) => {
+    const ids = [row.senderId]
+    if (row.source === 'telegram') ids.push(row.accountId)
+    if (row.source === 'slack')
+      for (const tag of String(row.text).matchAll(/<@([UW][A-Z0-9]+)(?:\|[^<>]*)?>/g))
+        ids.push(tag[1])
+    const people =
+      lookup && lookup.all(String(row.source), String(row.accountId), JSON.stringify(ids))
+    return receipt.parse({
+      ...row,
+      senderLabel: row.senderLabel ?? undefined,
+      entities: row.entities ? JSON.parse(String(row.entities)) : undefined,
+      ...(people &&
+        people.length && {
+          profiles: people.map(({ id, name, username }) => ({
+            id,
+            ...(name && { name }),
+            ...(username && { username }),
+          })),
+        }),
+      attachments: JSON.parse(String(row.attachments)),
+    })
+  })
   return { messages, totals, next: rows.length > limit ? messages.at(-1)!.seq : null }
 }
 
@@ -126,11 +174,12 @@ export function readJournal<T>(directory: string, read: (db: DatabaseSync) => T)
   }
 }
 
+function hasTable(db: DatabaseSync, name: string) {
+  return Boolean(db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name=?").get(name))
+}
+
 export function hasTimers(db: DatabaseSync) {
-  // Older ingestion-only journals may not have a timer queue.
-  return Boolean(
-    db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='timers'").get(),
-  )
+  return hasTable(db, 'timers')
 }
 
 export function readEvents(

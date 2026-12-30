@@ -1,7 +1,6 @@
 export { SetupError } from './errors.ts'
 
-// Connectors project provider payloads onto this allowlist. An event never
-// carries an API token, download URL, raw envelope or executable command.
+// The web app and downstream consumers use these normalized file fields.
 export type Attachment = Readonly<{
   ref: string
   name?: string
@@ -26,8 +25,48 @@ export function attachment(
 
 export type Source = 'slack' | 'telegram' | 'timer' | 'manual'
 
+// Display metadata never participates in routing or authorization.
+export type Profile = Readonly<{
+  id: string
+  name?: string | undefined
+  username?: string | undefined
+}>
+
+export function displayName(value?: string) {
+  return value?.trim().replace(/\s+/g, ' ').slice(0, 128) || ''
+}
+
+export function displayProfile(id: string, name?: string, username?: string): Profile[] {
+  const label = displayName(name)
+  const handle = displayName(username).replace(/^@/, '')
+  return label || handle
+    ? [{ id, ...(label && { name: label }), ...(handle && { username: handle }) }]
+    : []
+}
+
+export const textStyles = [
+  'bold',
+  'italic',
+  'underline',
+  'strike',
+  'code',
+  'pre',
+  'quote',
+  'spoiler',
+  'tag',
+  'link',
+] as const
+export type TextEntity = Readonly<{
+  type: (typeof textStyles)[number]
+  offset: number
+  length: number
+  url?: string | undefined
+}>
+
 export type InboundEvent = Readonly<{
   source: Source
+  // Private provider JSON for the journal only. Local entries have no delivery.
+  raw?: Readonly<Record<string, unknown>>
   accountId: string
   eventId: string
   kind: 'dm' | 'mention' | 'timer' | 'manual'
@@ -35,9 +74,12 @@ export type InboundEvent = Readonly<{
   threadId: string
   messageId: string
   senderId: string
+  senderLabel?: string | undefined
   senderKind: 'owner' | 'human' | 'bot' | 'system'
   occurredAt: number | null
   text: string
+  entities?: readonly TextEntity[] | undefined
+  profiles?: readonly Profile[] | undefined
   attachments: readonly Attachment[]
 }>
 

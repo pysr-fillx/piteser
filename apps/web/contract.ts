@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { textStyles } from '@piteser/core'
 
 export const periods = {
   '1h': { label: 'Last hour', minutes: 60 },
@@ -72,6 +73,17 @@ const attachment = z.object({
   type: z.string().optional(),
   size: count.optional(),
 })
+const profile = z.object({
+  id: z.string(),
+  name: z.string().optional(),
+  username: z.string().optional(),
+})
+const entity = z.object({
+  type: z.enum(textStyles),
+  offset: count,
+  length: z.int().positive(),
+  url: z.string().optional(),
+})
 export const receipt = z.object({
   source,
   seq: z.int().positive(),
@@ -82,10 +94,13 @@ export const receipt = z.object({
   threadId: z.string(),
   messageId: z.string(),
   senderId: z.string(),
+  senderLabel: z.string().optional(),
   senderKind: z.enum(['owner', 'human', 'bot', 'system']),
   receivedAt: count,
   occurredAt: count.nullable(),
   text: z.string(),
+  profiles: z.array(profile).optional(),
+  entities: z.array(entity).max(256).optional(),
   attachments: z.array(attachment),
   replyCount: count.optional(),
 })

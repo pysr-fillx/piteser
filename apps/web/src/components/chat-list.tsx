@@ -1,6 +1,7 @@
 import { ChevronRight, Hash, Inbox, MessagesSquare } from 'lucide-react'
 import { viewNames, type Receipt } from '../../contract.ts'
 import { Avatar, roomName, sender, TelegramPreview, type Names } from './message-parts.tsx'
+import { slackTitle } from './message-format.ts'
 import { Button, cn } from './ui/button.tsx'
 
 export function roomKey(row: Receipt) {
@@ -46,21 +47,14 @@ function SlackSection({
         {list.map((room) => {
           const key = roomKey(room)
           const name = roomName(room, sample)
-          const preview = room.text.trim() || room.attachments[0]?.name || 'Attached file'
+          const preview = slackTitle(room, sample) || room.attachments[0]?.name || 'Attached file'
           return (
             <li key={key}>
               <button
                 className="slack-room"
                 aria-current={selected && roomKey(selected) === key ? 'true' : undefined}
                 aria-label={multiple ? name + ' · ' + room.accountId : name}
-                title={
-                  sender(room, sample) +
-                  ' · ' +
-                  preview.replace(
-                    /<@([UW][A-Z0-9]+)>/g,
-                    (_, id: string) => '@' + (sample?.[id] ?? id),
-                  )
-                }
+                title={sender(room, sample) + ' · ' + preview}
                 onClick={() => onChoose(room)}
               >
                 {direct ? <Avatar name={name} /> : <Hash size={16} />}

@@ -18,7 +18,9 @@ export default scenario('messages', async (sim) => {
     const response = await app.request(origin + '/api/' + feed + search, { headers })
     assert.equal(response.status, 200)
     assert.equal(response.headers.get('cache-control'), 'no-store')
-    const result = snapshot.parse(await response.json())
+    const payload = await response.json()
+    assert.doesNotMatch(JSON.stringify(payload), /"raw":|never-export/)
+    const result = snapshot.parse(payload)
     sim.step('snapshot', result)
     return result
   }
@@ -42,6 +44,7 @@ export default scenario('messages', async (sim) => {
     const accepted = message(
       {
         text: 'Launch % review',
+        blocks: [{ type: 'section', block_id: 'never-export' }],
         files: [
           {
             id: 'F1',

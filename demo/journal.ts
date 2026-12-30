@@ -24,7 +24,7 @@ const slackNotes = [
   {
     user: 'UMAYA',
     channel: 'CDESIGN',
-    text: 'The updated onboarding mockups are ready for review.',
+    text: 'The updated *onboarding mockups* are ready for review.\n• Try the new welcome screen.\n• Share feedback with <@UIRA> in <#CDESIGN>.',
     file: 'Onboarding-mockups.png',
   },
   { text: 'Please keep the research links together for Monday.' },
@@ -78,7 +78,11 @@ const telegramNotes = [
   {
     minutes: 1490,
     message_thread_id: 7,
-    caption: 'The workshop room is booked for Thursday.',
+    caption: '📍 The workshop room is booked for Thursday.',
+    caption_entities: [
+      { type: 'bold', offset: 7, length: 13 },
+      { type: 'underline', offset: 35, length: 8 },
+    ],
     photo: [{ file_id: 'sample-room', file_size: 189531 }],
   },
   { minutes: 4, text: 'Can you add the new sign-in flow to the demo?' },
@@ -92,7 +96,18 @@ const telegramNotes = [
       file_size: 143610,
     },
   },
-  { minutes: 1, text: 'Let’s review the mobile changes this afternoon.' },
+  {
+    minutes: 1,
+    text: '🚀 Mobile review\nThe build is ready for @ira_patel.\n\n• Open /settings/profile on your phone.\n• Check the release notes.\n\nLaunch date: Friday',
+    entities: [
+      { type: 'italic', offset: 10, length: 6 },
+      { type: 'bold', offset: 3, length: 13 },
+      { type: 'mention', offset: 40, length: 10 },
+      { type: 'code', offset: 60, length: 17 },
+      { type: 'text_link', offset: 105, length: 13, url: 'https://example.org/notes' },
+      { type: 'spoiler', offset: 134, length: 6 },
+    ],
+  },
 ]
 const localEvents = [
   ['manual', 1.5, 'Capture feedback from the team review.'],
@@ -135,7 +150,13 @@ export async function seedJournal(directory: string, now: number) {
             message_id: i,
             date: Math.floor(received / 1000),
             chat: { type: 'private', id: 42 },
-            from: { id: 42, is_bot: false },
+            from: {
+              id: 42,
+              is_bot: false,
+              first_name: 'Alex',
+              last_name: 'Morgan',
+              username: 'alex_morgan',
+            },
             ...content,
           },
         }),

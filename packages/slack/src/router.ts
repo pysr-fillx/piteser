@@ -1,10 +1,11 @@
 import { z } from 'zod'
 import type { AppMentionEvent, FileShareMessageEvent, GenericMessageEvent } from '@slack/types'
-import { attachment, type Delivery } from '@piteser/core'
+import { attachment, displayName, displayProfile, type Delivery } from '@piteser/core'
 import type { SlackSettings } from './config.ts'
 
 export type Identity = Pick<SlackSettings, 'teamId' | 'ownerId' | 'appId'> & {
   readonly botUserId: string
+  readonly botUsername?: string
   readonly botId: string
   readonly appVerified: boolean
 }
@@ -61,12 +62,21 @@ const message = z.object({
   team_id: id.optional(),
   user_team: id.optional(),
   source_team: id.optional(),
-  user_profile: z.object({ team: id.optional() }).optional(),
+  username: z.string().optional().catch(undefined),
+  user_profile: z
+    .object({
+      team: id.optional(),
+      name: z.string().optional().catch(undefined),
+      real_name: z.string().optional().catch(undefined),
+      display_name: z.string().optional().catch(undefined),
+    })
+    .optional(),
   bot_id: botId.optional(),
   app_id: appId.optional(),
   bot_profile: z
     .object({
       id: botId,
+      name: z.string().optional().catch(undefined),
       app_id: appId.optional(),
       team_id: id.optional(),
       deleted: z.literal(false).optional(),
@@ -74,6 +84,22 @@ const message = z.object({
     .optional(),
   files: z.array(z.unknown()).max(100).optional(),
 }) satisfies z.ZodType<MessageFields>
+
+// Preserve the original callback, including fields the router does not know
+// about, without Slack's verification token or private file download URLs.
+const privateFields = new Set([
+  'token',
+  'access_token',
+  'refresh_token',
+  'response_url',
+  'url_private',
+  'url_private_download',
+])
+function rawCallback(body: unknown): Record<string, unknown> {
+  return JSON.parse(
+    JSON.stringify(body, (key, value) => (privateFields.has(key) ? undefined : value)),
+  )
+}
 
 export function normalize(body: unknown, identity: Identity): Delivery {
   const parsed = callback.safeParse(body)
@@ -153,9 +179,27 @@ export function normalize(body: unknown, identity: Identity): Delivery {
     return [attachment(ref, name, type, size)]
   })
   if (!event.text.trim() && !attachments.length) return 'ignored'
+  const person = event.user_profile
+  // A bot can post with a different name for this message only. Keep that
+  // override separate from the stable bot and bot-user profile names.
+  const senderLabel = fromBot && displayName(event.username)
+  const profiles = [
+    ...(fromBot
+      ? displayProfile(senderId, profile?.name)
+      : displayProfile(
+          senderId,
+          person?.display_name?.trim() || person?.real_name,
+          person?.name || event.username,
+        )),
+    ...(bot && event.user ? displayProfile(event.user, profile?.name) : []),
+    ...(!dm || event.text.includes('<@' + botUserId + '>')
+      ? displayProfile(botUserId, identity.botUsername || 'Piteser')
+      : []),
+  ]
   const [seconds, fraction] = event.ts.split('.')
   return {
     source: 'slack',
+    raw: rawCallback(body),
     accountId: teamId + ':' + appId,
     eventId: event_id,
     kind: dm ? 'dm' : 'mention',
@@ -163,9 +207,11 @@ export function normalize(body: unknown, identity: Identity): Delivery {
     threadId: event.thread_ts ?? event.ts,
     messageId: event.ts,
     senderId,
+    ...(senderLabel && { senderLabel }),
     senderKind: fromBot ? 'bot' : senderId === ownerId ? 'owner' : 'human',
     occurredAt: Number(seconds) * 1000 + Number(fraction!.slice(0, 3).padEnd(3, '0')),
     text: event.text,
+    ...(profiles.length && { profiles }),
     attachments,
   }
 }

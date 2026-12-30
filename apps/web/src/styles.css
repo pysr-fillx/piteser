@@ -567,6 +567,7 @@ code {
 .sender-line .badge {
   margin-left: auto;
 }
+.sender-handle,
 .sender-line p,
 .attachment p {
   font-size: 12px;
@@ -583,7 +584,8 @@ code {
   background: var(--paper);
   padding: 16px;
 }
-.full-message p {
+.full-message > p,
+.full-message > .message-text {
   font-size: 15px;
   white-space: pre-wrap;
   overflow-wrap: anywhere;

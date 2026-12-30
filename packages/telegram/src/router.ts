@@ -1,10 +1,16 @@
-import type { Document, PhotoSize, Update } from '@grammyjs/types'
-import { attachment, type Delivery } from '@piteser/core'
+import type { Document, MessageEntity, PhotoSize, Update } from '@grammyjs/types'
+import {
+  attachment,
+  displayProfile,
+  type Delivery,
+  type Profile,
+  type TextEntity,
+} from '@piteser/core'
 import { z } from 'zod'
 
 export const telegramId = z.int().positive()
 export const updates = z.array(
-  z.object({
+  z.looseObject({
     update_id: z
       .int()
       .nonnegative()
@@ -30,9 +36,15 @@ const photo = z.object({
   height: z.int().positive().optional(),
 } satisfies Fields<Partial<PhotoSize>>)
 
+export const names = {
+  first_name: z.string().optional().catch(undefined),
+  last_name: z.string().optional().catch(undefined),
+  username: z.string().optional().catch(undefined),
+}
+
 const origin = z.object({
   chat: z.object({ id: z.int(), type: z.enum(['private', 'group', 'supergroup', 'channel']) }),
-  from: z.object({ id: telegramId, is_bot: z.boolean() }).optional(),
+  from: z.object({ id: telegramId, is_bot: z.boolean(), ...names }).optional(),
   has_protected_content: z.boolean().optional(),
   has_media_spoiler: z.boolean().optional(),
   forward_origin: z.unknown().optional(),
@@ -49,10 +61,57 @@ const content = z.object({
   message_thread_id: telegramId.optional(),
   date: z.int().nonnegative().max(999999999999).optional(),
   text: z.string().optional(),
+  entities: z.unknown().optional(),
   caption: z.string().optional(),
+  caption_entities: z.unknown().optional(),
   document: document.optional(),
   photo: z.array(photo).min(1).max(50).optional(),
 })
+
+const styles: Partial<Record<MessageEntity['type'], TextEntity['type']>> = {
+  bold: 'bold',
+  italic: 'italic',
+  underline: 'underline',
+  strikethrough: 'strike',
+  code: 'code',
+  pre: 'pre',
+  spoiler: 'spoiler',
+  blockquote: 'quote',
+  expandable_blockquote: 'quote',
+  mention: 'tag',
+  text_mention: 'tag',
+  hashtag: 'tag',
+  cashtag: 'tag',
+  bot_command: 'tag',
+  text_link: 'link',
+  url: 'link',
+  email: 'link',
+}
+const range = z.object({
+  type: z.string(),
+  offset: z.int().nonnegative(),
+  length: z.int().positive(),
+  url: z.string().max(4096).optional(),
+})
+
+// Telegram counts UTF-16 code units, as String.slice does. Discard bad ranges
+// individually so a new or malformed entity never costs us the message.
+function formatting(text: string, input: unknown): TextEntity[] {
+  if (!Array.isArray(input)) return []
+  return input.slice(0, 256).flatMap<TextEntity>((item: unknown) => {
+    const parsed = range.safeParse(item)
+    if (!parsed.success) return []
+    const { type, offset, length, url } = parsed.data
+    if (!Object.hasOwn(styles, type) || offset + length > text.length) return []
+    const style = styles[type as MessageEntity['type']]!
+    const value = text.slice(offset, offset + length)
+    if (!value.isWellFormed()) return []
+    if (style !== 'link') return [{ type: style, offset, length }]
+    const target = type === 'email' ? 'mailto:' + value : type === 'url' ? value : url
+    if (!target || !/^(https?:\/\/|mailto:)/i.test(target) || !URL.canParse(target)) return []
+    return [{ type: style, offset, length, url: target }]
+  })
+}
 
 function media({ document, photo }: z.output<typeof content>) {
   if (document)
@@ -71,6 +130,7 @@ export function normalize(
   botId: number,
   owner: number,
   update: z.output<typeof updates>[number],
+  botProfiles: readonly Profile[] = [],
 ): Delivery {
   if (update.message === undefined) return 'ignored'
   const route = origin.safeParse(update.message)
@@ -99,8 +159,21 @@ export function normalize(
   const text = parsed.data.text ?? parsed.data.caption ?? ''
   const file = media(parsed.data)
   if (!text.trim() && !file) return 'ignored'
+  const entities = formatting(
+    text,
+    parsed.data.text === undefined ? parsed.data.caption_entities : parsed.data.entities,
+  )
+  const profiles = [
+    ...botProfiles,
+    ...displayProfile(
+      String(from.id),
+      [from.first_name, from.last_name].filter(Boolean).join(' '),
+      from.username,
+    ),
+  ]
   return {
     source: 'telegram',
+    raw: update,
     accountId: String(botId),
     eventId: String(update.update_id),
     kind: 'dm',
@@ -111,6 +184,8 @@ export function normalize(
     senderKind: 'owner',
     occurredAt: date === undefined ? null : date * 1000,
     text,
+    ...(profiles.length && { profiles }),
+    ...(entities.length && { entities }),
     attachments: file ? [file] : [],
   }
 }

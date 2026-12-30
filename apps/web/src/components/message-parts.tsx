@@ -1,13 +1,26 @@
 import { FileText, Image, MessageCircle } from 'lucide-react'
-import { isPhoto, type Receipt, type Snapshot } from '../../contract.ts'
+import { isPhoto, type Receipt } from '../../contract.ts'
+import type { Names } from './message-format.ts'
+import { Content } from './message-text.tsx'
 
-export type Names = Snapshot['sample'] | undefined
+export type { Names } from './message-format.ts'
+
+export function senderHandle(message: Receipt) {
+  const username = message.profiles?.find((p) => p.id === message.senderId)?.username
+  return username && '@' + username
+}
 export function sender(message: Receipt, sample: Names) {
   if (message.source === 'timer') return 'Timer'
+  if (message.senderLabel) return message.senderLabel
+  const profile = message.profiles?.find((p) => p.id === message.senderId)
+  if (profile?.name) return profile.name
+  if (profile?.username) return '@' + profile.username
   return sample?.[message.senderId] ?? (message.senderKind === 'owner' ? 'You' : message.senderId)
 }
 export function botName(row: Receipt, sample: Names) {
-  return sample?.['bot:' + row.accountId] ?? 'Bot ' + row.accountId
+  const bot = row.profiles?.find((p) => p.id === row.accountId)
+  if (bot?.username) return '@' + bot.username
+  return bot?.name ?? sample?.['bot:' + row.accountId] ?? 'Bot ' + row.accountId
 }
 export function roomName(row: Receipt, sample: Names) {
   if (row.source === 'telegram') {
@@ -27,39 +40,29 @@ export function continuesSlackGroup(
   return (
     message.source === 'slack' &&
     previous?.senderId === message.senderId &&
+    previous.senderLabel === message.senderLabel &&
     previous.accountId === message.accountId &&
     previous.channelId === message.channelId &&
     Math.floor(timestamp(previous) / 300_000) === Math.floor(timestamp(message) / 300_000)
   )
 }
 
+function initials(name: string) {
+  if (name === 'You') return 'Y'
+  if (/^[BUW][A-Z0-9]+$/.test(name)) return name.slice(-2)
+  const words = name.replace(/^@/, '').trim().split(/\s+/)
+  const first = Array.from(words[0]!)
+  if (words.length === 1) return first.slice(0, 2).join('').toUpperCase()
+  return (first[0]! + Array.from(words.at(-1)!)[0]!).toUpperCase()
+}
+
 export function Avatar({ name }: { name: string }) {
-  const parts = name.split(' ')
-  const initials =
-    parts.length > 1 ? name[0]! + parts.at(-1)![0]! : name === 'You' ? 'Y' : name.slice(-2)
   const hue = name.split('').reduce((sum, c, i) => sum + c.charCodeAt(0) * (i + 1), 0) % 6
   return (
     <span aria-hidden="true" className={'avatar hue-' + hue}>
-      {initials}
+      {initials(name)}
     </span>
   )
-}
-
-export function Content({ message, sample }: { message: Receipt; sample: Names }) {
-  const { text } = message
-  if (message.source !== 'slack') return text
-  // Render Slack references as text. Provider markup never becomes HTML or a remote resource.
-  return text.split(/(<@[UW][A-Z0-9]+>)/g).map((part, i) => {
-    if (/^<@[UW][A-Z0-9]+>$/.test(part)) {
-      const id = part.slice(2, -1)
-      return (
-        <span key={i} className="tag">
-          @{sample?.[id] ?? id}
-        </span>
-      )
-    }
-    return part.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&')
-  })
 }
 
 export function relative(now: number, at: number) {
@@ -113,7 +116,10 @@ export function LocalTime({ at, now }: { at: number; now?: number | undefined })
 export function TelegramAvatar({ room, sample }: { room: Receipt; sample: Names }) {
   const topic = room.threadId !== 'main'
   const name = roomName(room, sample)
-  const initials = sample ? name[0] : (topic ? room.threadId : room.accountId).slice(-2)
+  const initials =
+    sample || (!topic && room.profiles?.some((p) => p.id === room.accountId))
+      ? Array.from(name.replace(/^@/, ''))[0]?.toUpperCase()
+      : (topic ? room.threadId : room.accountId).slice(-2)
   return (
     <span className={topic ? 'telegram-avatar topic' : 'telegram-avatar'} aria-hidden="true">
       {topic && <MessageCircle size={34} fill="currentColor" strokeWidth={0} />}
@@ -134,7 +140,7 @@ export function TelegramPreview({
   files?: Receipt['attachments']
 }) {
   const file = (files ?? message.attachments)[0]
-  const topic = message.threadId !== 'main'
+  const context = message.threadId !== 'main' ? botName(message, sample) : senderHandle(message)
   const Icon = isPhoto(file?.type, file?.name) ? Image : FileText
   return (
     <>
@@ -142,7 +148,7 @@ export function TelegramPreview({
       <span className="telegram-body">
         <span className="telegram-name">
           <strong>{roomName(message, sample)}</strong>
-          {topic && <span>{botName(message, sample)}</span>}
+          {context && <span>{context}</span>}
           <LocalTime
             at={files ? message.receivedAt : (message.occurredAt ?? message.receivedAt)}
             now={now}
@@ -151,7 +157,11 @@ export function TelegramPreview({
         <span className="telegram-snippet">
           {file && (files ? <FilePreview files={files} /> : <Icon size={13} />)}
           <span className="snippet">
-            {message.text.trim() || (!files && (file?.name ?? 'Attached file'))}
+            {message.text.trim() ? (
+              <Content message={message} sample={sample} />
+            ) : (
+              !files && (file?.name ?? 'Attached file')
+            )}
           </span>
         </span>
       </span>

@@ -53,6 +53,7 @@ export async function checkInstallation(
     appId,
     botId: auth.bot_id,
     botUserId: auth.user_id,
+    ...(auth.user && { botUsername: auth.user }),
     appVerified: auth.app_id === appId,
     scopesVerified: Array.isArray(scopes),
   })
