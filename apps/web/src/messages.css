@@ -156,11 +156,17 @@
   font-weight: 550;
   color: var(--muted);
 }
-.source-sidebar > .room {
+.source-sidebar > .room,
+.source-section .room {
   padding-block: 3px;
 }
-.source-sidebar > .room .room-icon {
+.source-sidebar > .room .room-icon,
+.source-section .room .room-icon {
   background: transparent;
+}
+.source-section .room {
+  padding-left: 20px;
+  gap: 6px;
 }
 .panel .source-sidebar {
   margin: 12px -8px 0;
@@ -306,7 +312,7 @@
 }
 .all-chats,
 .slack-room,
-.slack-section summary,
+.source-section summary,
 .telegram-room,
 .chat-rows .message-row,
 .chat-head,
@@ -321,7 +327,7 @@
 }
 .all-chats,
 .slack-room,
-.slack-section summary,
+.source-section summary,
 .telegram-room {
   width: calc(100% - 12px);
   margin-inline: 6px;
@@ -335,7 +341,7 @@
 }
 .all-chats:hover,
 .slack-room:hover,
-.slack-section summary:hover,
+.source-section summary:hover,
 .telegram-room:hover {
   background: color-mix(in srgb, var(--ink) 5%, transparent);
 }
@@ -432,25 +438,26 @@
   margin: 6px auto;
 }
 
-/* Slack keeps channel names and direct messages on one line. */
-.source-layout .slack-sidebar {
-  background: color-mix(in srgb, #87358d 4%, var(--paper));
-}
-.slack-section {
+.source-section {
   margin-top: 8px;
 }
-.slack-section summary {
+.source-section summary {
   cursor: pointer;
   color: var(--quiet);
   font-size: 12px;
   font-weight: 540;
   min-height: 26px;
 }
-.slack-section summary::-webkit-details-marker {
+.source-section summary::-webkit-details-marker {
   display: none;
 }
-.slack-section[open] summary svg {
+.source-section[open] summary svg {
   transform: rotate(90deg);
+}
+
+/* Slack keeps channel names and direct messages on one line. */
+.source-layout .slack-sidebar {
+  background: color-mix(in srgb, #87358d 4%, var(--paper));
 }
 .slack-room {
   padding-left: 15px;
@@ -790,7 +797,7 @@ ol.message-list {
 }
 @media (width < 48rem) {
   .slack-room,
-  .slack-section summary,
+  .source-section summary,
   .all-chats {
     min-height: 36px;
   }

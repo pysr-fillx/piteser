@@ -38,7 +38,7 @@ function SlackSection({
   const label = direct ? 'Direct messages' : 'Channels'
   const multiple = new Set(list.map((room) => room.accountId)).size > 1
   return (
-    <details open className="slack-section">
+    <details open className="source-section">
       <summary>
         <ChevronRight size={13} />
         {label}
