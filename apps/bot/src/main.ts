@@ -54,12 +54,16 @@ try {
   const command = process.argv[2]
   if (command !== undefined && command !== '--doctor')
     throw new SetupError('Expected --doctor or no arguments.')
+  const personal = env.PITESER_TDLIB === '1'
+  if (personal && env.PITESER_PAIRED_WEB !== 'on')
+    throw new SetupError('Telegram Personal requires the paired HTTPS workspace.')
   const telegram = readTelegramSettings(env)
   const hasSlack =
     ['SLACK_TEAM_ID', 'SLACK_APP_ID', 'SLACK_APP_TOKEN', 'SLACK_BOT_TOKEN', 'SLACK_OWNER_ID'].some(
       (key) => env[key]?.trim(),
     ) || env.PITESER_SLACK_REPLIES?.trim() === 'on'
-  if (!hasSlack && !telegram) throw new SetupError('Configure Slack or Telegram in .env.')
+  if (!hasSlack && !telegram && !personal)
+    throw new SetupError('Configure Slack or Telegram in .env.')
   const slack = hasSlack ? readSettings(env) : undefined
   const directory = env.PITESER_DATA_DIR?.trim() || join(homedir(), '.local/share/piteser/ingest')
   const investigateOwner = await ownerInvestigation(directory, slack)
@@ -86,6 +90,14 @@ try {
     if (telegram) {
       await checkTelegram(telegram)
       console.log('Telegram bot verified through getMe.')
+    }
+    if (personal) {
+      const { nativeVersion } = await import('@piteser/telegram/personal')
+      console.log(
+        'Telegram Personal library verified (TDLib ' +
+          (await nativeVersion()) +
+          '). Sign-in is checked separately in the paired app.',
+      )
     }
     console.log('No message sent. Start the listener to receive events.')
   } else {

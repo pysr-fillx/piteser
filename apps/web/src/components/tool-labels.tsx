@@ -5,7 +5,7 @@ import aws from '@lobehub/icons-static-svg/icons/aws-color.svg'
 import slack from '../slack.png'
 
 const marks = { slack, github, aws }
-export const platforms = { slack: 'Slack', telegram: 'Telegram', github: 'GitHub', aws: 'AWS' }
+export const platforms = { slack: 'Slack', telegram: 'Telegram Bot', github: 'GitHub', aws: 'AWS' }
 export const titles = new Map([
   ['slack_read_thread', 'Read thread'],
   ['slack_search', 'Search messages'],

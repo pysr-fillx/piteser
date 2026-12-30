@@ -50,6 +50,7 @@ import { roomKey, ConversationSidebar } from './components/chat-list.tsx'
 import { isSection, section, type Section } from './sections.ts'
 import { agent } from '../agents.ts'
 import { Operations } from './components/operations.tsx'
+import { TelegramPersonal } from './personal/workspace.tsx'
 import './styles.css'
 import './messages.css'
 
@@ -73,6 +74,11 @@ const providers = createRoute({
   validateSearch: z.object({ provider: z.enum(['codex', 'eopay']).optional().catch(undefined) }),
   component: () => <Workspace active="providers" />,
 })
+const personal = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/telegram-personal',
+  component: () => <Workspace active="personal" />,
+})
 const operations = createRoute({
   getParentRoute: () => rootRoute,
   path: '/operations',
@@ -94,7 +100,7 @@ const legacyMessages = createRoute({
   },
 })
 const router = createRouter({
-  routeTree: rootRoute.addChildren([messages, providers, operations, legacyMessages]),
+  routeTree: rootRoute.addChildren([messages, providers, personal, operations, legacyMessages]),
 })
 declare module '@tanstack/react-router' {
   interface Register {
@@ -135,13 +141,15 @@ function Ingestion() {
   return <Workspace active={active} />
 }
 
-function Workspace({ active }: { active: View | 'providers' | Section }) {
+function Workspace({ active }: { active: View | 'personal' | 'providers' | Section }) {
   const [help, setHelp] = useState(false)
   return (
     <>
       <WorkspaceSidebar active={active} onHelp={() => setHelp(true)} />
       <SidebarInset>
-        {active === 'providers' ? (
+        {active === 'personal' ? (
+          <TelegramPersonal />
+        ) : active === 'providers' ? (
           <Providers />
         ) : isSection(active) ? (
           <Operations active={active} />
@@ -162,8 +170,9 @@ function Workspace({ active }: { active: View | 'providers' | Section }) {
               handles timers even when you close the tab. Overdue timers fire when it restarts.
             </p>
             <p>
-              Manual and Timer stay local. Only the Slack listener can reply when configured.
-              Auto-refresh reads the journal and cannot check the connection.
+              Manual and Timer stay local. Open Telegram Personal for your own account. Approve
+              individual chats and review each send there. Auto-refresh reads the journal and cannot
+              check the connection.
             </p>
             <p>
               Providers checks the local Codex and claudeo sign-ins. Select a provider for setup

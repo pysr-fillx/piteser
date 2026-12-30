@@ -1,3 +1,4 @@
+import { openScribe, type ScribeService } from '@piteser/telegram/personal'
 import { serve } from '@hono/node-server'
 import { once } from 'node:events'
 import { existsSync } from 'node:fs'
@@ -9,6 +10,7 @@ export function listen(
   directory: string,
   sample: Record<string, string> | null = null,
   pairing?: Pairing,
+  personal?: ScribeService,
 ) {
   const port = Number(
     process.env.PITESER_WEB_PORT || process.env.PITESER_DASHBOARD_PORT || (sample ? 4174 : 4173),
@@ -16,7 +18,7 @@ export function listen(
   if (!Number.isInteger(port) || port < 1 || port > 65535)
     throw new Error('Choose a valid PITESER_WEB_PORT.')
   const timers = startTimers(directory)
-  const app = messagesApp(directory, sample, timers.refresh, pairing)
+  const app = messagesApp(directory, sample, timers.refresh, pairing, personal)
   const server = serve({ fetch: app.fetch, hostname: '127.0.0.1', port }, () => {
     console.log('Piteser ' + (sample ? 'sample ' : '') + 'messages at http://127.0.0.1:' + port)
   })
@@ -33,15 +35,22 @@ export function pairedWeb(directory: string) {
     throw new Error('Missing web build.')
   return async () => {
     const pairing = new Pairing(settings)
-    try {
-      const server = listen(directory, null, pairing)
-      await once(server, 'listening')
-      return async () => {
-        await new Promise<void>((resolve) => server.close(() => resolve()))
+    const personal = await openScribe(process.env, directory)
+    async function close() {
+      try {
+        if (typeof personal === 'object') await personal.close()
+      } finally {
         pairing.close()
       }
+    }
+    try {
+      const server = listen(directory, null, pairing, personal)
+      await once(server, 'listening')
+      return async () => {
+        await Promise.all([new Promise<void>((resolve) => server.close(() => resolve())), close()])
+      }
     } catch (error) {
-      pairing.close()
+      await close()
       throw error
     }
   }

@@ -51,7 +51,7 @@ export function WorkspaceSidebar({
   active,
   onHelp,
 }: {
-  active: View | 'providers' | Section
+  active: View | 'personal' | 'providers' | Section
   onHelp: () => void
 }) {
   const { state, toggleSidebar, setOpenMobile } = useSidebar()
@@ -78,7 +78,9 @@ export function WorkspaceSidebar({
             <SidebarMenuItem>
               <SidebarMenuButton
                 tooltip="Ingestion"
-                isActive={!expanded && active !== 'providers' && !isSection(active)}
+                isActive={
+                  !expanded && active !== 'personal' && active !== 'providers' && !isSection(active)
+                }
                 aria-expanded={expanded}
                 aria-controls={expanded ? 'ingestion-sources' : undefined}
                 onClick={() => {
@@ -107,12 +109,23 @@ export function WorkspaceSidebar({
                         onClick={() => setOpenMobile(false)}
                       >
                         <SourceIcon value={value} />
-                        <span>{viewNames[value]}</span>
+                        <span>{value === 'telegram' ? 'Telegram Bot' : viewNames[value]}</span>
                       </SidebarMenuSubButton>
                     </SidebarMenuSubItem>
                   ))}
                 </SidebarMenuSub>
               )}
+            </SidebarMenuItem>
+            <SidebarMenuItem>
+              <SidebarMenuButton
+                tooltip="Telegram Personal"
+                isActive={active === 'personal'}
+                render={<Link to="/telegram-personal" />}
+                onClick={() => setOpenMobile(false)}
+              >
+                <Send size={16} />
+                <span>Telegram Personal</span>
+              </SidebarMenuButton>
             </SidebarMenuItem>
             {section.options.map((tab) => {
               const { title, icon: Icon } = sections[tab]

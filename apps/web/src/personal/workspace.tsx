@@ -1,0 +1,338 @@
+import { useCallback, useEffect, useState } from 'react'
+import {
+  ArrowLeft,
+  Bookmark,
+  Check,
+  ChevronRight,
+  LockKeyhole,
+  RefreshCw,
+  Search,
+  ShieldCheck,
+  Users,
+} from 'lucide-react'
+import type { Room } from '@piteser/telegram/personal'
+import { PageTitle } from '../components/page-title.tsx'
+import { Button } from '../components/ui/button.tsx'
+import { Panel } from '../components/ui/controls.tsx'
+import { personal, errorText, type Rooms, type Status } from './api.ts'
+import { PersonalSetup } from './connection.tsx'
+import { Conversation } from './conversation.tsx'
+
+function Avatar({ room }: { room: Room }) {
+  return (
+    <span aria-hidden className="personal-avatar" data-type={room.type}>
+      {room.type === 'saved' ? (
+        <Bookmark size={17} />
+      ) : room.type === 'group' ? (
+        <Users size={17} />
+      ) : (
+        Array.from(room.name)[0]
+      )}
+    </span>
+  )
+}
+
+const kind = { private: 'Direct message', group: 'Group', saved: 'Private notes' }
+
+function Chats({ connection, refresh }: { connection: Status; refresh: () => void }) {
+  const [data, setData] = useState<Rooms>()
+  const [selected, select] = useState('')
+  const [query, setQuery] = useState('')
+  const [approvedOnly, setApprovedOnly] = useState(false)
+  const [confirm, setConfirm] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const [page, setPage] = useState(0)
+  const [reload, setReload] = useState(0)
+  const account = data?.account
+  const room = data?.rooms.find((item) => item.id === selected)
+  const rooms = data?.rooms.filter(
+    (item) =>
+      (!approvedOnly || item.approved) &&
+      item.name.toLowerCase().includes(query.trim().toLowerCase()),
+  )
+  const refreshRooms = () => {
+    setReload((n) => n + 1)
+    refresh()
+  }
+
+  // Names and messages live only in component state, never in the router or query cache.
+  useEffect(() => {
+    const controller = new AbortController()
+    const signal = controller.signal
+    async function read() {
+      const pages = new Map<string, Room>()
+      let offset: number | undefined = 0
+      let result: Rooms | undefined
+      for (let i = 0; i <= page && offset !== undefined; i++) {
+        const next: Rooms = await personal('?offset=' + offset, undefined, signal)
+        if (next.status !== 'ready' || (result && next.account.id !== result.account.id))
+          throw new Error('Account changed. Refresh Telegram Personal.')
+        result = next
+        for (const item of result.rooms) pages.set(item.id, item)
+        offset = result.nextOffset
+      }
+      if (!result || signal.aborted) return
+      setData({ ...result, rooms: [...pages.values()] })
+      setError('')
+    }
+    void read().catch((err) => {
+      if (!signal.aborted) {
+        setError(errorText(err))
+        setData(undefined)
+        select('')
+      }
+    })
+    return () => controller.abort()
+  }, [connection.revision, page, reload])
+
+  async function access(target?: Room) {
+    if (!account || busy) return
+    setBusy(true)
+    setError('')
+    try {
+      if (target) {
+        const { room: updated } = await personal<{ room: Room }>('/access', {
+          accountId: account.id,
+          roomId: target.id,
+          approve: !target.approved,
+        })
+        setData((current) =>
+          current?.account.id === account.id
+            ? {
+                ...current,
+                rooms: current.rooms.map((item) => (item.id === updated.id ? updated : item)),
+              }
+            : current,
+        )
+        if (!updated.approved) select('')
+      } else {
+        await personal('/revoke-all', { accountId: account.id, confirm: true })
+        select('')
+        setConfirm(false)
+        setData(undefined)
+        setPage(0)
+      }
+      refreshRooms()
+    } catch (err) {
+      setError(errorText(err))
+      setConfirm(false)
+      select('')
+      refresh()
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <div className="directory personal" data-open={!!room}>
+      <aside className="directory-sidebar" aria-label="Telegram chats">
+        <div className="page-head">
+          <PageTitle title="Telegram Personal" sample={connection.sample} />
+        </div>
+        <div className="personal-account">
+          <span className="personal-online" />
+          <bdi>{account?.name ?? 'Loading chats…'}</bdi>
+          <Button
+            size="small"
+            variant="ghost"
+            disabled={busy}
+            aria-label="Refresh chats"
+            onClick={refreshRooms}
+          >
+            <RefreshCw size={14} />
+          </Button>
+        </div>
+        <label className="personal-search">
+          <Search size={14} />
+          <input
+            type="search"
+            placeholder="Search chats"
+            aria-label="Search chats"
+            autoComplete="off"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+          />
+        </label>
+        <div className="personal-filter">
+          {[false, true].map((allowed) => (
+            <button
+              key={String(allowed)}
+              aria-pressed={allowed === approvedOnly}
+              onClick={() => setApprovedOnly(allowed)}
+            >
+              {allowed ? 'Approved' : 'All chats'}
+            </button>
+          ))}
+        </div>
+        <div className="directory-list">
+          {rooms?.map((item) => (
+            <button
+              type="button"
+              disabled={busy}
+              className="directory-option"
+              aria-pressed={room?.id === item.id}
+              key={item.id}
+              onClick={() => {
+                select(item.id)
+                setError('')
+              }}
+            >
+              <Avatar room={item} />
+              <span className="min-w-0 flex-1">
+                <bdi className="block truncate font-medium">{item.name}</bdi>
+                <small>{kind[item.type]}</small>
+              </span>
+              {item.approved ? (
+                <Check size={15} className="personal-allowed" aria-label="Approved" />
+              ) : (
+                <LockKeyhole size={13} aria-label="Closed" />
+              )}
+            </button>
+          ))}
+          {rooms?.length === 0 && <p className="text-muted p-3 text-sm">No matching chats.</p>}
+          {data?.nextOffset !== undefined && (
+            <Button size="small" variant="ghost" onClick={() => setPage((n) => n + 1)}>
+              Load more chats
+            </Button>
+          )}
+        </div>
+        {error && (
+          <p className="op-error" role="alert">
+            {error}
+          </p>
+        )}
+        <div className="personal-foot">
+          <Button
+            size="small"
+            variant="ghost"
+            disabled={busy || !account}
+            onClick={() => setConfirm(true)}
+          >
+            <ShieldCheck size={15} />
+            Revoke all access
+          </Button>
+        </div>
+      </aside>
+      <section className="personal-main" aria-label="Telegram conversation">
+        {room && account ? (
+          <>
+            <header className="personal-header">
+              <Button
+                size="icon"
+                variant="ghost"
+                aria-label="Back to chats"
+                onClick={() => select('')}
+              >
+                <ArrowLeft size={17} />
+              </Button>
+              <Avatar room={room} />
+              <div className="min-w-0 flex-1">
+                <h2 className="truncate" dir="auto">
+                  {room.name}
+                </h2>
+                <small>
+                  {kind[room.type]} · {room.approved ? 'Approved' : 'Closed'}
+                </small>
+              </div>
+              {room.approved && (
+                <Button size="small" disabled={busy} onClick={() => void access(room)}>
+                  Revoke access
+                </Button>
+              )}
+            </header>
+            {room.approved ? (
+              <Conversation
+                key={JSON.stringify([account.id, room.id, room.accessVersion])}
+                account={account}
+                room={room}
+                sample={connection.sample}
+                activity={connection.activity}
+                reload={reload}
+              />
+            ) : (
+              <div className="personal-center">
+                <LockKeyhole size={23} />
+                <h2>
+                  Open <bdi>{room.name}</bdi>?
+                </h2>
+                <p>
+                  Approving this chat lets all paired devices read it. Telegram can mark visible
+                  messages as read. You review every send separately.
+                </p>
+                <Button variant="solid" disabled={busy} onClick={() => void access(room)}>
+                  Approve chat <ChevronRight size={15} />
+                </Button>
+              </div>
+            )}
+          </>
+        ) : (
+          <div className="personal-center">
+            <ShieldCheck size={25} />
+            <h2>Choose a chat</h2>
+            <p>
+              Open chats individually. Your personal conversations stay out of agent tools and the
+              shared inbox.
+            </p>
+            {connection.sample && <small>Sample account · Nothing is sent to Telegram</small>}
+          </div>
+        )}
+      </section>
+      {confirm && (
+        <Panel title="Revoke all chat access?" onClose={() => setConfirm(false)}>
+          <p className="my-4">
+            This closes every chat on all paired devices and cancels drafts awaiting review. Your
+            Telegram account stays connected.
+          </p>
+          <Button disabled={busy} onClick={() => void access()}>
+            Revoke all chats
+          </Button>
+        </Panel>
+      )}
+    </div>
+  )
+}
+
+export function TelegramPersonal() {
+  const [connection, setConnection] = useState<Status>()
+  const [retry, setRetry] = useState(0)
+  const refresh = useCallback(() => setRetry((n) => n + 1), [])
+  useEffect(() => {
+    let pending: AbortController | undefined
+    function poll() {
+      if (pending && !document.hidden) return
+      pending?.abort()
+      pending = undefined
+      if (document.hidden) {
+        setConnection(undefined)
+        return
+      }
+      const controller = new AbortController()
+      pending = controller
+      void personal<Status>('/status', undefined, controller.signal)
+        .then(
+          (status) => {
+            if (!controller.signal.aborted) setConnection(status)
+          },
+          () => {
+            if (!controller.signal.aborted) setConnection({ status: 'unavailable', sample: false })
+          },
+        )
+        .finally(() => {
+          if (pending === controller) pending = undefined
+        })
+    }
+    poll()
+    const interval = window.setInterval(poll, 10000)
+    document.addEventListener('visibilitychange', poll)
+    return () => {
+      pending?.abort()
+      clearInterval(interval)
+      document.removeEventListener('visibilitychange', poll)
+    }
+  }, [retry])
+  return connection?.status === 'ready' ? (
+    <Chats connection={connection} refresh={refresh} />
+  ) : (
+    <PersonalSetup status={connection?.status} refresh={refresh} />
+  )
+}

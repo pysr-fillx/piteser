@@ -1,0 +1,147 @@
+import assert from 'node:assert/strict'
+import { mkdtemp, readdir, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { test, type TestContext } from 'node:test'
+import { messagesApi } from '../apps/web/server/app.ts'
+import { Pairing, cookieName } from '../apps/web/server/pairing.ts'
+import { samplePersonal } from '../demo/personal.ts'
+
+const origin = 'https://paired.example'
+const base = '/api/telegram-personal'
+const headers = { origin, 'x-piteser': 'messages', 'x-forwarded-proto': 'https' }
+const target = { accountId: '401', roomId: '-402' }
+async function fixture(t: TestContext) {
+  const folder = await mkdtemp(join(tmpdir(), 'piteser-personal-'))
+  const pairing = new Pairing({ file: join(folder, 'pair.sqlite'), origin })
+  const client = samplePersonal()
+  t.after(async () => {
+    await client.close()
+    pairing.close()
+    await rm(folder, { recursive: true, force: true })
+  })
+  const app = messagesApi(folder, null, undefined, undefined, pairing, client)
+  const pair = () => cookieName + '=' + pairing.pair(pairing.issue())
+  const cookie = pair()
+  const call = (path: string, body?: object, device = cookie, from = origin) => {
+    const form = body instanceof FormData
+    return app.request(origin + base + path, {
+      headers: {
+        ...headers,
+        origin: from,
+        cookie: device,
+        ...(body && !form && { 'content-type': 'application/json' }),
+      },
+      ...(body && { method: 'POST', body: form ? body : JSON.stringify(body) }),
+    })
+  }
+  return { folder, pairing, client, app, call, cookie, pair }
+}
+
+test('only the paired workspace can open Telegram Personal, the bot journal stays independent', async (t) => {
+  const { call, folder, app, client, cookie, pairing } = await fixture(t)
+  const local = messagesApi(folder, null, undefined, undefined, undefined, client)
+  assert.equal(
+    (await local.request('http://127.0.0.1' + base, { headers: { 'x-piteser': 'messages' } }))
+      .status,
+    403,
+  )
+  for (const path of ['', '/status']) {
+    assert.equal((await call(path, undefined, '')).status, 401)
+    assert.equal((await call(path, undefined, cookie, 'https://other.invalid')).status, 403)
+  }
+  const off = messagesApi(folder, null, undefined, undefined, pairing)
+  assert.deepEqual(
+    await (
+      await off.request(origin + base + '/status', { headers: { ...headers, cookie } })
+    ).json(),
+    { status: 'off', sample: false },
+  )
+  const state = await call('/status')
+  assert.equal(state.headers.get('cache-control'), 'no-store')
+  const summary = await state.text()
+  assert.match(summary, /"status":"ready"/)
+  assert.doesNotMatch(summary, /Alex|Design studio|prints/)
+  assert.equal((await call('/invoke', { _: 'getMe' })).status, 404)
+  assert.equal((await call('?limit=101')).status, 400)
+  assert.equal((await call('/access', { ...target, approve: true })).status, 403)
+  const list = await call('')
+  assert.equal(list.status, 200)
+  assert.doesNotMatch(await list.text(), /proofs|studio at three/)
+  assert.equal((await call('/messages', target)).status, 403)
+  assert.equal(
+    (await call('/access', { ...target, approve: true }, cookie, 'https://other.invalid')).status,
+    403,
+  )
+  assert.equal((await call('/access', { ...target, approve: true })).status, 200)
+  assert.match(await (await call('/messages', target)).text(), /proofs/)
+  assert.equal((await call('/messages', { ...target, roomId: '403' })).status, 403)
+  assert.equal((await call('/messages', { ...target, accountId: '402' })).status, 409)
+  assert.deepEqual(await readdir(folder), ['pair.sqlite'])
+  const bot = await app.request(origin + '/api/telegram', { headers: { ...headers, cookie } })
+  assert.equal(bot.status, 200)
+  assert.doesNotMatch(await bot.text(), /Alex Morgan|Design studio|proofs/)
+})
+
+test('the paired device owns a single-use review which another device can invalidate by revoking access', async (t) => {
+  const { app, call, cookie, pair } = await fixture(t)
+  const other = pair()
+  await call('')
+  await call('', undefined, other)
+  await call('/access', { ...target, approve: true })
+  const draft = async () => {
+    const response = await call('/draft', { ...target, text: 'Only send this after review.' })
+    assert.equal(response.status, 200)
+    return ((await response.json()) as { revision: string }).revision
+  }
+  const decide = (revision: string, device = cookie) =>
+    call('/decide', { ...target, revision, approve: true }, device)
+  const revision = await draft()
+  assert.equal((await decide(revision, other)).status, 409)
+  assert.equal(
+    (await call('/decide', { ...target, revision, approve: true, text: 'changed' })).status,
+    400,
+  )
+  await call('/access', { ...target, approve: false }, other)
+  assert.equal((await decide(revision)).status, 403)
+  await call('/access', { ...target, approve: true })
+  assert.equal((await decide(revision)).status, 409)
+  const fresh = await draft()
+  assert.equal((await decide(fresh)).status, 200)
+  assert.equal((await decide(fresh)).status, 409)
+  const value = await (await call('/messages', target)).text()
+  assert.equal(value.split('Only send this after review.').length - 1, 1)
+  const pending = await draft()
+  await app.request(origin + '/api/session', { method: 'DELETE', headers: { ...headers, cookie } })
+  assert.equal((await decide(pending)).status, 401)
+  assert.equal((await decide(pending, other)).status, 409)
+})
+
+test('file reviews pin validated bytes, require approval and check room access on download', async (t) => {
+  const { call } = await fixture(t)
+  await call('')
+  await call('/access', { ...target, approve: true })
+  const upload = (file: File) => {
+    const form = new FormData()
+    for (const [key, value] of Object.entries({ ...target, text: 'A file' })) form.set(key, value)
+    form.set('file', file)
+    return call('/file-draft', form)
+  }
+  const bytes = 'A small text file.'
+  assert.equal((await upload(new File([bytes], 'wrong.png', { type: 'image/png' }))).status, 415)
+  const review = await upload(new File([bytes], 'notes.txt', { type: 'text/plain' }))
+  assert.equal(review.status, 200)
+  const draft = (await review.json()) as { revision: string; file: { size: number } }
+  assert.equal(draft.file.size, bytes.length)
+  assert.doesNotMatch(JSON.stringify(draft), /small text file/)
+  const result = await call('/decide', { ...target, approve: true, revision: draft.revision })
+  const { messageId } = (await result.json()) as { messageId: string }
+  const read = () => call('/file', { ...target, messageId })
+  assert.equal((await read()).status, 403)
+  await call('/messages', target)
+  const download = await read()
+  assert.equal(download.headers.get('content-disposition'), 'attachment')
+  assert.equal(await download.text(), bytes)
+  await call('/access', { ...target, approve: false })
+  assert.equal((await read()).status, 403)
+})

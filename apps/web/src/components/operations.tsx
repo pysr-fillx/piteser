@@ -29,6 +29,7 @@ import { Permissions } from './permissions.tsx'
 import { Automations } from './automations.tsx'
 import { Catalog, Connections } from './catalog.tsx'
 import { Reviews } from './reviews.tsx'
+import { PersonalConnection } from '../personal/connection.tsx'
 import './operations.css'
 
 const key = ['operations']
@@ -448,6 +449,9 @@ export function Operations({ active }: { active: Section }) {
           <RefreshCw size={15} />
         </Button>
       </header>
+      {(active === 'access' || active === 'connections') && (
+        <PersonalConnection access={active === 'access'} />
+      )}
       {overview.isPending ? (
         <p>Loading…</p>
       ) : overview.isError ? (
