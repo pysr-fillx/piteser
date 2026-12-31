@@ -12,7 +12,7 @@ export default defineConfig({
         codeSplitting: {
           groups: [
             { name: 'react', test: /node_modules\/(react|react-dom|scheduler)\// },
-            { name: 'data', test: /node_modules\/(@tanstack|zod)\// },
+            { name: 'data', test: /node_modules\/(@tanstack|zod|emojibase-data)\// },
           ],
         },
       },

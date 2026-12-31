@@ -1,12 +1,13 @@
 import { parse, type MrkdwnNode } from '@nkootstra/block-kit/mrkdwn'
 import type { TextEntity } from '@piteser/core'
+import shortcodes from 'emojibase-data/en/shortcodes/iamcal.json' with { type: 'json' }
 import type { Receipt, Snapshot } from '../../contract.ts'
 
 export type Names = Snapshot['sample'] | undefined
 export type Block = { type: 'pre'; value: string } | { type: 'quote'; children: Part[] }
 export type Part =
   | Block
-  | { type: 'text' | 'code'; value: string }
+  | { type: 'text' | 'code' | 'emoji'; value: string }
   | {
       type: Exclude<TextEntity['type'], 'code' | Block['type']>
       children: Part[]
@@ -15,6 +16,15 @@ export type Part =
     }
 
 const text = (value: string): Part => ({ type: 'text', value })
+
+// Slack uses iamcal names and aliases. Single symbols such as :warning: need
+// the emoji presentation selector; joined sequences already include their own.
+const emoji = new Map<string, string>()
+for (const [hex, names] of Object.entries(shortcodes)) {
+  let glyph = String.fromCodePoint(...hex.split('-').map((code) => parseInt(code, 16)))
+  if (!hex.includes('-') && !/\p{Emoji_Presentation}/u.test(glyph)) glyph += '\uFE0F'
+  for (const name of Array.isArray(names) ? names : [names]) emoji.set(name, glyph)
+}
 
 // Slack stores provider markup. Let the parser distinguish escaped references
 // from actual tags, and use literal values for code and unknown emoji.
@@ -52,8 +62,15 @@ export function slackParts(
         return { type: 'tag', children: [text('@' + node.range)] }
       case 'date':
         return text(node.fallback || node.format)
-      case 'emoji':
-        return text(':' + node.name + ':')
+      case 'emoji': {
+        let value = emoji.get(node.name)!
+        if (node.skinTone) {
+          // Apply the tone to the first person or hand, before any joiners.
+          const tone = emoji.get('skin-tone-' + node.skinTone)!
+          value = value.replace(/^(\p{Emoji_Modifier_Base})\uFE0F?/u, '$1' + tone)
+        }
+        return { type: 'emoji', value }
+      }
       case 'link':
         return {
           type: 'link',
@@ -66,7 +83,7 @@ export function slackParts(
   }
   return parse(message.text.replaceAll('\r\n', '\n'), {
     verbatim: true,
-    isEmoji: () => false,
+    isEmoji: (name) => emoji.has(name),
   }).children.map(part)
 }
 
