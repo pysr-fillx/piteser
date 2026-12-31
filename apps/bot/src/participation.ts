@@ -59,9 +59,9 @@ function workflowOutcomes(db: DatabaseSync, workId: number) {
     )
 }
 
-// This allowlist is shared by the local models and the optional chat adapter.
-// The owner's identity, requests, raw receipts and other agents' decisions stay private.
-function context(db: DatabaseSync, item: Work): DecisionContext {
+// Participation and discussion share this Work allowlist. An independent
+// participation review never sees other agents' decisions or the conversation.
+export function decisionContext(db: DatabaseSync, item: Work): DecisionContext {
   const { title, objective, acceptanceCriteria, priority, project } = item.definition
   const counts = db
     .prepare(`SELECT
@@ -128,7 +128,7 @@ function review(
   if (cmd) {
     const latest = db
       .prepare(
-        'SELECT id,action,model FROM agent_decisions WHERE workId=? AND agentId=? ORDER BY id DESC LIMIT 1',
+        'SELECT id,workVersion,action,model FROM agent_decisions WHERE workId=? AND agentId=? ORDER BY id DESC LIMIT 1',
       )
       .get(item.id, agentId)
     if (
@@ -141,6 +141,7 @@ function review(
       paused !== (cmd.action === 'resume') ||
       (cmd.action === 'review' &&
         latest &&
+        latest.workVersion === item.version &&
         latest.action !== 'failed' &&
         latest.action !== 'superseded' &&
         !modelChanged(agent.model, typeof latest.model === 'string' ? latest.model : null))
@@ -170,7 +171,7 @@ function review(
     model = remote ?? agent.decisionModel!.name
     result = remote
       ? { action: 'pending', reason: 'Reviewing the latest work changes.' }
-      : decision.parse(agent.decisionModel!.decide(context(db, item)))
+      : decision.parse(agent.decisionModel!.decide(decisionContext(db, item)))
   }
   const row = db
     .prepare(`INSERT INTO agent_decisions(workId,workVersion,agentId,at,trigger,action,reason,model,commandId,command)
@@ -259,7 +260,7 @@ export function claimDecision(
       key: String(row.agentId),
       model: String(row.model),
       leaseUntil: Number(row.leaseUntil),
-      context: context(db, getWork(db, Number(row.workId))),
+      context: decisionContext(db, getWork(db, Number(row.workId))),
     }
     db.exec('COMMIT')
     return job

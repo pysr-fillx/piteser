@@ -6,6 +6,7 @@ import { awsDetails } from '@piteser/core/aws'
 import { githubDetails } from '@piteser/core/github'
 import type { WorkCommand } from '@piteser/core/work'
 import type { RequestCommand } from '@piteser/core/request'
+import type { DiscussionCommand, DiscussionResponse } from '@piteser/core/discussion'
 import type { WorkSignal } from '@piteser/telegram/personal'
 import type {
   DecisionModels,
@@ -14,7 +15,15 @@ import type {
   AgentDecision,
 } from '@piteser/core/participation'
 import { claimDecision, finishDecision, type DecisionJob } from './participation.ts'
-import { commitPersonal, commitRequest, commitWork, commitParticipation, getWork } from './work.ts'
+import { claimDiscussion, finishDiscussion, type DiscussionJob } from './discussion.ts'
+import {
+  commitPersonal,
+  commitRequest,
+  commitWork,
+  commitParticipation,
+  commitDiscussion,
+  getWork,
+} from './work.ts'
 import { upgradeRequests } from './requests.ts'
 
 export class EventStore {
@@ -221,7 +230,7 @@ export class EventStore {
     return commitPersonal(this.db, signal, this.now(), this.append)
   }
 
-  saveWork(command: WorkCommand, models: DecisionModels = {}) {
+  saveWork(command: WorkCommand, models: DecisionModels = {}, discuss = false) {
     const now = this.now()
     return commitWork(
       this.db,
@@ -229,10 +238,11 @@ export class EventStore {
       now,
       (id, text) => this.appendLocal('manual', id, text, now),
       models,
+      discuss,
     )
   }
 
-  saveRequest(command: RequestCommand, models: DecisionModels = {}) {
+  saveRequest(command: RequestCommand, models: DecisionModels = {}, discuss = false) {
     const now = this.now()
     return commitRequest(
       this.db,
@@ -240,11 +250,12 @@ export class EventStore {
       now,
       (id, text) => this.appendLocal('manual', id, text, now),
       models,
+      discuss,
     )
   }
 
-  saveParticipation(command: ParticipationCommand, models: DecisionModels = {}) {
-    return commitParticipation(this.db, command, this.now(), models)
+  saveParticipation(command: ParticipationCommand, models: DecisionModels = {}, discuss = false) {
+    return commitParticipation(this.db, command, this.now(), models, discuss)
   }
 
   claimDecision(agentId: WorkAgentId) {
@@ -253,6 +264,18 @@ export class EventStore {
 
   finishDecision(job: DecisionJob, result?: AgentDecision) {
     return finishDecision(this.db, job, result, this.now())
+  }
+
+  saveDiscussion(command: DiscussionCommand, models: DecisionModels = {}, enabled = false) {
+    return commitDiscussion(this.db, command, this.now(), models, enabled)
+  }
+
+  claimDiscussion(models: DecisionModels) {
+    return claimDiscussion(this.db, this.now(), models, getWork)
+  }
+
+  finishDiscussion(job: DiscussionJob, result?: DiscussionResponse) {
+    return finishDiscussion(this.db, job, result, this.now())
   }
 
   schedule(id: string, text: string, delaySeconds: number) {

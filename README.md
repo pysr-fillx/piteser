@@ -64,7 +64,7 @@ Open **Work → All requests** in the secondary sidebar, or [go straight to Requ
 - From an event, **Create work** and **Link to work → Request** create a new accepted request directly. Use **Context** or **Evidence** to link an event without adding a request. Unlinking that source leaves its requests intact.
 - Completing work requires a result and evidence. Cancelling it requires a reason. Reopen either kind of closed item to revise the outcome. **Follow-up** lists closed items with accepted requests still pending. Closing work leaves request statuses unchanged.
 
-These actions leave replies, execution and automations alone. Run `npm run demo:web` to try the [sample Requests dashboard](http://127.0.0.1:4174/work?view=requests). Accept R-12, assign it to the onboarding review, mark it fulfilled, then move it to another item and inspect its history.
+Run `npm run demo:web` to try the [sample Requests dashboard](http://127.0.0.1:4174/work?view=requests). Accept R-12, assign it to the onboarding review, mark it fulfilled, then move it to another item and inspect its history.
 
 ### Agent participation
 
@@ -104,7 +104,13 @@ Model selection checks the project's role override, its team model, the host's `
 
 Set `requireModelMatch` to `true` when the provider reports the exact requested model ID. The team rejects replies with a different or missing `model` field. This also applies to per-role overrides. After changing models, select **Review with new model** in an agent's details to request a new decision on the same Work revision. The earlier decision keeps its original model in history. Paused agents stay paused.
 
-Only enable a provider allowed to receive the Work title, objective, criteria, project, priority, status, counts of evidence and accepted requests, evidence types and recognized outcomes of linked GitHub workflows. The provider receives no raw receipts, owner, request bodies or other agents' decisions. Each review has a 20-second deadline and no tools. Failed reviews keep previous participation and can be retried from the agent's details. AI failures never fall back to rules. Pending reviews survive a restart. A newer revision or a pause invalidates older answers.
+Only enable a provider allowed to receive the Work title, objective, criteria, project, priority, status, counts of evidence and accepted requests, evidence types and recognized outcomes of linked GitHub workflows. Participation reviews exclude raw receipts, owner, request bodies, discussion and other agents' decisions. Each review has a 50-second deadline and no tools. Failed reviews keep previous participation and can be retried from the agent's details. AI failures never fall back to rules. Pending reviews survive a restart. A newer revision or a pause invalidates older answers.
+
+### Discussion and Runs
+
+Open **Work → Discussion** to post, reply, mention a teammate with `@`, or track an open topic. On a paired host, `PITESER_WORK_DISCUSSION=on` lets joined AI agents read eligible messages and decide when to contribute. Choose **Ask agents** on previously reviewed Work to start a round.
+
+Use **Review run** on a message or **Runs → New run** to approve a specific task for a joined agent. Each Run has its own Git worktree. Both AI discussion and Runs start disabled. See [Work collaboration](docs/work-collaboration.md) for privacy, setup, the Luna reviewer and the runner contract.
 
 ## Providers
 

@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict'
 import { join } from 'node:path'
 import { chromium } from 'playwright'
+import { discussionCommand } from '@piteser/core/discussion'
+import { runCommand, type RunCommand, type WorkRun } from '@piteser/core/runs'
+import { workDetail } from '../../apps/web/work-contract.ts'
 import { messagesApp } from '../../apps/web/server/app.ts'
 import { labels, seedJournal } from '../../demo/journal.ts'
 import { seedWork } from '../../demo/work.ts'
@@ -36,7 +39,7 @@ export default scenario(
             !(
               req.method() === 'GET' ||
               (req.method() === 'POST' &&
-                ['/api/work', '/api/requests', '/api/participation'].some(
+                ['/api/work', '/api/requests', '/api/participation', '/api/discussion'].some(
                   (path) => req.url() === origin + path,
                 ))
             )
@@ -130,6 +133,154 @@ export default scenario(
         await rows.filter({ hasText: 'Review the onboarding flow' }).click()
         await title('Review the onboarding flow').waitFor()
         await observe('work')
+        const tabs = page.getByRole('group', { name: 'Work sections' })
+        assert.equal(await tabs.evaluate((el) => el.scrollWidth <= el.clientWidth), true)
+        await button('Discussion 0').click()
+        await page.getByText('No messages yet').waitFor()
+        assert.equal(await button('Ask agents').count(), 0)
+        const composer = field('Discussion message')
+        await composer.fill('@de')
+        await button('Mention Design reviewer').click()
+        assert.equal(await composer.inputValue(), '@design ')
+        await composer.pressSequentially('The back button is missing on mobile.')
+        assert.equal(await composer.inputValue(), '@design The back button is missing on mobile.')
+        await button('Message type, Note').click()
+        await page.getByRole('menuitemradio', { name: 'Blocker' }).click()
+        await page.getByRole('menu').waitFor({ state: 'hidden' })
+        await observe('work-compose')
+        await button('Post').click()
+        await button('Discussion 1').waitFor()
+        const entries = page.locator('.work-entry')
+        await entries.first().getByText('@design', { exact: true }).waitFor()
+        await button('Reply').click()
+        await button('Cancel reply').waitFor()
+        await composer.fill('I’ll check the mobile layout.')
+        await button('Message type, Note').click()
+        await page.getByRole('menuitemradio', { name: 'Commitment' }).click()
+        await button('Post').click()
+        await button('Discussion 2').waitFor()
+        await entries
+          .last()
+          .getByRole('button', { name: /You · @design/ })
+          .click()
+        assert.equal(await entries.first().evaluate((el) => document.activeElement === el), true)
+        await entries.first().getByRole('button', { name: 'Resolve' }).click()
+        await entries.first().getByText('Blocker · Resolved').waitFor()
+        await button('Reopen topic').click()
+        await page.getByText('2 open topics').click()
+        await observe('work-discussion')
+        await button('Runs 0').click()
+        await page.getByText(/Runs are off for this project/).waitFor()
+        assert.equal(await button('New run').count(), 0)
+        await observe('work-runs-off')
+
+        // Script the paired host at the browser boundary. The sample itself
+        // cannot launch a process, even after an explicit owner approval.
+        const itemUrl = origin + '/api/work/9'
+        const runUrl = origin + '/api/runs'
+        const discussUrl = origin + '/api/discussion'
+        let rounds = 0
+        const proposal = 'Check the back button after opening a nested screen.'
+        const commands: RunCommand[] = []
+        const items: WorkRun[] = []
+        await page.route(itemUrl, async (route) => {
+          const res = await app.request(itemUrl, { headers: route.request().headers() })
+          const detail = workDetail.parse(await res.json())
+          const design = detail.agents.find((a) => a.id === 'design')!
+          design.local = false
+          design.model = design.history[0]!.model = 'gpt-6-luna'
+          detail.discussion.enabled = true
+          detail.discussion.allSilent = rounds === 1
+          if (rounds === 2)
+            detail.discussion.messages.push({
+              id: 3,
+              workId: 9,
+              workVersion: detail.item.version,
+              at: sim.now(),
+              agentId: 'design',
+              model: design.model,
+              kind: 'proposal',
+              text: proposal,
+              mentions: [],
+              replyTo: detail.discussion.messages[0]!.id,
+              resolvedAt: null,
+            })
+          await route.fulfill({
+            json: { ...detail, runs: { enabled: true, baseCommit: 'a'.repeat(40), items } },
+          })
+        })
+        await page.route(discussUrl, async (route) => {
+          const cmd = discussionCommand.parse(route.request().postDataJSON())
+          assert.equal(cmd.action, 'discuss')
+          assert.equal(cmd.id, 9)
+          rounds++
+          await route.fulfill({ json: { id: cmd.id } })
+        })
+        await page.route(runUrl, async (route) => {
+          const cmd = runCommand.parse(route.request().postDataJSON())
+          commands.push(cmd)
+          if (cmd.action === 'start') {
+            assert.equal(cmd.expectedBase, 'a'.repeat(40))
+            items.push({
+              id: 1,
+              workId: cmd.id,
+              workVersion: cmd.version,
+              agentId: cmd.agentId,
+              task: cmd.task,
+              status: 'running',
+              createdAt: sim.now(),
+              startedAt: sim.now(),
+              finishedAt: null,
+              baseCommit: 'a'.repeat(40),
+              worktree: 'run-abc123/checkout',
+              summary: null,
+              files: [],
+            })
+          } else if (items[0]) items[0].status = 'cancelled'
+          await route.fulfill({ json: { id: cmd.id } })
+        })
+        await button('Refresh work').click()
+        await button('New run').waitFor()
+        await button('Discussion 2').click()
+        await button('Ask agents').click()
+        await page.getByText(/chose to stay silent/).waitFor()
+        await button('Ask agents').click()
+        await button('Discussion 3').waitFor()
+        await entries
+          .last()
+          .getByText(/gpt-6-luna/)
+          .waitFor()
+        await entries.last().getByText(proposal).waitFor()
+        assert.equal(commands.length, 0)
+        await entries.last().getByRole('button', { name: 'Review run' }).click()
+        await page.getByText('a'.repeat(40), { exact: true }).waitFor()
+        assert.equal(await field('Run task').inputValue(), proposal)
+        assert.equal(await page.getByLabel('Joined agent').inputValue(), 'design')
+        const task = 'Review the mobile layout and document the back button issue.'
+        await field('Run task').fill(task)
+        await observe('work-run-review')
+        assert.equal(commands.length, 0)
+        await button('Approve and start').click()
+        await button('Cancel run #1').waitFor()
+        assert.deepEqual(
+          commands.map(({ action }) => action),
+          ['start'],
+        )
+        assert.equal(items[0]?.agentId, 'design')
+        assert.equal(items[0]?.task, task)
+        assert.equal(await button('New run').count(), 0)
+        await page.getByText('run-abc123/checkout').click()
+        await observe('work-running')
+        await button('Cancel run #1').click()
+        await button('Cancel run').click()
+        await button('New run').waitFor()
+        assert.deepEqual(
+          commands.map(({ action }) => action),
+          ['start', 'cancel'],
+        )
+        await page.unroute(itemUrl)
+        await page.unroute(runUrl)
+        await page.unroute(discussUrl)
         await button('Agents 1').click()
         await button('Design reviewer, Joined').waitFor()
         await button('Deployment investigator, Passed').waitFor()

@@ -8,7 +8,8 @@
   width: auto;
 }
 .dark .work-page .tools button:last-child,
-.dark .work-actions button[type='submit'] {
+.dark .work-actions button.bg-accent,
+.dark .work-compose-actions button.bg-accent {
   color: #17132d;
 }
 .work-page .page-head {
@@ -275,11 +276,11 @@
 .work-tabs {
   display: flex;
   align-items: center;
-  overflow-x: auto;
-  scrollbar-width: thin;
+  flex-wrap: wrap;
+  container-type: inline-size;
   margin-top: 24px;
   border-bottom: 1px solid var(--line);
-  gap: 18px;
+  column-gap: 12px;
 }
 .work-tabs button {
   display: inline-flex;
@@ -295,6 +296,26 @@
 .work-tabs button[aria-pressed='true'] {
   border-color: var(--accent);
   color: var(--accent);
+}
+@container (max-width: 660px) {
+  .work-tabs button {
+    gap: 4px;
+    font-size: 12px;
+  }
+  .work-tabs svg {
+    display: none;
+  }
+}
+@container (max-width: 515px) {
+  .work-tabs button {
+    flex: 1 0 calc((100% - 24px) / 3);
+    justify-content: center;
+  }
+}
+@container (max-width: 280px) {
+  .work-tabs button {
+    flex-basis: calc((100% - 12px) / 2);
+  }
 }
 .work-progress {
   flex-wrap: wrap;
@@ -533,16 +554,6 @@
   }
 }
 @container (max-width:490px) {
-  .work-tabs {
-    gap: 12px;
-  }
-  .work-tabs button {
-    gap: 4px;
-    font-size: 12px;
-  }
-  .work-tabs svg {
-    display: none;
-  }
   .work-props {
     gap: 10px;
   }
@@ -793,5 +804,198 @@
   }
   .work-agent {
     gap: 8px;
+  }
+}
+
+/* Work discussion and runs */
+.work-empty,
+.work-byline,
+.work-entry-actions,
+.work-reply,
+.work-run-details,
+.work-compose-actions,
+.work-suggestions,
+.work-topics {
+  color: var(--muted);
+  font-size: 12px;
+}
+.work-empty,
+.work-entry-actions,
+.work-entry-actions button,
+.work-reply,
+.work-mentions,
+.work-suggestions button,
+.work-topics button,
+.work-compose-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.work-empty {
+  justify-content: center;
+  padding: 24px 0;
+  font-size: 13px;
+}
+.work-entry {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 12px;
+  padding: 16px 0 10px;
+  font-size: 13px;
+}
+.work-entry + .work-entry,
+.work-run + .work-run {
+  border-top: 1px solid var(--faint);
+}
+.work-entry:focus {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: 6px;
+}
+.agent-icon.human {
+  color: var(--muted);
+}
+.agent-state[data-state='resolved'],
+.agent-state[data-state='succeeded'],
+.agent-state[data-state='commitment'] {
+  color: color-mix(in srgb, var(--teal) 65%, var(--ink));
+}
+.agent-state[data-state='failed'],
+.agent-state[data-state='dependency'],
+.agent-state[data-state='blocker'],
+.agent-state[data-state='disagreement'] {
+  color: color-mix(in srgb, var(--orange) 62%, var(--ink));
+}
+.agent-state[data-state='running'],
+.agent-state[data-state='proposal'],
+.agent-state[data-state='question'] {
+  color: var(--accent);
+}
+.work-entry-text {
+  white-space: pre-wrap;
+  margin-top: 6px;
+  line-height: 1.6;
+}
+.work-entry-actions,
+.work-mentions,
+.work-compose-actions {
+  flex-wrap: wrap;
+}
+.work-entry-actions {
+  margin-top: 3px;
+  gap: 0 16px;
+}
+.work-entry-actions button {
+  min-height: 32px;
+  gap: 4px;
+}
+.work-entry-actions button:hover,
+button.work-reply:hover,
+.work-reply button:hover,
+.work-run-details summary:hover,
+.work-topics summary:hover {
+  color: var(--accent);
+}
+.work-reply {
+  border-left: 2px solid var(--line);
+  padding: 4px 8px;
+  background: var(--paper);
+  margin: 6px 0;
+  max-width: 100%;
+}
+.work-reply button,
+.work-suggestions button :last-child {
+  margin-left: auto;
+}
+.work-topics {
+  margin: 12px 0 4px;
+  background: var(--paper);
+  border-radius: 8px;
+  padding-inline: 12px;
+}
+.work-topics summary,
+.work-run-details summary {
+  cursor: pointer;
+  padding-block: 8px;
+  font-weight: 550;
+  color: var(--quiet);
+}
+.work-topics button,
+.work-suggestions button {
+  padding: 6px 2px;
+  width: 100%;
+  text-align: left;
+}
+.work-topics .agent-state {
+  flex: none;
+}
+.work-topics button:hover,
+.work-suggestions button:hover,
+.work-suggestions button[data-selected='true'] {
+  color: var(--ink);
+  background: var(--hover);
+}
+.work-mention {
+  font-weight: 540;
+  color: var(--accent);
+}
+.work-composer {
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 8px;
+  margin: 8px 0;
+}
+.work-composer:focus-within {
+  border-color: var(--accent);
+}
+.work-composer textarea {
+  width: 100%;
+  resize: vertical;
+  display: block;
+  padding: 4px;
+  outline: none;
+  font-size: 14px;
+}
+.work-compose-actions {
+  gap: 4px;
+  margin-top: 6px;
+}
+.work-compose-actions button {
+  height: 32px;
+  padding-inline: 8px;
+  font-size: 13px;
+  gap: 5px;
+}
+.work-suggestions {
+  margin: 4px 0;
+  border-block: 1px solid var(--line);
+}
+.work-suggestions button {
+  min-height: 32px;
+}
+.work-run {
+  padding-bottom: 8px;
+}
+.work-run > button {
+  margin-left: 46px;
+}
+.work-run .work-result {
+  margin-top: 10px;
+}
+.work-run-details {
+  margin-top: 4px;
+}
+.work-run-details code {
+  color: var(--quiet);
+}
+@media (max-width: 800px) {
+  .work-composer textarea {
+    font-size: 16px;
+  }
+  .work-entry-actions button,
+  .work-compose-actions button,
+  .work-topics button,
+  .work-suggestions button {
+    min-height: 38px;
   }
 }

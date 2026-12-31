@@ -3,29 +3,50 @@ import { serve } from '@hono/node-server'
 import { once } from 'node:events'
 import { existsSync } from 'node:fs'
 import { decisionWorker } from './decisions.ts'
+import { runWorker } from './runs.ts'
 import { messagesApp } from './app.ts'
 import { startTimers } from './local.ts'
 import { Pairing, pairingSettings } from './pairing.ts'
+
+// Construction validates the private host settings during --doctor. Workers
+// only start once the paired listener has successfully bound its port.
+function workServices(directory: string) {
+  const reviews = decisionWorker(directory, process.env)
+  const runs = runWorker(directory, process.env, reviews.models)
+  return {
+    ...reviews,
+    runs,
+    start: () => {
+      runs.refresh()
+      void reviews.refresh()
+    },
+    stop: () => {
+      reviews.stop()
+      runs.stop()
+    },
+  }
+}
 
 export function listen(
   directory: string,
   sample: Record<string, string> | null = null,
   pairing?: Pairing,
   personal?: ScribeService,
+  services?: ReturnType<typeof workServices>,
 ) {
+  const reviews = pairing && !sample ? (services ?? workServices(directory)) : undefined
   const port = Number(
     process.env.PITESER_WEB_PORT || process.env.PITESER_DASHBOARD_PORT || (sample ? 4174 : 4173),
   )
   if (!Number.isInteger(port) || port < 1 || port > 65535)
     throw new Error('Choose a valid PITESER_WEB_PORT.')
-  const reviews = pairing && !sample ? decisionWorker(directory, process.env) : undefined
   const timers = startTimers(directory)
   const app = messagesApp(directory, sample, timers.refresh, pairing, personal, reviews)
   const server = serve({ fetch: app.fetch, hostname: '127.0.0.1', port }, () => {
     console.log('Piteser ' + (sample ? 'sample ' : '') + 'messages at http://127.0.0.1:' + port)
   })
   if (reviews) {
-    server.once('listening', reviews.refresh)
+    server.once('listening', reviews.start)
     server.once('close', reviews.stop)
     server.once('error', reviews.stop)
   }
@@ -40,6 +61,7 @@ export function pairedWeb(directory: string) {
   const settings = pairingSettings(directory, process.env)
   if (!existsSync(new URL('../dist/index.html', import.meta.url)))
     throw new Error('Missing web build.')
+  const reviews = workServices(directory)
   return async () => {
     const pairing = new Pairing(settings)
     const personal = await openScribe(process.env, directory)
@@ -51,7 +73,7 @@ export function pairedWeb(directory: string) {
       }
     }
     try {
-      const server = listen(directory, null, pairing, personal)
+      const server = listen(directory, null, pairing, personal, reviews)
       await once(server, 'listening')
       return async () => {
         await Promise.all([new Promise<void>((resolve) => server.close(() => resolve())), close()])
