@@ -47,6 +47,7 @@ function snapshot(platform: Platform, sample: boolean) {
   return {
     sample,
     model: !!platform.model,
+    modelName: !sample && platform.model ? (process.env.PITESER_AGENT_MODEL ?? null) : null,
     policy,
     rules,
     definitions: [...tools.map((tool) => tool.definition), ...(retry ? [retry] : [])],

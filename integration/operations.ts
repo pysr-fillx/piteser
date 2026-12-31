@@ -7,6 +7,8 @@ import { test, type TestContext } from 'node:test'
 import { messagesApi } from '../apps/web/server/app.ts'
 import { Pairing, cookieName } from '../apps/web/server/pairing.ts'
 import { seedOperations } from '../apps/web/server/example.ts'
+import { workDirectory } from '../apps/web/work-contract.ts'
+import { projectTeams } from '@piteser/core/participation'
 import { labels, seedJournal } from '../demo/journal.ts'
 
 async function folder(t: TestContext) {
@@ -74,7 +76,7 @@ test('sample agents run with distinct read grants and record their own tool call
   const app = messagesApi(directory, labels)
   const post = (body: unknown) =>
     app.request(origin + path, { method: 'POST', headers, body: JSON.stringify(body) })
-  for (const profile of ['investigator', 'monitor', 'owner', 'unknown'])
+  for (const profile of ['investigator', 'monitor', 'owner', 'engineer', 'exchange', 'unknown'])
     assert.equal((await post({ action: 'example', profile })).status, 400)
   assert.equal((await post({ action: 'ask', agentId: 'thread', prompt: 'Why?' })).status, 400)
   assert.equal((await post({ action: 'example', profile: 'thread', prompt: 'Other' })).status, 400)
@@ -95,7 +97,12 @@ test('sample agents run with distinct read grants and record their own tool call
 test('only a paired owner can use configured operations and every approval reloads the grants', async (t) => {
   const directory = await folder(t)
   const original = process.env
-  process.env = { PITESER_TOOLS: 'on' }
+  process.env = {
+    PITESER_TOOLS: 'on',
+    PITESER_AGENT_MODEL: 'test-investigation-model',
+    PITESER_AGENT_URL: 'https://example.test/private-endpoint',
+    PITESER_AGENT_API_KEY: 'test-provider-secret',
+  }
   t.after(() => {
     process.env = original
   })
@@ -129,11 +136,16 @@ test('only a paired owner can use configured operations and every approval reloa
     })
   assert.equal((await post({ action: 'example', profile: 'thread' })).status, 400)
   const configState = await app.request(site + path, { headers: { ...base, cookie } })
-  const { policy } = z
+  const snapshot = await configState.json()
+  assert.doesNotMatch(JSON.stringify(snapshot), /private-endpoint|test-provider-secret/)
+  const { policy, modelName } = z
     .object({
+      modelName: z.string(),
       policy: z.object({ principals: z.array(z.object({ id: z.string(), kind: z.string() })) }),
     })
-    .parse(await configState.json())
+    .parse(snapshot)
+  assert.equal(modelName, 'test-investigation-model')
+  assert.equal((await post({ action: 'ask', agentId: 'engineer', prompt: 'Why?' })).status, 400)
   assert.deepEqual(
     policy.principals.filter((p) => p.kind === 'agent'),
     [{ id: 'investigator', kind: 'agent' }],
@@ -143,4 +155,45 @@ test('only a paired owner can use configured operations and every approval reloa
   assert.equal(status, 'pending')
   await config(false)
   assert.equal((await post({ action: 'decide', id, decision: 'approve' })).status, 403)
+})
+
+test('Work agents remain available with tools off and only paired owners see configured teams', async (t) => {
+  const directory = await folder(t)
+  const site = 'https://example.test'
+  const pairing = new Pairing({ file: join(directory, 'pair.sqlite'), origin: site })
+  t.after(() => pairing.close())
+  const reviews = {
+    models: {
+      projects: projectTeams.parse([
+        { project: 'desk', focus: 'Trading', agents: ['exchange'], model: 'desk-model' },
+      ]),
+    },
+    refresh: () => assert.fail('reading the directory started a review'),
+  }
+  const app = messagesApi(directory, null, undefined, undefined, pairing, undefined, reviews)
+  const base = { ...headers, origin: site, 'x-forwarded-proto': 'https' }
+  const url = site + '/api/work/agents'
+  assert.equal((await app.request(url, { headers: base })).status, 401)
+  const cookie = cookieName + '=' + pairing.pair(pairing.issue())
+  const paired = await app.request(url, { headers: { ...base, cookie } })
+  const result = workDirectory.parse(await paired.json())
+  assert.deepEqual(result.agents.find((a) => a.id === 'exchange')?.assignments, [
+    { project: 'desk', focus: 'Trading', model: 'desk-model', local: false },
+  ])
+  for (const sample of [null, labels]) {
+    const local = messagesApi(
+      directory,
+      sample,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      reviews,
+    )
+    const response = await local.request(origin + '/api/work/agents', { headers })
+    const data = workDirectory.parse(await response.json())
+    assert.deepEqual(data.agents.find((a) => a.id === 'exchange')?.assignments, [])
+    assert.equal(data.sample, !!sample)
+    assert.ok(data.agents.every((a) => a.assignments.every((team) => team.local)))
+  }
 })

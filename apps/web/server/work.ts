@@ -25,6 +25,7 @@ import type { Snapshot } from '../contract.ts'
 import { workDetail, workList, workQuery, requestQuery } from '../work-contract.ts'
 import { writeJournal } from './local.ts'
 import { hasTable, projectReceipts, readJournal } from './read.ts'
+import { assignment, readWorkDirectory } from './work-agents.ts'
 import type { RunWorker } from './runs.ts'
 
 const joinOrigin = 'e.source=s.source AND e.account_id=s.accountId AND e.event_id=s.eventId'
@@ -117,30 +118,26 @@ function agentDetails(
   models: DecisionModels,
 ) {
   const installed = hasTable(db, 'agent_decisions')
-  return agentsForProject(projectName, models).map(
-    ({ id, key, name, instructions, decisionModel, model, project, focus }) => {
-      return {
-        id,
-        name,
-        instructions,
-        project,
-        focus: focus ?? null,
-        model: model ?? decisionModel!.name,
-        local: !model,
-        participation: installed
-          ? (db
-              .prepare('SELECT status,since FROM work_participation WHERE workId=? AND agentId=?')
-              .get(workId, key) ?? null)
-          : null,
-        history: installed
-          ? db
-              .prepare(`SELECT id,workVersion,at,model,action,reason,trigger FROM agent_decisions
+  return agentsForProject(projectName, models).map((agent) => {
+    const { id, key, name, instructions } = agent
+    return {
+      id,
+      name,
+      instructions,
+      ...assignment(agent),
+      participation: installed
+        ? (db
+            .prepare('SELECT status,since FROM work_participation WHERE workId=? AND agentId=?')
+            .get(workId, key) ?? null)
+        : null,
+      history: installed
+        ? db
+            .prepare(`SELECT id,workVersion,at,model,action,reason,trigger FROM agent_decisions
         WHERE workId=? AND agentId=? ORDER BY id DESC LIMIT 12`)
-              .all(workId, key)
-          : [],
-      }
-    },
-  )
+            .all(workId, key)
+        : [],
+    }
+  })
 }
 
 function detail(db: DatabaseSync, id: number, sample: Snapshot['sample'], reviews?: WorkReviews) {
@@ -241,6 +238,14 @@ export function addWork(
       )
     } catch {
       return c.json({ error: 'Could not read work.' }, 503)
+    }
+  })
+  app.get('/api/work/agents', (c) => {
+    const roster = (db?: DatabaseSync) => readWorkDirectory(db, models, discuss, !!sample)
+    try {
+      return c.json(read(roster) ?? roster())
+    } catch {
+      return c.json({ error: 'Could not read Work agents.' }, 503)
     }
   })
   app.get('/api/work/:id', (c) => {

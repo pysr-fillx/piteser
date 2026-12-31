@@ -10,7 +10,7 @@ import { agentsForProject, projectTeams } from '@piteser/core/participation'
 import { EventStore } from '../apps/bot/src/store.ts'
 import { decisionWorker } from '../apps/web/server/decisions.ts'
 import { addWork } from '../apps/web/server/work.ts'
-import { workDetail, workList } from '../apps/web/work-contract.ts'
+import { workDetail, workDirectory, workList } from '../apps/web/work-contract.ts'
 
 const teams = [
   {
@@ -47,6 +47,57 @@ const create = (project: string) => ({
   definition: definition(project),
   commandId: randomUUID(),
   request: 'Private request body',
+})
+
+async function directoryView(app: Hono) {
+  const response = await app.request('/api/work/agents')
+  assert.equal(response.status, 200)
+  const body = await response.json()
+  assert.doesNotMatch(
+    JSON.stringify(body),
+    /Private request|private-key|secret response|127\.0\.0\.1/,
+  )
+  return workDirectory.parse(body)
+}
+
+test('the directory combines configured teams and default projects without starting reviews', async (t) => {
+  const { directory, settings, store } = await fixture(t)
+  const worker = decisionWorker(directory, {
+    ...settings,
+    PITESER_WORK_AGENT_API_KEY: 'private-key',
+    PITESER_WORK_DISCUSSION: 'on',
+  })
+  t.after(worker.stop)
+  const app = new Hono()
+  addWork(app, directory, null, worker)
+  const before = await directoryView(app)
+  assert.equal(before.discussionEnabled, true)
+  assert.deepEqual(before.defaultProjects, [])
+  assert.ok(before.agents.every((a) => !a.recent.length))
+  assert.equal(new Set(before.agents.map((a) => a.id)).size, 6)
+  assert.deepEqual(
+    before.agents.find((a) => a.id === 'qa')?.assignments.map((a) => [a.project, a.model, a.local]),
+    [
+      ['shop', 'test-model', false],
+      ['mobile', 'app-model', false],
+      [null, 'general', false],
+    ],
+  )
+  assert.deepEqual(before.agents.find((a) => a.id === 'exchange')?.assignments, [])
+  store.saveWork(create('SHOP #42'), worker.models)
+  const code = store.claimDecision('engineer')!
+  store.finishDecision(code, { action: 'join', reason: 'secret response' })
+  const first = await directoryView(app)
+  assert.deepEqual(first.defaultProjects, [])
+  assert.equal(first.agents.find((a) => a.id === 'engineer')?.recent[0]?.action, 'join')
+  for (let i = 1; i <= 6; i++) store.saveWork(create('org/Shop #' + i), worker.models)
+  const latest = await directoryView(app)
+  assert.deepEqual(latest.defaultProjects, ['org/Shop'])
+  assert.deepEqual(
+    latest.agents.find((a) => a.id === 'design')?.recent.map((r) => r.workId),
+    [7, 6, 5, 4, 3],
+  )
+  assert.deepEqual(latest.agents.find((a) => a.id === 'mobile')?.recent, [])
 })
 
 test('project rosters normalize PR suffixes, preserve namespaces and reject incomplete or ambiguous AI configuration', async (t) => {
@@ -303,6 +354,7 @@ test('switching from rules to a project team excludes former volunteers from bot
   assert.equal(await joined(app), 0)
   const detail = workDetail.parse(await (await app.request('/api/work/1')).json())
   assert.ok(detail.agents.every((a) => a.participation === null && a.history.length === 0))
+  assert.ok((await directoryView(app)).agents.every((a) => !a.recent.length))
   store.saveParticipation(
     {
       commandId: randomUUID(),
@@ -356,4 +408,13 @@ test('a project transfer retires previous memberships and prevents old answers a
     ['mobile', 'qa'],
   )
   assert.ok(detail.agents.every((a) => a.participation === null && a.history.length === 1))
+  const roster = await directoryView(app)
+  assert.deepEqual(
+    roster.agents.filter((a) => a.recent.length).map((a) => a.id),
+    ['qa', 'mobile'],
+  )
+  assert.deepEqual(
+    roster.agents.find((a) => a.id === 'qa')?.recent.map((r) => r.action),
+    ['pending'],
+  )
 })

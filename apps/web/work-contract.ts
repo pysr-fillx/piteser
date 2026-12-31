@@ -36,19 +36,39 @@ export const workList = z.object({
   rows: z.array(row),
   next: count.nullable(),
 })
+const assignment = z.object({
+  project: z.string().nullable(),
+  focus: z.string().nullable(),
+  model: z.string(),
+  local: z.boolean(),
+})
+export const recentDecision = decisionEntry.pick({ at: true, action: true }).extend({
+  workId: z.int().positive(),
+  title: z.string(),
+  project: z.string().nullable(),
+})
+export const workDirectory = z.object({
+  sample: z.boolean(),
+  discussionEnabled: z.boolean(),
+  defaultProjects: z.array(z.string()),
+  agents: z.array(
+    z.object({
+      id: workAgentId,
+      assignments: z.array(assignment),
+      recent: z.array(recentDecision),
+    }),
+  ),
+})
+export type WorkDirectory = z.infer<typeof workDirectory>
 export const workDetail = z.object({
   item: work,
   discussion: discussionState,
   runs: runState,
   agents: z.array(
-    z.object({
+    assignment.extend({
       id: workAgentId,
-      project: z.string().nullable(),
-      focus: z.string().nullable(),
       name: z.string(),
       instructions: z.string(),
-      model: z.string(),
-      local: z.boolean(),
       participation: participation.nullable(),
       history: z.array(decisionEntry),
     }),
