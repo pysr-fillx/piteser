@@ -11,6 +11,50 @@ import { ready, stop } from '../ops/service.mts'
 const env = { TELEGRAM_BOT_TOKEN: '8:fixture', TELEGRAM_OWNER_ID: '7' }
 const args = ['--import', './demo/mock-channels.ts', 'src/main.js']
 
+test('a Notion-only listener verifies metadata and saves a page without logging content', async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), 'piteser-notion-'))
+  t.after(() => rm(directory, { recursive: true, force: true }))
+  const file = join(directory, 'events.sqlite')
+  const settings = {
+    PITESER_NOTION_TOKEN: 'ntn_never-export',
+    PITESER_NOTION_PAGES: '1645235d93f14d5bb056ad6d04926e3f',
+    PITESER_DATA_DIR: directory,
+  }
+  const check = execFileSync(process.execPath, [...args, '--doctor'], {
+    env: settings,
+    encoding: 'utf8',
+    timeout: 6000,
+  })
+  assert.match(check, /Notion connection verified/)
+  assert.doesNotMatch(check, /never-export|private plan/)
+  await assert.rejects(stat(file), { code: 'ENOENT' })
+  const worker = spawn(process.execPath, args, {
+    env: settings,
+    stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
+  })
+  let output = ''
+  for (const stream of [worker.stdout!, worker.stderr!])
+    stream.on('data', (chunk) => {
+      output += chunk
+    })
+  try {
+    await ready(worker, 6000, 25)
+    const db = new DatabaseSync(file, { readOnly: true })
+    try {
+      const event = db.prepare("SELECT text FROM events WHERE source='notion'")
+      for (let i = 0; i < 200 && !event.get(); i++) await delay(25)
+      assert.equal(event.get()?.text, 'private plan')
+    } finally {
+      db.close()
+    }
+  } finally {
+    await stop(worker)
+  }
+  assert.equal(worker.exitCode, 0)
+  assert.match(output, /notion .*stored: 1/)
+  assert.doesNotMatch(output, /never-export|private plan|failed/)
+})
+
 test('a GitHub-only listener verifies access and stores one issue across restarts', async (t) => {
   const directory = await mkdtemp(join(tmpdir(), 'piteser-github-'))
   t.after(() => rm(directory, { recursive: true, force: true }))

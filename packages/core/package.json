@@ -16,6 +16,7 @@
     "./chat": "./server/chat.ts",
     "./aws": "./src/aws.ts",
     "./github": "./src/github.ts",
+    "./notion": "./src/notion.ts",
     "./discussion": "./src/discussion.ts",
     "./runs": "./src/runs.ts",
     "./participation": "./src/participation.ts",

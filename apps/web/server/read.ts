@@ -4,6 +4,7 @@ import { DatabaseSync, type SQLOutputValue } from 'node:sqlite'
 import {
   awsFeed,
   isPhoto,
+  notionFeed,
   periods,
   receipt,
   scheduled,
@@ -30,7 +31,7 @@ function messages(db: DatabaseSync, query: RequestParams, start: number, end: nu
       .map((column) => column.name),
   )
   const details = columns.has('details')
-  const activity = query.source === 'github' || query.source === 'aws'
+  const activity = query.source === 'github' || query.source === 'aws' || query.source === 'notion'
   const where = [
     // Private Work references are never bot deliveries or global feed rows.
     "NOT (source='telegram' AND account_id='personal')",
@@ -49,6 +50,10 @@ function messages(db: DatabaseSync, query: RequestParams, start: number, end: nu
     where.push('channel_id = ? COLLATE NOCASE')
     params.push(query.repo)
   }
+  if (query.root) {
+    where.push('channel_id = ?')
+    params.push(query.root)
+  }
   if (query.kind === 'files') where.push('json_array_length(attachments) > 0')
   else if (query.kind !== 'all') {
     where.push('kind = ?')
@@ -63,7 +68,7 @@ function messages(db: DatabaseSync, query: RequestParams, start: number, end: nu
     const fields = [matches('text'), matches('sender_id'), matches('channel_id')]
     if (details && (activity || query.source === 'all'))
       fields.push(
-        `(source IN ('github','aws') AND (${matches('details')} OR ${matches('thread_id')} OR ${matches('account_id')}))`,
+        `(source IN ('github','aws','notion') AND (${matches('details')} OR ${matches('thread_id')} OR ${matches('account_id')}))`,
       )
     if (columns.has('sender_label')) fields.push(matches('sender_label'))
     if (profiles)
@@ -178,11 +183,23 @@ function messages(db: DatabaseSync, query: RequestParams, start: number, end: nu
             })
           })
       : undefined
+  const notionTargets =
+    query.source === 'notion' && !query.before && hasTable(db, 'checkpoints')
+      ? db
+          .prepare(`
+          SELECT channel_id, value, max(value ->> 'checked') FROM checkpoints
+          WHERE source='notion' AND stream='target'
+          GROUP BY channel_id ORDER BY value ->> 'name' COLLATE NOCASE, channel_id
+        `)
+          .all()
+          .map((row) => notionFeed.parse({ ...JSON.parse(String(row.value)), id: row.channel_id }))
+      : undefined
   return {
     messages,
     totals,
     repositories,
     awsFeeds,
+    notionTargets,
     next: rows.length > limit ? messages.at(-1)!.seq : null,
   }
 }
@@ -210,6 +227,7 @@ export function projectReceipts(db: DatabaseSync, rows: Record<string, SQLOutput
       ...row,
       github: row.source === 'github' && row.details ? JSON.parse(String(row.details)) : undefined,
       aws: row.source === 'aws' && row.details ? JSON.parse(String(row.details)) : undefined,
+      notion: row.source === 'notion' && row.details ? JSON.parse(String(row.details)) : undefined,
       senderLabel: row.senderLabel ?? undefined,
       entities: row.entities ? JSON.parse(String(row.entities)) : undefined,
       ...(people &&

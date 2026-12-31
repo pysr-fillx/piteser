@@ -60,6 +60,7 @@ import { SlackPersonal } from './slack-personal/workspace.tsx'
 import { ActivitySidebar } from './components/activity.tsx'
 import { awsFilters, AwsCoverage } from './components/aws.tsx'
 import { githubFilters } from './components/github.tsx'
+import { notionFilters, NotionSidebar } from './components/notion.tsx'
 import './styles.css'
 import './messages.css'
 import './work/work.css'
@@ -71,6 +72,7 @@ const searchSchema = z.object({
     .catch(undefined),
   target: awsScope.optional().catch(undefined),
   repo: repositoryName.optional().catch(undefined),
+  root: z.guid().toLowerCase().optional().catch(undefined),
   range: period.optional().catch(undefined),
   kind: filter.optional().catch(undefined),
   group: grouping.optional().catch(undefined),
@@ -162,11 +164,13 @@ const filters = {
     { value: 'manual', label: 'Manual events' },
     ...githubFilters,
     ...awsFilters,
+    ...notionFilters,
   ],
   slack: [allMessages, ...messageKinds, files],
   telegram: [allMessages, files],
   aws: [{ value: 'all', label: 'All activity' }, ...awsFilters],
   github: [{ value: 'all', label: 'Timeline' }, ...githubFilters],
+  notion: [{ value: 'all', label: 'All activity' }, ...notionFilters],
   timer: [],
   manual: [],
 } as const
@@ -237,8 +241,11 @@ function Workspace({
               read channels, direct messages and threads through your own account. Telegram shows
               private bot messages from the owner. GitHub polls repositories and organizations using
               the signed-in gh CLI. AWS reads activity for configured profiles and regions using the
-              AWS CLI. Set up the relevant connection in <code>.env</code>, run{' '}
-              <code>npm run doctor</code> and start the listener with <code>npm start</code>.
+              AWS CLI. Notion reads shared pages and database entries using a read-only connection.
+              Set <code>PITESER_NOTION_TOKEN</code> and list page or database IDs in{' '}
+              <code>PITESER_NOTION_PAGES</code> or <code>PITESER_NOTION_DATABASES</code>. Set up the
+              relevant connection in <code>.env</code>, run <code>npm run doctor</code> and start
+              the listener with <code>npm start</code>.
             </p>
             <p>
               Manual records what you type. Timer records an event after a delay. The web server
@@ -278,7 +285,9 @@ function SourceFeed({
   const messagesOnly = active === 'slack' || active === 'telegram'
   const github = active === 'github'
   const aws = active === 'aws'
-  const secondary = (messagesOnly || github || aws || active === 'timer') && !isMobile
+  const notion = active === 'notion'
+  const activity = github || aws || notion
+  const secondary = (messagesOnly || activity || active === 'timer') && !isMobile
   const [picker, setPicker] = useState(false)
   const [scope, setScope] = useState<Receipt | null>(null)
   const [initialRoom, setInitialRoom] = useState<Receipt | null>(null)
@@ -287,12 +296,14 @@ function SourceFeed({
     range,
     repo: requestedRepo,
     target: requestedTarget,
+    root: requestedRoot,
     kind: requested,
     group: requestedGroup,
     content: requestedContent,
   } = messages.useSearch()
   const target = aws ? requestedTarget : undefined
   const repo = github ? requestedRepo : undefined
+  const root = notion ? requestedRoot : undefined
   const local = active === 'manual' || active === 'timer'
   const choices = filters[active]
   const kind = choices.find((choice) => choice.value === requested)?.value ?? 'all'
@@ -311,6 +322,7 @@ function SourceFeed({
     source: active,
     repo,
     target,
+    root,
     range,
     kind,
     q: query,
@@ -336,6 +348,7 @@ function SourceFeed({
     if (data?.repositories) setLastRepositories(data.repositories)
   }, [data?.repositories])
   const repositories = feed.isPending ? lastRepositories : data?.repositories
+  const currentRoot = data?.notionTargets?.find((item) => item.id === root)
   const rows = feed.data?.pages.flatMap((page) => page.messages) ?? []
   const index = group === 'conversation' ? feed : directory
   const rooms = index.data?.pages.flatMap((page) => page.messages) ?? []
@@ -359,6 +372,7 @@ function SourceFeed({
         source: active,
         repo,
         target,
+        root,
         group,
         content: content === 'all' ? undefined : content,
         range,
@@ -402,6 +416,16 @@ function SourceFeed({
         setPicker(false)
       }}
     />
+  ) : notion ? (
+    <NotionSidebar
+      targets={data?.notionTargets}
+      now={data?.now ?? 0}
+      selected={root}
+      onChoose={(id) => {
+        change({ root: id })
+        setPicker(false)
+      }}
+    />
   ) : active === 'timer' ? (
     <TimerSidebar
       timers={data?.timers}
@@ -414,13 +438,15 @@ function SourceFeed({
   ) : null
   const pickerLabel = aws
     ? (target ?? 'All accounts')
-    : github
-      ? (repo ?? 'All repositories')
-      : active === 'timer'
-        ? (focusedTimer?.text ?? timerViews[timerView].label)
-        : scope
-          ? roomName(scope, sample)
-          : 'All ' + title
+    : notion
+      ? (currentRoot?.name ?? 'All Notion')
+      : github
+        ? (repo ?? 'All repositories')
+        : active === 'timer'
+          ? (focusedTimer?.text ?? timerViews[timerView].label)
+          : scope
+            ? roomName(scope, sample)
+            : 'All ' + title
   const heading =
     active === 'timer' && timerView !== 'all'
       ? focusedTimer
@@ -430,7 +456,7 @@ function SourceFeed({
         ? roomName(scope, sample)
         : isMobile
           ? title
-          : (repo ?? target ?? title)
+          : (repo ?? target ?? currentRoot?.name ?? title)
   return (
     <div className={secondary ? 'source-layout' : undefined}>
       {secondary && sidebar}
@@ -439,11 +465,13 @@ function SourceFeed({
           title={
             aws
               ? 'Accounts & regions'
-              : github
-                ? 'Repositories'
-                : active === 'timer'
-                  ? 'Timers'
-                  : title + ' conversations'
+              : notion
+                ? 'Pages & databases'
+                : github
+                  ? 'Repositories'
+                  : active === 'timer'
+                    ? 'Timers'
+                    : title + ' conversations'
           }
           onClose={() => setPicker(false)}
         >
@@ -543,17 +571,15 @@ function SourceFeed({
                       maxLength={200}
                       aria-label={messagesOnly ? 'Search messages' : 'Search events'}
                       placeholder={
-                        aws
-                          ? 'Search AWS activity'
-                          : github
-                            ? 'Search GitHub activity'
-                            : local
-                              ? 'Search events'
-                              : chat
-                                ? 'Search this conversation'
-                                : messagesOnly
-                                  ? 'Search messages, IDs or files'
-                                  : 'Search events, IDs or files'
+                        activity
+                          ? 'Search ' + title + ' activity'
+                          : local
+                            ? 'Search events'
+                            : chat
+                              ? 'Search this conversation'
+                              : messagesOnly
+                                ? 'Search messages, IDs or files'
+                                : 'Search events, IDs or files'
                       }
                       onChange={(e) => setText(e.target.value)}
                     />
@@ -571,13 +597,7 @@ function SourceFeed({
                   {choices.length > 0 && (
                     <Choice<z.infer<typeof filter>>
                       label={
-                        aws
-                          ? 'AWS view'
-                          : github
-                            ? 'GitHub view'
-                            : messagesOnly
-                              ? 'Message type'
-                              : 'Event type'
+                        activity ? title + ' view' : messagesOnly ? 'Message type' : 'Event type'
                       }
                       value={kind}
                       choices={choices}
@@ -595,6 +615,15 @@ function SourceFeed({
                 </div>
               </div>
               {aws && data && <AwsCoverage data={data} target={target} />}
+              {notion &&
+                data?.notionTargets?.some(
+                  (item) => (!root || item.id === root) && item.status !== 'ok',
+                ) && (
+                  <p className="op-hint my-2" role="status">
+                    Some Notion content couldn’t sync. Check the connection and access to the
+                    selected pages and databases.
+                  </p>
+                )}
               {(inbox.error || inbox.partial) && (
                 <p className="op-hint my-2" role="status">
                   {inbox.error
@@ -610,7 +639,7 @@ function SourceFeed({
                     onChange={(next) => change({ content: next === 'all' ? undefined : next })}
                   />
                 )}
-                {(messagesOnly || github || aws) && data && !data.ready && !feed.isError ? (
+                {(messagesOnly || activity) && data && !data.ready && !feed.isError ? (
                   <div className="empty-list">
                     <span className="empty-icon">
                       <Database size={23} />

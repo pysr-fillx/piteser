@@ -881,7 +881,7 @@ ol.message-list {
   white-space: nowrap;
   text-overflow: ellipsis;
 }
-.dark .github-mark {
+.dark .mono-mark {
   filter: invert(1);
 }
 @container (max-width: 525px) {

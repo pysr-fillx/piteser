@@ -19,6 +19,23 @@ if (process.argv[2] === '--doctor') {
 let calls = 0
 globalThis.fetch = async (input, init) => {
   const url = new URL(input instanceof Request ? input.url : input)
+  if (url.origin === 'https://api.notion.com' && init?.method === 'GET') {
+    const id = '43501268-cb20-490b-8c09-7389c0517350'
+    if (url.pathname === '/v1/users/me') return Response.json({ object: 'user', type: 'bot', id })
+    const page = '1645235d-93f1-4d5b-b056-ad6d04926e3f'
+    if (url.pathname === '/v1/pages/' + page)
+      return Response.json({
+        object: 'page',
+        id: page,
+        in_trash: false,
+        parent: { type: 'workspace' },
+        last_edited_time: '2026-12-25T09:00:00.000Z',
+        last_edited_by: { id },
+        properties: { title: { type: 'title', title: [{ plain_text: 'private plan' }] } },
+      })
+    if (process.argv[2] !== '--doctor' && url.pathname === '/v1/blocks/' + page + '/children')
+      return Response.json({ object: 'list', results: [], has_more: false, next_cursor: null })
+  }
   if (url.origin === 'https://slack.com') {
     if (url.pathname === '/api/auth.test') return Response.json(auth)
     if (port && url.pathname === '/api/apps.connections.open') {

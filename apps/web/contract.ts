@@ -9,6 +9,7 @@ import {
   awsStreams,
 } from '@piteser/core/aws'
 import { githubDetails, githubKind, repositoryName } from '@piteser/core/github'
+import { notionDetails, notionKind, notionTarget } from '@piteser/core/notion'
 
 export const periods = {
   '1h': { label: 'Last hour', minutes: 60 },
@@ -26,6 +27,7 @@ export const filter = z.enum([
   'manual',
   ...githubKind.options,
   ...awsKind.options,
+  ...notionKind.options,
 ])
 export const grouping = z.enum(['day', 'content', 'conversation'])
 export type Grouping = z.infer<typeof grouping>
@@ -46,6 +48,7 @@ export const viewNames = {
   telegram: 'Telegram',
   github: 'GitHub',
   aws: 'AWS',
+  notion: 'Notion',
   timer: 'Timer',
   manual: 'Manual',
 } as const
@@ -68,6 +71,7 @@ export const request = z
     source: view,
     repo: repositoryName.optional(),
     target: awsScope.optional(),
+    root: z.guid().toLowerCase().optional(),
     range: period.optional(),
     kind: filter.default('all'),
     q: z.string().max(200).default(''),
@@ -84,10 +88,12 @@ export const request = z
     (p) =>
       (!p.target || p.source === 'aws') &&
       (!p.repo || p.source === 'github') &&
+      (!p.root || p.source === 'notion') &&
       (p.kind === 'all' ||
         p.source === 'all' ||
         ((p.source === 'github') === githubKind.safeParse(p.kind).success &&
-          (p.source === 'aws') === awsKind.safeParse(p.kind).success)) &&
+          (p.source === 'aws') === awsKind.safeParse(p.kind).success &&
+          (p.source === 'notion') === notionKind.safeParse(p.kind).success)) &&
       (!p.group || p.source === 'slack' || p.source === 'telegram') &&
       (!p.content || p.group === 'content') &&
       (!p.room || p.group !== undefined) &&
@@ -115,9 +121,18 @@ const entity = z.object({
 export const receipt = z.object({
   source,
   seq: z.int().positive(),
-  kind: z.enum(['dm', 'mention', 'timer', 'manual', ...githubKind.options, ...awsKind.options]),
+  kind: z.enum([
+    'dm',
+    'mention',
+    'timer',
+    'manual',
+    ...githubKind.options,
+    ...awsKind.options,
+    ...notionKind.options,
+  ]),
   aws: awsDetails.optional(),
   github: githubDetails.optional(),
+  notion: notionDetails.optional(),
   eventId: z.string(),
   accountId: z.string(),
   channelId: z.string(),
@@ -140,6 +155,7 @@ export const awsFeed = awsProgress.omit({ at: true }).extend({
   profile: awsProfile,
   stream: z.enum(Object.keys(awsStreams) as (keyof typeof awsStreams)[]),
 })
+export const notionFeed = notionTarget.extend({ id: z.guid() })
 export const snapshot = z.object({
   sample: z.record(z.string(), z.string()).nullable(),
   ready: z.boolean(),
@@ -147,6 +163,7 @@ export const snapshot = z.object({
   messages: z.array(receipt),
   repositories: z.array(repositoryName).optional(),
   awsFeeds: z.array(awsFeed).optional(),
+  notionTargets: z.array(notionFeed).optional(),
   totals: z.record(contentType, count).optional(),
   timers: z.array(scheduled),
   next: z.int().positive().nullable(),

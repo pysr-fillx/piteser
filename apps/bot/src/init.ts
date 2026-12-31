@@ -4,7 +4,7 @@ const template = await readFile(new URL('../../../.env.example', import.meta.url
 try {
   await writeFile('.env', template, { flag: 'wx', mode: 0o600 })
   console.log(
-    'Created .env. Configure Slack, Telegram, GitHub or AWS privately, then run npm run doctor.',
+    'Created .env. Configure Slack, Telegram, GitHub, AWS or Notion privately, then run npm run doctor.',
   )
 } catch (error) {
   if (!(error instanceof Error && 'code' in error && error.code === 'EEXIST')) throw error

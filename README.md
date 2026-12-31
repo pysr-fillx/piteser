@@ -1,17 +1,18 @@
 # Piteser
 
-Piteser records Slack, Telegram Bot, GitHub, AWS, Timer and Manual events in a private SQLite journal. Both bot connectors receive messages by default. You can [enable timed agent replies in Slack](#enable-timed-agent-replies-in-slack) separately.
+Piteser records Slack, Telegram Bot, GitHub, AWS, Notion, Timer and Manual events in a private SQLite journal. Both bot connectors receive messages by default. You can [enable timed agent replies in Slack](#enable-timed-agent-replies-in-slack) separately.
 
 ## Ingestion
 
 With Node.js 24 or newer, run `npm ci` and `npm run web`, then open [Piteser](http://127.0.0.1:4173). Expand **Ingestion** in the [shadcn Base UI sidebar](https://ui.shadcn.com/docs/components/base/sidebar) to choose a source. Toggle the sidebar with ⌘B or Ctrl+B. On a phone, use the button beside the title.
 
-- [**All**](http://127.0.0.1:4173/?source=all) combines Slack, Telegram, GitHub and AWS activity, completed timers and manual entries, newest receipt first. Search or filter by event type and time range. Pending timers stay in **Timer**.
+- [**All**](http://127.0.0.1:4173/?source=all) combines Slack, Telegram, GitHub, AWS and Notion activity, completed timers and manual entries, newest receipt first. Search or filter by event type and time range. Pending timers stay in **Timer**.
 - **Slack** shows owner direct messages and app mentions. Use the message-type menu to filter these or find messages with files.
 - [**Slack Personal**](docs/slack-personal.md) lets paired devices read public channels, private channels, DMs, group DMs and threads with a separate read-only user grant. Choose [**Saved history → Start backfill**](docs/slack-personal.md#backfill-and-search) to import available history and keep it searchable on your host.
 - **Telegram Bot** shows private messages, documents and photos sent to the bot by its owner.
 - [**GitHub**](http://127.0.0.1:4173/?source=github) shows activity across selected repositories. The sidebar and phone picker group repositories by organization. Expand or collapse an organization, choose a repository, or select **All repositories**. The **Timeline** menu filters pull requests, issues, reviews, comments, commits, CI/CD runs, deployments, releases, branches and tags. Select a row for details and a link to GitHub when available.
 - [**AWS**](http://127.0.0.1:4173/?source=aws) shows account and region timelines. Filter by API activity, Insights, sessions, alarms or ECS services. Expand **Last reported checks** to see the most recent result and time for each profile and stream.
+- [**Notion**](http://127.0.0.1:4173/?source=notion) shows saved versions of [selected pages and database entries](#connect-notion). Choose a page or database to see its timeline and the last reported check. Select a version to read or copy its text, open the original in Notion, or link it to Work.
 - **Timer** schedules local events. In **All timers** or **Scheduled**, enter text, choose a delay in seconds, minutes or hours, then select **Start timer**. Select a reminder under **Up next** to see its full text and deadline or cancel it. **Completed** shows the searchable history. The web server handles deadlines while the tab is closed. On restart, it records any overdue events with their original scheduled time.
 - **Manual** records typed text immediately. Press Enter or select **Submit event**. Use Shift+Enter for a new line.
 
@@ -41,11 +42,11 @@ Sender names and @usernames come from accepted deliveries and the existing bot i
 
 Manual and Timer work without external credentials. They write local events only and cannot start an agent or send messages. To receive external events, [start the listener](#start-the-listener) separately. Both processes must see the same `PITESER_DATA_DIR`. The web app reads that setting from the environment or the root `.env`. Set `PITESER_WEB_PORT` in the shell for a different port.
 
-Search each source by text, sender name, @username, sender ID, channel ID or filename. GitHub also searches numbers such as `#42`, branches, commit SHAs, labels and environments. AWS also searches account, region, service, operation, error and resource names. Both activity timelines and their time filters use provider timestamps when available. Other feeds use receipt time for the range filter. Open a row for details. Auto-refresh reads the journal every five seconds by default and cannot check the external connection.
+Search each source by text, sender name, @username, sender ID, channel ID or filename. GitHub also searches numbers such as `#42`, branches, commit SHAs, labels and environments. AWS also searches account, region, service, operation, error and resource names. Notion searches titles, saved text, page IDs, database names and data source names. These three activity timelines and their time filters use provider timestamps when available. Other feeds use receipt time for the range filter. Open a row for details. Auto-refresh reads the journal every five seconds by default and cannot check the external connection.
 
-For a disposable journal, run `npm run demo:web` and open [the sample inbox](http://127.0.0.1:4174). It opens on **All** with synthetic Slack conversations, Telegram messages and file metadata, activity from two GitHub repositories, AWS activity, manual entries and completed timers. **Timer** also has a pending reminder you can cancel. Ctrl+C stops the demo and removes its data, including any entries you added.
+For a disposable journal, run `npm run demo:web` and open [the sample inbox](http://127.0.0.1:4174). It opens on **All** with synthetic Slack conversations, Telegram messages and file metadata, activity from two GitHub repositories, AWS activity, Notion pages and tasks, manual entries and completed timers. **Timer** also has a pending reminder you can cancel. Ctrl+C stops the demo and removes its data, including any entries you added.
 
-The journal views read Slack, Telegram Bot, GitHub and AWS history without modifying it. File downloads and reviewed sends are available in the paired Telegram Personal chat view. The [Slack mark](https://slack.com/media-kit) and fonts are served locally. Both `npm run web` and `npm run demo:web` listen on IPv4 loopback without sign-in. Keep these commands private to a trusted machine.
+The journal views read Slack, Telegram Bot, GitHub, AWS and Notion history without modifying it. File downloads and reviewed sends are available in the paired Telegram Personal chat view. The [Slack mark](https://slack.com/media-kit) and fonts are served locally. Both `npm run web` and `npm run demo:web` listen on IPv4 loopback without sign-in. Keep these commands private to a trusted machine.
 
 ### Paired HTTPS deployment
 
@@ -144,13 +145,14 @@ Choose the ingestion sources in the private `.env` file, or set up [Telegram Per
 - **Telegram Bot** uses the Bot API. Set `TELEGRAM_BOT_TOKEN` and the numeric `TELEGRAM_OWNER_ID`. Use a single long poller per token with no active webhook.
 - **GitHub** uses the [signed-in GitHub CLI](#connect-github) to read selected organizations and repositories.
 - **AWS** uses the [AWS CLI](#connect-aws) to read activity for selected profiles and regions.
+- **Notion** uses a [read-only internal connection](#connect-notion) for specific pages and databases.
 
 ```sh
 npm run doctor
 npm start
 ```
 
-For configured sources, the diagnostic checks Slack `auth.test`, Telegram `getMe`, GitHub repository discovery, AWS caller identity and wildcard region discovery. Per-stream permissions are checked during polling. It does not start receiving events or test delivery. The bot connectors open Socket Mode or poll `getUpdates` when configured. Stop the running listener with Ctrl+C or SIGTERM.
+For configured sources, the diagnostic checks Slack `auth.test`, Telegram `getMe`, GitHub repository discovery, AWS caller identity and wildcard region discovery, and Notion connection and target access. Per-stream permissions are checked during polling. It does not start receiving events or test delivery. The bot connectors open Socket Mode or poll `getUpdates` when configured. Stop the running listener with Ctrl+C or SIGTERM.
 
 The two CLI connectors run under the listener’s OS account. They launch installed commands without a shell and disable interactive prompts. If needed, set `PITESER_CLI_PATH` to a list of trusted absolute directories, such as `/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin`. They use the CLI’s existing sign-in and configuration files. Environment token overrides, access keys and Slack credentials are excluded from child processes. Only enable sources whose private activity may be read by everyone with access to this journal and its paired devices.
 
@@ -192,9 +194,27 @@ The first cycle looks back one hour and includes active sessions. Polls start 90
 
 The journal retains selected event metadata, including actor, service, resource names, errors and ECS event messages. It excludes raw CloudTrail payloads, request bodies, credentials and session output. The AWS view shows the last recorded checks, including historical targets. Clear the setting and restart to stop collection. Local history is retained.
 
+## Connect Notion
+
+1. Create an [internal connection](https://developers.notion.com/guides/connections-and-tokens/internal-connections) in the workspace you want to read. Choose **API token** and enable only **Read content**. Under **Content access**, share the pages or databases you want to follow.
+2. Set `PITESER_NOTION_TOKEN` in the listener’s private `.env`. Set one or both lists below. Use the page or database ID from its link, with or without hyphens. Omit the view ID after `?v=`. Use the original database ID for database entries.
+3. Run `npm run doctor` to verify the connection and selected objects without saving content. Start or restart the listener and open **Ingestion → Notion**. The sidebar shows the last check for each selection. A failed check leaves saved versions available.
+
+```sh
+PITESER_NOTION_TOKEN=replace-with-the-private-connection-token
+PITESER_NOTION_PAGES=1645235d93f14d5bb056ad6d04926e3f
+PITESER_NOTION_DATABASES=57b81342-6720-42bb-8b3a-1dc6c573e11f
+```
+
+**Scope and retention.** The first sync saves each listed page and the active rows of every [data source](https://developers.notion.com/reference/query-a-data-source) in each listed database, including rows outside a filtered view. To follow just one row, list its page ID alone. The connector never searches the workspace or follows nested pages, child databases, relations or synced copies. It skips comments and files. Everyone with journal access can read saved versions in **All** and **Notion**. Removing a selection or revoking access stops future collection and leaves local history intact. Clear all three settings and restart to disable the connector.
+
+**What gets saved.** Each snapshot has the page title, last edit time, editor ID, supported text blocks and simple properties such as status, tags, dates, numbers and checkboxes. Text is limited to 65,536 characters, 64 block-list requests and 16 nested levels. Shortened snapshots are marked. Piteser excludes provider payloads, file download URLs and connection credentials. Ingestion never writes to Notion or starts an agent.
+
+**Sync timing.** The next poll starts two minutes after a cycle finishes. Large databases can take time on the first sync. Each data source has a separate checkpoint with a two-minute overlap. Failed reads or writes are retried and matching versions are deduplicated. The timeline contains versions observed during polling. Edits between polls and deletions may be absent.
+
 ## Enable timed agent replies in Slack
 
-Only enable replies if the chosen agent may receive the text of owner DMs and human app mentions. By default, the listener sends the current message text without the leading bot tag and excludes files, journal history and Slack credentials. [Private owner investigations](docs/slack-tools.md) can separately grant scoped tools in owner DMs. Channel mentions stay text-only. Telegram, GitHub, AWS and local events never trigger Slack replies.
+Only enable replies if the chosen agent may receive the text of owner DMs and human app mentions. By default, the listener sends the current message text without the leading bot tag and excludes files, journal history and Slack credentials. [Private owner investigations](docs/slack-tools.md) can separately grant scoped tools in owner DMs. Channel mentions stay text-only. Telegram, GitHub, AWS, Notion and local events never trigger Slack replies.
 
 1. Add the [`chat:write` bot scope](https://docs.slack.dev/reference/scopes/chat.write/) to the existing installation alongside the two read scopes and reinstall the Slack app. The repository manifest keeps its read-only defaults.
 2. In the listener's private `.env`, set `PITESER_SLACK_REPLIES=on`, set `PITESER_SLACK_AGENT_URL` to the complete Chat Completions endpoint, and set `PITESER_SLACK_AGENT_MODEL` to a model it serves. Set `PITESER_SLACK_AGENT_API_KEY` if the endpoint needs a bearer token. Use HTTPS or an HTTP loopback URL such as `http://127.0.0.1:8080/v1/chat/completions`.
@@ -212,6 +232,7 @@ An agent error or a five-minute timeout replaces the placeholder with a short fa
 | Telegram | Owner's private bot messages including text, supported documents and photos                                        | Bot ID and update ID                                     |
 | GitHub   | Repository activity from configured organizations and repositories                                                 | Host, repository ID, kind and normalized event version   |
 | AWS      | CloudTrail management and Insights events, session status, alarm history and ECS service events                    | Account, region, kind and event ID or status fingerprint |
+| Notion   | Selected pages and database entries with their observed edits                                                      | Connection ID, page ID, edit time and text digest        |
 | Timer    | Local text when the delay expires                                                                                  | Local timer ID                                           |
 | Manual   | Text submitted in the web app                                                                                      | Local submission ID                                      |
 
@@ -266,11 +287,11 @@ Stop the old listener before switching. Remove unused credentials and retire any
 The web app uses deterministic simulation testing. Install Chromium once with `npx playwright install --only-shell chromium`. After installation, the following replays run offline.
 
 ```sh
-npm test -- messages grouping ingestion github github-organizations aws aws-profiles local-ingestion providers slack-replies pairing
+npm test -- messages grouping ingestion github github-organizations aws aws-profiles notion local-ingestion providers slack-replies pairing
 npm run simulate:web
 ```
 
-The first command replays deliveries through SQLite and the local API. It checks duplicate submissions, timer cancellation, deadlines and restart recovery. The GitHub and AWS scenarios exercise organization and region discovery, pagination, conditional requests, rate limiting, access denial, write failures and recovery using scripted CLI responses. Scripted launcher results cover setup, sign-in, timeouts and concurrent refreshes. Simulated Slack and agent responses exercise in-place replies, timing, rate limits, redelivery and cancellation. The second builds the web app and runs Chromium with a virtual page clock. Browser requests go directly to the local Hono application inside the simulation. The runner compares observations from at least two replays of each seed. Set `PITESER_SIM_CAPTURE` to a directory to save screenshots from the synthetic browser run.
+The first command replays deliveries through SQLite and the local API. It checks duplicate submissions, timer cancellation, deadlines and restart recovery. The GitHub and AWS scenarios exercise organization and region discovery, pagination, conditional requests, rate limiting, access denial, write failures and recovery using scripted CLI responses. The Notion simulation covers nested text, pagination, rate limits, failed writes and recovery with synthetic API responses. Scripted launcher results cover setup, sign-in, timeouts and concurrent refreshes. Simulated Slack and agent responses exercise in-place replies, timing, rate limits, redelivery and cancellation. The second builds the web app and runs Chromium with a virtual page clock. Browser requests go directly to the local Hono application inside the simulation. The runner compares observations from at least two replays of each seed. Set `PITESER_SIM_CAPTURE` to a directory to save screenshots from the synthetic browser run.
 
 ### Other repository checks
 

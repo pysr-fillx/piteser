@@ -9,7 +9,7 @@ export const receiptFields = `
   e.seq,e.source,e.kind,e.account_id AS accountId,e.event_id AS eventId,
   e.channel_id AS channelId,e.thread_id AS threadId,e.message_id AS messageId,
   e.sender_id AS senderId,e.sender_kind AS senderKind,e.sender_label AS senderLabel,
-  e.occurred_at AS occurredAt,e.received_at AS receivedAt,e.text,e.attachments,e.entities`
+  e.occurred_at AS occurredAt,e.received_at AS receivedAt,e.text,e.attachments,e.entities,e.details`
 const join = `FROM work_requests r JOIN events e
   ON e.source=r.source AND e.account_id=r.accountId AND e.event_id=r.eventId
   LEFT JOIN work w ON w.id=r.workId`
