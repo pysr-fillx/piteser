@@ -1,21 +1,35 @@
 import { lstatSync, readFileSync, realpathSync, renameSync, writeFileSync } from 'node:fs'
-import { resolve } from 'node:path'
+import { dirname, resolve } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
 import { runCheck, runResult } from '@piteser/core/runs'
 
 // Only the launcher chooses the paths. Even on a later attempt never follow
 // links, load an unbounded file or accept new paths from the model.
-export function editableFile(path: string) {
+export function editableFile(path: string, limit = 32_768) {
   const stat = lstatSync(path)
   if (
     !stat.isFile() ||
     stat.nlink !== 1 ||
-    stat.size > 32768 ||
+    stat.size > limit ||
     realpathSync(path) !== resolve(path)
   )
     throw new Error('Choose a regular checkout file.')
   return readFileSync(path)
+}
+
+export type Selection = {
+  path: string
+  text: string
+  create?: boolean
+  section?: { prefix: string; suffix: string }
+}
+
+export function newFile(path: string) {
+  const parent = dirname(resolve(path))
+  if (realpathSync(parent) !== parent || lstatSync(path, { throwIfNoEntry: false }))
+    throw new Error('Choose an absent file in a real directory.')
+  return { path, text: '', create: true }
 }
 
 const patch = z.strictObject({
@@ -24,21 +38,23 @@ const patch = z.strictObject({
     .array(
       z.strictObject({
         path: z.string(),
-        before: z.string().min(1),
+        before: z.string(),
         after: z.string(),
       }),
     )
     .max(24),
 })
 
-export function applyEdits(files: { path: string; text: string }[], answer: string) {
+export function applyEdits(files: Selection[], answer: string) {
   const { summary, edits } = patch.parse(JSON.parse(answer))
   const updated = new Map<string, string>()
   for (const { path, before, after } of edits) {
-    const source = updated.get(path) ?? files.find((file) => file.path === path)?.text
+    const file = files.find((f) => f.path === path)
+    const source = updated.get(path) ?? file?.text
     const start = source?.indexOf(before) ?? -1
     if (
       source === undefined ||
+      (!before && (!file?.create || source !== '' || !after)) ||
       start < 0 ||
       start !== source.lastIndexOf(before) ||
       after.includes('\0')
@@ -51,10 +67,25 @@ export function applyEdits(files: { path: string; text: string }[], answer: stri
   // Validate the entire proposal before changing the first file. A rename
   // replaces an entry within the private checkout without writing through it.
   for (const file of files) {
-    if (updated.has(file.path) && !editableFile(file.path).equals(Buffer.from(file.text)))
+    if (!updated.has(file.path)) continue
+    if (file.create) {
+      newFile(file.path)
+      continue
+    }
+    const { prefix, suffix } = file.section ?? { prefix: '', suffix: '' }
+    const next = prefix + updated.get(file.path)! + suffix
+    if (
+      Buffer.byteLength(next) > 256 * 1024 ||
+      !editableFile(file.path, 256 * 1024).equals(Buffer.from(prefix + file.text + suffix))
+    )
       throw new Error('The file changed during execution.')
+    updated.set(file.path, next)
   }
   for (const [path, text] of updated) {
+    if (files.find((f) => f.path === path)?.create) {
+      writeFileSync(path, text, { flag: 'wx', mode: 0o600 })
+      continue
+    }
     const temp = path + '.' + randomUUID()
     writeFileSync(temp, text, { flag: 'wx', mode: lstatSync(path).mode & 0o777 })
     renameSync(temp, path)
@@ -78,11 +109,7 @@ const findings = z.strictObject({
     .max(12),
 })
 
-export function verifyFiles(
-  files: { path: string; text: string }[],
-  answer: string,
-  criteria: number,
-) {
+export function verifyFiles(files: Selection[], answer: string, criteria: number) {
   const data: unknown = JSON.parse(answer)
   const issue = runCheck.safeParse(data)
   if (issue.success && issue.data.status !== 'passed') return issue.data
@@ -95,7 +122,7 @@ export function verifyFiles(
       const index = file?.text.indexOf(excerpt) ?? -1
       if (!file || index < 0 || index !== file.text.lastIndexOf(excerpt))
         throw new Error('Unverified location.')
-      const line = file.text.slice(0, index).split('\n').length
+      const line = ((file.section?.prefix ?? '') + file.text.slice(0, index)).split('\n').length
       return path + ':' + line + ' · ' + reason
     }),
   })

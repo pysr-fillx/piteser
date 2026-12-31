@@ -145,6 +145,7 @@ test('a paired Work round waits for joins, supports directed replies and silence
   assert.deepEqual(first.runs, {
     enabled: false,
     automatic: false,
+    destination: null,
     baseCommit: null,
     model: null,
     items: [],

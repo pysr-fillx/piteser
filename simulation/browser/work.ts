@@ -170,7 +170,7 @@ export default scenario(
         await page.getByText('2 open topics').click()
         await observe('work-discussion')
         await button('Runs 0').click()
-        await page.getByText(/Runs are off for this project/).waitFor()
+        await page.getByText(/Runs are off for this revision/).waitFor()
         assert.equal(await button('New run').count(), 0)
         await observe('work-runs-off')
 
@@ -212,6 +212,7 @@ export default scenario(
               runs: {
                 enabled: true,
                 automatic,
+                destination: automatic ? { repository: 'acme/shop', baseBranch: 'main' } : null,
                 baseCommit: 'a'.repeat(40),
                 model: 'gpt-6.3-astra',
                 items,
@@ -239,6 +240,7 @@ export default scenario(
               agentId: cmd.agentId,
               model: cmd.expectedModel,
               checks: null,
+              pullRequest: null,
               task: cmd.task,
               status: 'running',
               createdAt: sim.now(),
@@ -303,12 +305,22 @@ export default scenario(
         await page.getByText('Automatic · Attempt 2 of 3').waitFor()
         await page.getByText('gpt-6.3-astra · xhigh', { exact: true }).waitFor()
         assert.equal(await button('New run').count(), 0)
+        await page.getByText('Draft PR · acme/shop → main').waitFor()
         await observe('work-automatic')
         automated.status = 'succeeded'
         automated.finishedAt = sim.now()
+        automated.pullRequest = {
+          repository: 'acme/shop',
+          baseBranch: 'main',
+          branch: 'piteser/work-9-v1',
+          commit: 'b'.repeat(40),
+          number: 42,
+        }
         automated.checks.push({ status: 'passed', evidence: ['Back navigation verified.'] })
         await button('Refresh work').click()
         await page.getByText('Automatic · All criteria verified').waitFor()
+        const link = page.getByRole('link', { name: 'acme/shop #42' })
+        assert.equal(await link.getAttribute('href'), 'https://github.com/acme/shop/pull/42')
         const details = page.locator('.work-run-details')
         if (!(await details.evaluate((el) => el.hasAttribute('open'))))
           await details.locator('summary').click()

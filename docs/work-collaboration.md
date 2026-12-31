@@ -51,13 +51,35 @@ Use one paired listener per journal. Set `PITESER_WORK_RUNS_FILE` to the absolut
 
 1. Open or active Work is eligible after decisions and any enabled discussion settle. The first Luna agent in team order with a current **Join** leads one Run for that revision. Pass, Watch, pauses, failed reviews, offline rules and earlier memberships cannot start it. A Work edit invalidates an obsolete Run. A private Telegram reply invalidates the previous revision without starting a new review.
 2. The runner receives the title as its task, the objective, every acceptance criterion and up to six recent unresolved agent messages from this revision and project when discussion is enabled. Each note is limited to 500 characters. Raw receipts, the owner, Request bodies and human posts are excluded. Only use providers approved for the selected material.
-3. A separate executable checks the worktree. It must return one evidence item per criterion to mark Work **Completed**. A correctable failure returns feedback for the next attempt in the same tree. The host allows three attempts total within the Run's 15-minute limit. A blocker, an expired time budget or exhausted attempts move Work to **Waiting** with a reason. Resume with a new active revision after addressing the blocker.
+3. A separate executable checks the worktree. It must return one evidence item per criterion before Work can complete. A correctable failure returns feedback for the next attempt in the same tree. The host allows three attempts total within the Run's 15-minute limit. A blocker, an expired time budget or exhausted attempts move Work to **Waiting** with a reason. Resume with a new active revision after addressing the blocker.
 4. **Cancel run** stops further retries on that revision. Queued automatic work survives a restart if still eligible. An interrupted launch consumes an attempt and leaves its checkout intact. A remaining attempt starts in a fresh checkout. Manual approvals are never replayed.
-5. The host writes the Run result and Work transition together. The dashboard shows the latest 30 Runs with active work first. Two Runs may execute concurrently on the host. Deliverables stay in their worktrees. Completion does not push, merge, deploy, send a reply or mark Requests fulfilled.
+5. The host writes the Run result and Work transition together. The dashboard shows the latest 30 Runs with active work first. Two Runs may execute concurrently on the host. By default, files stay in the worktree. If the host configures a draft PR, the Run must also confirm delivery before completing Work. Piteser never merges, deploys, sends a reply or marks Requests fulfilled as part of this flow.
+
+### Open a draft pull request after verification
+
+Give the listener’s GitHub CLI account permission to write repository contents and pull requests on the target repository. Run the editor and verifier without GitHub credentials. On the paired host add `pullRequest` inside the project's `automation` object. This example authorizes a change to one source file and its tests.
+
+```json
+{
+  "verifier": "/srv/piteser-private/check-shop",
+  "pullRequest": {
+    "repository": "acme/shop",
+    "baseBranch": "main",
+    "paths": ["src/cart.ts", "test/cart.test.ts"],
+    "title": "Handle empty carts at checkout",
+    "body": "Covers the empty cart case in the checkout tests."
+  }
+}
+```
+
+- Use a Work ID and version mapping for a single deliverable. A project default applies to every eligible revision, including existing Work. Omit the optional title and body for reusable settings. The host generates a neutral title and a Work, revision and Run reference. Keep private details out of PR copy and files. GitHub may run project CI on the new branch.
+- The configured commit must be the current base branch tip. The host compares snapshots before and after the verifier. It only accepts changes to the listed UTF-8 files, up to 50 literal paths, 256 KiB per file and 1 MiB total. No empty changes, deleted files, symlinks, hidden paths, reports or binary files. Include any new files in both the editor selection and this list.
+- The host uses [GitHub’s Git database API](https://docs.github.com/en/rest/git/trees) to create a commit from those bytes. It records the commit before creating `piteser/work-<id>-v<version>` and [opening the draft](https://docs.github.com/en/rest/pulls/pulls). The model receives no publishing tools. The dashboard links the PR and records its branch and commit. **Completed** means a verified draft was delivered. Review, CI and merge happen separately.
+- On restart the listener checks for an existing PR and resumes the recorded commit. It never overwrites a branch or reopens a closed PR. A changed base, conflicting branch or unconfirmed publication leaves Work in **Waiting**. Inspect GitHub before retrying. Cancellation stops further steps but cannot undo writes already accepted by GitHub. Updating the destination or approved files revokes pending publication after restart.
 
 ### Bundled Astra editor and file verifier
 
-For changes verifiable from file contents, create two launchers outside the checkout. The first, `edit-shop`, selects which tracked files Astra may edit.
+For changes verifiable from file contents, create two launchers outside the checkout. The first, `edit-shop`, selects which files Astra may edit.
 
 ```sh
 #!/bin/sh
@@ -73,14 +95,14 @@ exec /opt/node/bin/node --env-file=/srv/piteser-private/review.env \
   /srv/piteser/ops/review-runner.mts --verify src/cart.json
 ```
 
-Use absolute paths to Node 24 or newer and a trusted installed copy of Piteser. Keep only `PITESER_WORK_AGENT_URL` and, if needed, `PITESER_WORK_AGENT_API_KEY_FILE` in the private settings file. Use an absolute key file path. Each launcher selects 1–12 tracked UTF-8 files of at most 32 KiB each. The complete JSON prompt must fit 40,000 bytes. Each model call has a five-minute limit and an exact model check.
+Use absolute paths to Node 24 or newer and a trusted installed copy of Piteser. Keep only `PITESER_WORK_AGENT_URL` and, if needed, `PITESER_WORK_AGENT_API_KEY_FILE` in the private settings file. Use an absolute key file path. Each launcher selects 1–12 UTF-8 files or sections of at most 32 KiB each. The complete JSON prompt must fit 40,000 bytes. Each model call has a five-minute limit and an exact model check.
 
-- `--edit` applies up to 24 exact replacements per attempt in the current checkout. The host rejects unknown paths, links and ambiguous matches. The model has no shell or tools.
+- `--edit` applies up to 24 exact replacements per attempt in the current checkout. The host rejects unknown paths, links and ambiguous matches. The model has no shell or tools. Select a tracked file by path or use `src/cart.ts:400-520` for inclusive lines in a file up to 256 KiB. Allow space for added lines in the verifier selection. Use `+test/cart.test.ts` in both launchers to create a new file in an existing directory.
 - `--verify` uses a fresh Astra call with the objective, criteria and selected checkout files. It receives no executor summary or prior feedback. The host checks that each cited excerpt is present at a unique location and records the file and line. The judgment is model-based. **Use a project verifier for runtime tests, builds or other evidence that file inspection cannot establish.**
 - For a read-only review, omit the flag. The [review runner](../ops/review-runner.mts) reads pinned Git blobs and writes `piteser-review-<runId>.md` in the checkout. Subsequent attempts append the attempt number to the name. Manual Runs only record their results.
 - To check a review as the deliverable, use `--verify-report` in the second launcher with the same source selection. A separate call compares the current attempt's report with its sources and must cite a unique passage in that report for each criterion. It cannot establish a live result without evidence.
 
-For read-only reviews, both launchers may also set `PITESER_WORK_REVIEW_EVIDENCE_FILE` to an absolute owner-only JSON file outside the checkout. Include `workId`, `workVersion`, the full `baseCommit` and a `text` field for curated observations such as timestamped CI results or selected source excerpts. The host rejects mismatched bindings before sending a prompt. Keep this file under 64 KiB and the text under 30,000 characters. Only include material approved for the provider. With this file set, the source path arguments are optional.
+Both launchers may also set `PITESER_WORK_REVIEW_EVIDENCE_FILE` to an absolute owner-only JSON file outside the checkout. Include `workId`, `workVersion`, the full `baseCommit` and a `text` field for curated observations such as timestamped CI results or selected source excerpts. The host rejects mismatched bindings before sending a prompt. Keep this file under 64 KiB and the text under 30,000 characters. Only include material approved for the provider. The evidence is read-only. Only report runs can omit the source path arguments when evidence is supplied.
 
 ### Custom runner and verifier contract
 

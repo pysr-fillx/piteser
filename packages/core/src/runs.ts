@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { repositoryName } from './github.ts'
 import { workAgentId } from './participation.ts'
 import { definition } from './work.ts'
 
@@ -55,6 +56,30 @@ export const runCommand = z.discriminatedUnion('action', [
 ])
 export type RunCommand = z.infer<typeof runCommand>
 
+export const pullTarget = z.strictObject({
+  repository: repositoryName,
+  baseBranch: z
+    .string()
+    .min(1)
+    .max(200)
+    .refine(
+      (name) =>
+        !name.startsWith('-') &&
+        !name.includes('..') &&
+        name
+          .split('/')
+          .every((s) => /^[\w-][\w.-]*$/.test(s) && !s.endsWith('.') && !s.endsWith('.lock')),
+    ),
+})
+export const runPullRequest = pullTarget.extend({
+  branch: z.string().regex(/^piteser\/work-\d+-v\d+$/),
+  commit,
+  number: id.nullable(),
+})
+export type RunPullRequest = z.infer<typeof runPullRequest>
+export const pullUrl = (pull: RunPullRequest) =>
+  'https://github.com/' + pull.repository + '/pull/' + pull.number
+
 export const workRun = z.object({
   id,
   workId: id,
@@ -74,11 +99,13 @@ export const workRun = z.object({
   summary: text(2000).nullable(),
   files: z.array(z.string().min(1).max(512)).max(50),
   checks: z.array(runCheck).max(maxRunAttempts).nullable(),
+  pullRequest: runPullRequest.nullable().default(null),
 })
 export type WorkRun = z.infer<typeof workRun>
 export const runState = z.object({
   enabled: z.boolean(),
   automatic: z.boolean(),
+  destination: pullTarget.nullable().default(null),
   baseCommit: commit.nullable(),
   model: runModel.nullable(),
   items: z.array(workRun),

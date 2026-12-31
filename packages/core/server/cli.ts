@@ -8,11 +8,12 @@ export type RunCli = (
   command: 'gh' | 'aws',
   args: string[],
   signal: AbortSignal,
+  input?: string,
 ) => Promise<CliResult>
 
-// Let the installed CLI manage its own sign-in. No shell, stdin, working
+// Let the installed CLI manage its own sign-in. No shell, inherited stdin, working
 // checkout, listener secrets, token overrides or interactive sign-in prompts.
-export const runCli: RunCli = (command, args, signal) => {
+export const runCli: RunCli = (command, args, signal, input) => {
   const { PATH, XDG_CONFIG_HOME, GH_CONFIG_DIR, AWS_CONFIG_FILE, AWS_SHARED_CREDENTIALS_FILE } =
     process.env
   // Release checks use an isolated build home. Only these CLI processes
@@ -69,6 +70,8 @@ export const runCli: RunCli = (command, args, signal) => {
         })
       },
     )
-    child.stdin?.end()
+    // Keep request bodies (including source code) out of the process list.
+    child.stdin?.on('error', () => child.kill())
+    child.stdin?.end(input)
   })
 }

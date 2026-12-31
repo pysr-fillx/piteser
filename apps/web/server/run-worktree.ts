@@ -12,6 +12,7 @@ import {
 import { rm } from 'node:fs/promises'
 import { basename, isAbsolute, join, sep } from 'node:path'
 import { finished } from 'node:stream/promises'
+import { isDeepStrictEqual } from 'node:util'
 import { pathToFileURL } from 'node:url'
 import { z } from 'zod'
 import { projectKey } from '@piteser/core/participation'
@@ -26,6 +27,12 @@ import {
   type RunCheck,
   type WorkRun,
 } from '@piteser/core/runs'
+import {
+  captureChanges,
+  PublicationError,
+  publishSettings,
+  type Changes,
+} from './run-publication.ts'
 
 const absolute = z.string().refine(isAbsolute)
 const project = z.strictObject({
@@ -34,7 +41,9 @@ const project = z.strictObject({
   repository: absolute,
   base: workRun.shape.baseCommit.unwrap(),
   runner: absolute,
-  automation: z.strictObject({ verifier: absolute }).optional(),
+  automation: z
+    .strictObject({ verifier: absolute, pullRequest: publishSettings.optional() })
+    .optional(),
 })
 export type RunProject = z.infer<typeof project>
 
@@ -77,7 +86,7 @@ export function runProjects(env: NodeJS.ProcessEnv) {
         ...entry,
         repository,
         runner,
-        automation: verifier ? { verifier } : undefined,
+        automation: verifier ? { ...entry.automation, verifier } : undefined,
       })
     }
     for (const { runner, automation } of projects.values()) {
@@ -202,6 +211,24 @@ export async function runInWorktree(
     const { id, workId, workVersion, agentId, task, baseCommit, model } = run
     const checks = run.checks?.slice() ?? null
     const verifier = target.automation?.verifier
+    const publish = target.automation?.pullRequest
+    const baseTree = publish ? (await git(cwd, 'rev-parse', target.base + '^{tree}')).trim() : ''
+    async function changedFiles() {
+      const changes = await git(
+        cwd,
+        'diff',
+        '--name-only',
+        '--no-renames',
+        '--no-ext-diff',
+        '--no-textconv',
+        '-z',
+        target.base,
+        '--',
+      )
+      const untracked = await git(cwd, 'ls-files', '--others', '--exclude-standard', '-z', '--')
+      return (changes + untracked).split('\0').filter(Boolean)
+    }
+    let changes: Changes | undefined
     if (checks && (!brief || !verifier)) throw new Error('Missing verification policy.')
     const recheck = () => {
       signal.throwIfAborted()
@@ -241,36 +268,39 @@ export async function runInWorktree(
         summary = result.summary
         if (!checks || !verifier || !brief) break
         if (!recheck()) return
+        const candidate = publish
+          ? captureChanges(cwd, publish, await changedFiles(), baseTree)
+          : undefined
         failure = 'The verifier did not provide a valid check for each completion criterion.'
         check = runCheck.parse(JSON.parse(await invoke(verifier)))
         if (check.status === 'passed' && check.evidence.length !== brief.acceptanceCriteria.length)
           throw new Error('Incomplete evidence.')
+        if (check.status === 'passed' && publish && candidate) {
+          if (
+            !isDeepStrictEqual(
+              candidate,
+              captureChanges(cwd, publish, await changedFiles(), baseTree),
+            )
+          )
+            throw new PublicationError(
+              'Files changed during verification. Verify the revised checkout again.',
+            )
+          changes = candidate
+        }
       } catch (error) {
         if (!checks || signal.aborted) throw error
-        check = { status: 'retry', feedback: failure }
+        check = {
+          status: 'retry',
+          feedback: error instanceof PublicationError ? error.message : failure,
+        }
       }
       checks.push(check)
       if (check.status === 'passed') break
       summary = check.feedback
       if (check.status === 'blocked' || checks.length >= maxRunAttempts) break
     }
-    const changes = await git(
-      cwd,
-      'diff',
-      '--name-only',
-      '--no-renames',
-      '--no-ext-diff',
-      '--no-textconv',
-      '-z',
-      target.base,
-      '--',
-    )
-    const untracked = await git(cwd, 'ls-files', '--others', '--exclude-standard', '-z', '--')
-    const files = (changes + untracked)
-      .split('\0')
-      .filter((file) => file && file.length <= 512)
-      .slice(0, 50)
-    return { summary, files, checks }
+    const files = (await changedFiles()).filter((file) => file && file.length <= 512).slice(0, 50)
+    return { summary, files, checks, changes }
   } finally {
     // Remove only unlaunched scratch directories. Once handed to a runner,
     // even a cancelled or failed tree may contain useful work for the owner.

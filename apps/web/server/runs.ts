@@ -1,4 +1,5 @@
 import type { DatabaseSync, SQLOutputValue } from 'node:sqlite'
+import { createHash } from 'node:crypto'
 import {
   agentsForProject,
   automaticDecisionModel,
@@ -9,6 +10,7 @@ import {
 import {
   defaultRunModel,
   maxRunAttempts,
+  pullUrl,
   type RunBrief,
   type RunCheck,
   runModel,
@@ -23,6 +25,7 @@ import { getWork, priorCommand, recordRunOutcome } from '../../bot/src/work.ts'
 import { transactJournal } from './local.ts'
 import { hasTable, readJournal } from './read.ts'
 import { runInWorktree, runProjectKey, runProjects, type RunProject } from './run-worktree.ts'
+import { publishChanges, PublicationError, type GitHubRequest } from './run-publication.ts'
 
 const pending = "status IN ('queued','running')"
 const interrupted = 'The host stopped. Review the worktree before approving another Run.'
@@ -51,6 +54,10 @@ function install(db: DatabaseSync) {
     db.exec('ALTER TABLE work_runs ADD COLUMN model TEXT')
   if (!db.prepare("SELECT 1 FROM pragma_table_info('work_runs') WHERE name='checks'").get())
     db.exec('ALTER TABLE work_runs ADD COLUMN checks TEXT')
+  if (!db.prepare("SELECT 1 FROM pragma_table_info('work_runs') WHERE name='pullRequest'").get()) {
+    db.exec('ALTER TABLE work_runs ADD COLUMN pullRequest TEXT')
+    db.exec('ALTER TABLE work_runs ADD COLUMN publicationPolicy TEXT')
+  }
   db.exec(`CREATE UNIQUE INDEX IF NOT EXISTS automatic_active ON work_runs(workId)
     WHERE checks IS NOT NULL AND ${pending}`)
 }
@@ -61,6 +68,7 @@ function fromRow(row: Record<string, SQLOutputValue>) {
     ...row,
     files: JSON.parse(String(row.files)),
     checks: row.checks ? JSON.parse(String(row.checks)) : null,
+    pullRequest: row.pullRequest ? JSON.parse(String(row.pullRequest)) : null,
   })
 }
 
@@ -79,7 +87,20 @@ function joined(db: DatabaseSync, item: Work, agentId: WorkAgentId, models: Deci
 type Job = { run: WorkRun; project: RunProject; decisionId: number; brief?: RunBrief }
 export type RunWorker = ReturnType<typeof runWorker>
 
-export function runWorker(directory: string, env: NodeJS.ProcessEnv, models: DecisionModels) {
+// A restart must never upgrade an old local job into a publishing one or
+// redirect a queued change when its approved files or destination change.
+function policy(project: RunProject) {
+  return project.automation?.pullRequest
+    ? createHash('sha256').update(JSON.stringify(project)).digest('hex')
+    : null
+}
+
+export function runWorker(
+  directory: string,
+  env: NodeJS.ProcessEnv,
+  models: DecisionModels,
+  github?: GitHubRequest,
+) {
   const projects = runProjects(env)
   const selected = runModel.safeParse(env.PITESER_WORK_RUN_MODEL?.trim() || defaultRunModel)
   if (!selected.success) throw new Error('Check the Work Run model ID.')
@@ -112,9 +133,13 @@ export function runWorker(directory: string, env: NodeJS.ProcessEnv, models: Dec
           .map(fromRow)
       : []
     const baseCommit = stopped ? null : (target(item)?.base ?? null)
+    const publish = baseCommit && target(item)?.automation?.pullRequest
     return {
       enabled: !!baseCommit,
       automatic: !!baseCommit && !!target(item)?.automation,
+      destination: publish
+        ? { repository: publish.repository, baseBranch: publish.baseBranch }
+        : null,
       baseCommit,
       model: baseCommit ? model : null,
       items,
@@ -129,8 +154,8 @@ export function runWorker(directory: string, env: NodeJS.ProcessEnv, models: Dec
     decisionId: number,
     checks: RunCheck[],
   ) {
-    db.prepare(`INSERT INTO work_runs(workId,workVersion,agentId,decisionId,task,baseCommit,model,status,createdAt,checks)
-      VALUES(?,?,?,?,?,?,?,'queued',?,?)`).run(
+    db.prepare(`INSERT INTO work_runs(workId,workVersion,agentId,decisionId,task,baseCommit,model,status,createdAt,checks,publicationPolicy)
+      VALUES(?,?,?,?,?,?,?,'queued',?,?,?)`).run(
       item.id,
       item.version,
       agentId,
@@ -140,6 +165,7 @@ export function runWorker(directory: string, env: NodeJS.ProcessEnv, models: Dec
       model,
       Date.now(),
       JSON.stringify(checks),
+      policy(project),
     )
   }
 
@@ -189,6 +215,10 @@ export function runWorker(directory: string, env: NodeJS.ProcessEnv, models: Dec
   // Never replay a manual approval. An interrupted automatic Run consumes
   // one attempt and keeps its old tree for inspection. Resume on a fresh tree.
   function recover(db: DatabaseSync, run: WorkRun, decisionId: number, project: RunProject) {
+    if (run.pullRequest && run.checks?.at(-1)?.status === 'passed') {
+      db.prepare("UPDATE work_runs SET status='queued' WHERE id=?").run(run.id)
+      return
+    }
     const now = Date.now()
     const feedback = 'The host stopped before verification finished.'
     db.prepare("UPDATE work_runs SET status='failed',finishedAt=?,summary=? WHERE id=?").run(
@@ -286,11 +316,17 @@ export function runWorker(directory: string, env: NodeJS.ProcessEnv, models: Dec
 
   function current(db: DatabaseSync, job: Pick<Job, 'run' | 'decisionId'>) {
     const { id, workId, workVersion, agentId } = job.run
+    const row = db
+      .prepare(`SELECT publicationPolicy FROM work_runs WHERE id=? AND ${pending}`)
+      .get(id)
+    if (!row) return
     const item = getWork(db, workId)
     const project = target(item)
     if (
       item.version === workVersion &&
-      project?.base === job.run.baseCommit &&
+      project &&
+      project.base === job.run.baseCommit &&
+      row.publicationPolicy === policy(project) &&
       job.run.model === model &&
       (!job.run.checks ||
         (project.automation &&
@@ -314,38 +350,90 @@ export function runWorker(directory: string, env: NodeJS.ProcessEnv, models: Dec
     let summary = 'Could not prepare the Git worktree.'
     let files: string[] = []
     let checks = job.run.checks
+    let pullRequest = job.run.pullRequest
+    let publishing = false
     try {
-      const result = await runInWorktree(
-        directory,
-        job.project,
-        job.run,
-        signal,
-        (worktree, progress) => {
-          checks = progress
-          summary = 'The runner failed or did not return a valid result for the approved model.'
-          return transactJournal(directory, (db) => {
-            if (!current(db, job)) return false
-            return !!db
-              .prepare("UPDATE work_runs SET worktree=?,checks=? WHERE id=? AND status='running'")
-              .run(worktree, checks ? JSON.stringify(checks) : null, id).changes
-          })
-        },
-        job.brief,
-      )
+      const result = pullRequest
+        ? { summary: job.run.summary ?? '', files: job.run.files, checks, changes: undefined }
+        : await runInWorktree(
+            directory,
+            job.project,
+            job.run,
+            signal,
+            (worktree, progress) => {
+              checks = progress
+              summary = 'The runner failed or did not return a valid result for the approved model.'
+              return transactJournal(directory, (db) => {
+                if (!current(db, job)) return false
+                return !!db
+                  .prepare(
+                    "UPDATE work_runs SET worktree=?,checks=? WHERE id=? AND status='running'",
+                  )
+                  .run(worktree, checks ? JSON.stringify(checks) : null, id).changes
+              })
+            },
+            job.brief,
+          )
       if (!result) return
       summary = result.summary
       files = result.files
       checks = result.checks
-      if (!checks || checks.at(-1)?.status === 'passed') status = 'succeeded'
-    } catch {
-      if (timeout.aborted) summary = 'The Run exceeded its 15-minute time limit.'
+      if (!checks || checks.at(-1)?.status === 'passed') {
+        const publish = job.project.automation?.pullRequest
+        if (publish) {
+          publishing = true
+          const verified = checks
+          if (verified?.at(-1)?.status !== 'passed') throw new Error('Missing verification.')
+          pullRequest = await publishChanges(
+            publish,
+            job.run,
+            result.changes,
+            signal,
+            (receipt) =>
+              transactJournal(directory, (db) => {
+                if (!current(db, job)) return false
+                // Store the verified commit before exposing a remote branch.
+                if (receipt && !pullRequest) {
+                  db.prepare(
+                    'UPDATE work_runs SET summary=?,files=?,checks=?,pullRequest=? WHERE id=?',
+                  ).run(
+                    summary,
+                    JSON.stringify(files),
+                    JSON.stringify(verified),
+                    JSON.stringify(receipt),
+                    id,
+                  )
+                  pullRequest = receipt
+                }
+                return true
+              }),
+            github,
+          )
+        }
+        status = 'succeeded'
+      }
+    } catch (error) {
+      if (publishing)
+        summary =
+          error instanceof PublicationError
+            ? error.message
+            : 'Changes verified. GitHub publication could not be confirmed. Check the agent branch and repository access.'
+      else if (timeout.aborted) summary = 'The Run exceeded its 15-minute time limit.'
     }
-    if (controller.signal.aborted) return
+    if (controller.signal.aborted && !pullRequest?.number) return
     transactJournal(directory, (db) => {
-      if (!current(db, job)) return
+      if (!current(db, job)) {
+        // A cancellation can race a successful response. Keep the receipt without completing revoked Work.
+        if (pullRequest?.number)
+          db.prepare('UPDATE work_runs SET pullRequest=? WHERE id=?').run(
+            JSON.stringify(pullRequest),
+            id,
+          )
+        return
+      }
       const now = Date.now()
       const changed = db
-        .prepare(`UPDATE work_runs SET status=?,finishedAt=?,summary=?,files=?,checks=?
+        .prepare(`UPDATE work_runs SET status=?,finishedAt=?,summary=?,files=?,checks=?,pullRequest=?
         WHERE id=? AND status='running'`)
         .run(
           status,
@@ -353,6 +441,7 @@ export function runWorker(directory: string, env: NodeJS.ProcessEnv, models: Dec
           summary,
           JSON.stringify(files),
           checks ? JSON.stringify(checks) : null,
+          pullRequest ? JSON.stringify(pullRequest) : null,
           id,
         )
       if (changed.changes && checks) {
@@ -363,7 +452,7 @@ export function runWorker(directory: string, env: NodeJS.ProcessEnv, models: Dec
           id,
           now,
           models,
-          summary,
+          pullRequest?.number ? 'Draft PR ' + pullUrl(pullRequest) + '\n' + summary : summary,
           status === 'succeeded' && last?.status === 'passed' ? last.evidence : undefined,
         )
       }

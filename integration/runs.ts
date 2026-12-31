@@ -23,6 +23,7 @@ import { messagesApi } from '../apps/web/server/app.ts'
 import { transactJournal } from '../apps/web/server/local.ts'
 import { workServices } from '../apps/web/server/listen.ts'
 import { Pairing, cookieName } from '../apps/web/server/pairing.ts'
+import { publishSettings, type GitHubRequest } from '../apps/web/server/run-publication.ts'
 import { runWorker } from '../apps/web/server/runs.ts'
 import { workDetail } from '../apps/web/work-contract.ts'
 
@@ -281,6 +282,7 @@ test('one approval creates one private detached worktree, leaves the source alon
   assert.deepEqual(persisted, {
     enabled: false,
     automatic: false,
+    destination: null,
     baseCommit: null,
     model: null,
     items: [result],
@@ -696,3 +698,231 @@ test('an interrupted automatic Run resumes with a bounded attempt in a fresh che
   assert.equal(next.checks?.length, 2)
   assert.equal((await detail()).item.state.status, 'completed')
 })
+
+const publication = {
+  repository: 'acme/shop',
+  baseBranch: 'main',
+  paths: ['cart.txt'],
+  title: 'Fix the cart',
+  body: 'Verified the rounding example.',
+}
+
+test('publication requires explicit repository files and a plain destination', () => {
+  assert.ok(publishSettings.safeParse(publication).success)
+  for (const paths of [
+    [],
+    ['../cart.txt'],
+    ['/tmp/config'],
+    ['src/.env'],
+    ['.github/workflows/test.yml'],
+    ['piteser-review-1-2.md'],
+    ['*'],
+    ['cart.txt', 'cart.txt'],
+  ])
+    assert.equal(publishSettings.safeParse({ ...publication, paths }).success, false)
+  for (const fields of [
+    { repository: 'acme/shop?field=x' },
+    { baseBranch: '../main' },
+    { branch: 'main' },
+    { force: true },
+  ])
+    assert.equal(publishSettings.safeParse({ ...publication, ...fields }).success, false)
+})
+
+function publicationFixture(t: TestContext) {
+  const f = automaticFixture(t, 'blocked')
+  const verifier = join(f.directory, 'verifier')
+  const configure = (pullRequest = publication) =>
+    writeFileSync(f.file, JSON.stringify([{ ...f.config, automation: { verifier, pullRequest } }]))
+  configure()
+  const check = (code = '') =>
+    writeFileSync(
+      verifier,
+      `#!${process.execPath}
+const fs=require('node:fs')
+const {automation}=JSON.parse(fs.readFileSync(0,'utf8'))
+${code}
+console.log(JSON.stringify({status:'passed',evidence:['Cart check passed.']}))
+`,
+    )
+  check()
+  const branch = 'piteser/work-1-v1'
+  const commit = 'c'.repeat(40)
+  const state = {
+    base: f.config.base,
+    branch: '',
+    pull: false,
+    loseResponse: false,
+    pause: false,
+  }
+  const writes: { route: string; body: unknown }[] = []
+  const ref = (name: string, sha: string) => ({
+    ref: 'refs/heads/' + name,
+    object: { type: 'commit', sha },
+  })
+  const side = (ref: string, sha: string) => ({
+    ref,
+    sha,
+    repo: { full_name: publication.repository },
+  })
+  const pr = () => ({
+    state: 'open',
+    number: 42,
+    head: side(branch, state.branch),
+    base: side('main', state.base),
+  })
+  const request: GitHubRequest = async (endpoint, body, signal) => {
+    assert.ok(!signal.aborted)
+    assert.ok(endpoint.startsWith('repos/acme/shop/'))
+    const route = endpoint.slice('repos/acme/shop'.length)
+    if (body !== undefined) writes.push({ route, body })
+    if (route === '/git/ref/heads/main') return ref('main', state.base)
+    if (route === '/git/commits/' + f.config.base)
+      return { tree: { sha: f.git('rev-parse', 'HEAD^{tree}') } }
+    if (route === '/git/trees') return { sha: 'b'.repeat(40) }
+    if (route === '/git/commits') return { sha: commit }
+    if (route === '/pulls?state=all&head=' + encodeURIComponent('acme:' + branch))
+      return state.pull ? [pr()] : []
+    if (route === '/git/matching-refs/heads/' + branch)
+      return state.branch ? [ref(branch, state.branch)] : []
+    if (route === '/git/ref/heads/' + branch) return ref(branch, state.branch)
+    if (route === '/git/refs') {
+      state.branch = commit
+      return ref(branch, commit)
+    }
+    if (route === '/pulls') {
+      state.pull = true
+      if (state.pause)
+        await new Promise((_resolve, reject) =>
+          signal.addEventListener('abort', () => reject(new Error('stopped')), { once: true }),
+        )
+      if (state.loseResponse) throw new Error('disconnected')
+      return pr()
+    }
+    throw new Error('Unexpected route')
+  }
+  function start() {
+    const worker = f.attach(runWorker(f.directory, f.env, models, request))
+    worker.refresh()
+    return worker
+  }
+  return { ...f, check, configure, state, writes, branch, commit, start }
+}
+
+test('only the verified change reaches a new draft PR and a lost response reconciles to one delivery', async (t) => {
+  const f = publicationFixture(t)
+  f.state.loseResponse = true
+  f.start()
+  assert.deepEqual((await f.detail()).runs.destination, {
+    repository: 'acme/shop',
+    baseBranch: 'main',
+  })
+  const run = await f.wait(1, 'succeeded')
+  assert.deepEqual(run.pullRequest, {
+    repository: 'acme/shop',
+    baseBranch: 'main',
+    branch: f.branch,
+    commit: f.commit,
+    number: 42,
+  })
+  const label = 'Piteser Work W-1 · revision 1 · Run 1'
+  assert.deepEqual(f.writes, [
+    {
+      route: '/git/trees',
+      body: {
+        base_tree: f.git('rev-parse', 'HEAD^{tree}'),
+        tree: [{ path: 'cart.txt', type: 'blob', mode: '100644', content: 'first edit' }],
+      },
+    },
+    {
+      route: '/git/commits',
+      body: {
+        message: publication.title + '\n\n' + label,
+        tree: 'b'.repeat(40),
+        parents: [f.config.base],
+      },
+    },
+    { route: '/git/refs', body: { ref: 'refs/heads/' + f.branch, sha: f.commit } },
+    {
+      route: '/pulls',
+      body: {
+        base: 'main',
+        head: f.branch,
+        draft: true,
+        title: publication.title,
+        body: publication.body + '\n\n' + label,
+      },
+    },
+  ])
+  const result = await f.detail()
+  assert.deepEqual(result.item.state, {
+    status: 'completed',
+    summary: 'Draft PR https://github.com/acme/shop/pull/42\nUpdated cart.',
+    evidence: 'Run #1\n1. Cart check passed.',
+  })
+  assert.equal(f.git('status', '--porcelain'), 'M cart.txt')
+})
+
+for (const mode of [
+  'moved base',
+  'foreign branch',
+  'no edits',
+  'unapproved file',
+  'verification mutation',
+  'blocked',
+] as const) {
+  test('publication pauses on ' + mode, async (t) => {
+    const f = publicationFixture(t)
+    if (mode === 'moved base') f.state.base = 'a'.repeat(40)
+    if (mode === 'foreign branch') f.state.branch = 'a'.repeat(40)
+    if (mode === 'no edits' || mode === 'unapproved file')
+      writeFileSync(
+        f.config.runner,
+        `#!${process.execPath}
+const input=JSON.parse(require('node:fs').readFileSync(0,'utf8'))
+${mode === 'unapproved file' ? "require('node:fs').writeFileSync('other.txt','private')" : ''}
+console.log(JSON.stringify({model:input.model,summary:'Done.'}))`,
+      )
+    if (mode === 'verification mutation')
+      f.check("fs.writeFileSync('cart.txt','changed during verification')")
+    if (mode === 'blocked')
+      f.check(
+        "console.log(JSON.stringify({status:'blocked',feedback:'Failed test.'}));process.exit(0)",
+      )
+    f.start()
+    const run = await f.wait(1, 'failed')
+    assert.deepEqual(
+      f.writes.map((w) => w.route),
+      mode === 'foreign branch' ? ['/git/trees', '/git/commits'] : [],
+    )
+    assert.ok(!run.pullRequest?.number)
+    assert.equal((await f.detail()).item.state.status, 'waiting')
+    if (mode === 'foreign branch') assert.equal(f.state.branch, 'a'.repeat(40))
+    if (mode === 'verification mutation') assert.match(run.summary!, /changed during verification/)
+  })
+}
+
+for (const mode of ['resume', 'new policy', 'cancel'] as const) {
+  test('publication in flight when the host receives ' + mode, async (t) => {
+    const f = publicationFixture(t)
+    f.state.pause = true
+    const worker = f.start()
+    await t.waitFor(() => assert.ok(f.state.pull), deadline)
+    const running = (await f.detail()).runs.items[0]!
+    assert.equal(running.pullRequest?.commit, f.commit)
+    assert.equal(running.pullRequest?.number, null)
+    if (mode === 'cancel') assert.equal((await f.send(cancel(1))).status, 200)
+    worker.stop()
+    if (mode === 'new policy') f.configure({ ...publication, repository: 'acme/other' })
+    f.state.pause = false
+    f.start()
+    const result = await f.wait(1, mode === 'resume' ? 'succeeded' : 'cancelled')
+    assert.equal(result.worktree, running.worktree)
+    assert.equal(result.pullRequest?.number, mode === 'resume' ? 42 : null)
+    assert.equal((await f.detail()).item.state.status, mode === 'resume' ? 'completed' : 'open')
+    assert.deepEqual(
+      f.writes.map((w) => w.route),
+      ['/git/trees', '/git/commits', '/git/refs', '/pulls'],
+    )
+  })
+}

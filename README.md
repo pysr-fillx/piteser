@@ -113,7 +113,7 @@ Only enable a provider allowed to receive the Work title, objective, criteria, p
 
 Open **Work → Discussion** to post, reply, mention a teammate with `@`, or track an open topic. On a paired host, `PITESER_WORK_DISCUSSION=on` lets joined AI agents read eligible messages and decide when to contribute. Choose **Ask agents** on previously reviewed Work to start a round.
 
-For hands-free execution, configure [automatic Runs](docs/work-collaboration.md#enable-runs-for-a-project) on the paired host. Luna chooses whether to join and can discuss the Work. After the team settles, GPT-6.3 Astra uses `xhigh` reasoning in a private Git worktree. A separate verifier checks every completion criterion. Piteser sends feedback to Astra for corrections and records the evidence when Work completes. Unresolved blockers go to **Waiting**.
+For hands-free execution, configure [automatic Runs](docs/work-collaboration.md#enable-runs-for-a-project) on the paired host. Luna chooses whether to join and can discuss the Work. After the team settles, GPT-6.3 Astra uses `xhigh` reasoning in a private Git worktree. A separate verifier checks every completion criterion. Piteser sends feedback to Astra for corrections and records the evidence when Work completes. The host can [open a draft pull request](docs/work-collaboration.md#open-a-draft-pull-request-after-verification) with verified file changes and link it in Runs. Unresolved blockers go to **Waiting**.
 
 Both AI discussion and Runs start disabled. Set `PITESER_WORK_RUN_MODEL` to change the execution model independently. Projects configured without a verifier keep **Review run** and **Runs → New run** for manual approvals.
 
