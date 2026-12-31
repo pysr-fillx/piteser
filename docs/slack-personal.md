@@ -22,7 +22,7 @@ Use **Ingestion → Slack Personal** to read messages you sent and received in o
    node --env-file="$HOME/.config/piteser/slack.env" src/main.js --doctor
    ```
 
-The doctor uses [auth.test](https://docs.slack.dev/reference/methods/auth.test/) to verify the human owner, workspace and user scopes without fetching conversations. The connection requires `channels:read`, `channels:history`, `groups:read`, `groups:history`, `im:read`, `im:history`, `mpim:read` and `mpim:history`. The manifest also requests `users:read` for names. You can remove that scope before installation to display IDs instead. Other user scopes are rejected.
+The doctor uses [auth.test](https://docs.slack.dev/reference/methods/auth.test/) to verify the human owner, workspace and user scopes without fetching conversations. The connection requires `channels:read`, `channels:history`, `groups:read`, `groups:history`, `im:read`, `im:history`, `mpim:read` and `mpim:history`. The manifest also requests `users:read` for names. You can remove that scope before installation to display IDs instead. Slack may automatically include [`identify`](https://docs.slack.dev/reference/scopes/identify/) with a user grant. Piteser accepts that implicit scope and rejects other extra permissions.
 
 ## Read messages
 
