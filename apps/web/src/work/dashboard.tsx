@@ -35,7 +35,10 @@ function Workspace() {
   const list = requestMode ? requests : work
   const page = list.data?.pages[0]
   const current = id ?? (isMobile ? undefined : page?.rows[0]?.id)
-  const workItem = useWorkItem(requestMode ? undefined : current)
+  const workItem = useWorkItem(
+    requestMode ? undefined : current,
+    section === 'discussion' || section === 'runs',
+  )
   const requestItem = useRequestItem(requestMode ? current : undefined)
   const detail = requestMode ? requestItem : workItem
   const choose = (next?: number) =>

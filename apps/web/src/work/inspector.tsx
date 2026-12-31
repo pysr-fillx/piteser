@@ -1,6 +1,9 @@
 import { useNavigate, useSearch } from '@tanstack/react-router'
 import { WorkAgents } from './agents.tsx'
+import { WorkDiscussion } from './discussion.tsx'
+import { RunForm, WorkRuns } from './runs.tsx'
 import { RequestStatusChoice } from './request-inspector.tsx'
+import type { DiscussionMessage } from '@piteser/core/discussion'
 import { useState } from 'react'
 import {
   Bot,
@@ -11,7 +14,9 @@ import {
   Link2,
   ListChecks,
   MessageSquare,
+  MessagesSquare,
   Pencil,
+  Play,
   Plus,
   Unlink,
   UserRound,
@@ -30,13 +35,16 @@ import { excerpt, labels, Priority, stamp, Status } from './parts.tsx'
 
 const tabs = [
   ['requests', 'Requests', MessageSquare],
+  ['discussion', 'Discussion', MessagesSquare],
   ['agents', 'Agents', Bot],
+  ['runs', 'Runs', Play],
   ['sources', 'Sources', Link2],
   ['history', 'History', History],
 ] as const
 type Dialog =
   | { item: Work; mode: 'edit' | 'link' | 'evidence' | 'waiting' | 'completed' | 'cancelled' }
   | { item: Work; mode: 'unlink'; linkId: number }
+  | { item: Work; mode: 'run'; from?: DiscussionMessage }
 
 export function WorkInspector({ data }: { data: WorkDetail }) {
   const { item, sources, requests, history, sample } = data
@@ -53,7 +61,9 @@ export function WorkInspector({ data }: { data: WorkDetail }) {
   }
   const totals = {
     requests: requests.length,
+    discussion: data.discussion.messages.length,
     agents: data.agents.filter((a) => a.participation?.status === 'joined').length,
+    runs: data.runs.items.length,
     sources: sources.length,
     history: history.length,
   }
@@ -169,6 +179,10 @@ export function WorkInspector({ data }: { data: WorkDetail }) {
           </button>
         ))}
       </div>
+      {tab === 'discussion' && (
+        <WorkDiscussion data={data} onReview={(from) => setDialog({ item, mode: 'run', from })} />
+      )}
+      {tab === 'runs' && <WorkRuns data={data} onCreate={() => setDialog({ item, mode: 'run' })} />}
       {tab === 'agents' && (
         <WorkAgents data={data} onEvidence={() => setDialog({ item, mode: 'evidence' })} />
       )}
@@ -277,7 +291,18 @@ export function WorkInspector({ data }: { data: WorkDetail }) {
       )}
       {source && <Detail message={source} sample={sample} onClose={() => setSource(undefined)} />}
       {dialog &&
-        (dialog.mode === 'edit' ? (
+        (dialog.mode === 'run' ? (
+          <RunForm
+            data={data}
+            version={dialog.item.version}
+            from={dialog.from}
+            onClose={close}
+            onSaved={() => {
+              close()
+              setTab('runs')
+            }}
+          />
+        ) : dialog.mode === 'edit' ? (
           <WorkForm item={dialog.item} {...props} />
         ) : dialog.mode === 'link' || dialog.mode === 'evidence' ? (
           <LinkForm

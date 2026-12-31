@@ -1,6 +1,8 @@
 import { z } from 'zod'
 import { priority, sourceRole, work, workStatus } from '@piteser/core/work'
 import { decisionEntry, participation, workAgentId } from '@piteser/core/participation'
+import { discussionState } from '@piteser/core/discussion'
+import { runState } from '@piteser/core/runs'
 import { request, requestStatus } from '@piteser/core/request'
 import { receipt, snapshot, source } from './contract.ts'
 
@@ -36,6 +38,8 @@ export const workList = z.object({
 })
 export const workDetail = z.object({
   item: work,
+  discussion: discussionState,
+  runs: runState,
   agents: z.array(
     z.object({
       id: workAgentId,

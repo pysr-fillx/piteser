@@ -9,6 +9,8 @@ import {
   type DecisionModels,
 } from '@piteser/core/participation'
 import { installParticipation, reviewWork, changeParticipation } from './participation.ts'
+import { discussionCommand, type DiscussionCommand } from '@piteser/core/discussion'
+import { installDiscussion, scheduleDiscussion, changeDiscussion } from './discussion.ts'
 import { requestCommand, type RequestCommand } from '@piteser/core/request'
 import {
   changeRequest,
@@ -57,6 +59,7 @@ function install(db: DatabaseSync) {
   `)
   installRequests(db)
   installParticipation(db)
+  installDiscussion(db)
 }
 
 export function getWork(db: DatabaseSync, id: number) {
@@ -77,6 +80,7 @@ function logWork(
   command: string,
   note: string,
   models: DecisionModels | null,
+  discuss = false,
 ) {
   const result = db
     .prepare('UPDATE work SET version=version+1,updatedAt=? WHERE id=? RETURNING version')
@@ -87,10 +91,12 @@ function logWork(
   ).run(id, Number(result.version), at, commandId, command, note)
   // Private chat activity invalidates stale reviews. It must never send
   // shared Work fields to a provider or start a new review on its own.
+  const item = getWork(db, id)
   if (models === null) {
     db.prepare(`UPDATE agent_decisions SET action='superseded',reason='A newer change replaced this review.'
       WHERE workId=? AND action='pending'`).run(id)
-  } else reviewWork(db, getWork(db, id), at, note, models)
+  } else reviewWork(db, item, at, note, models)
+  scheduleDiscussion(db, item, models, discuss)
 }
 
 function update(
@@ -160,6 +166,7 @@ function saveWork(
   at: number,
   append: AppendManual,
   models: DecisionModels | null,
+  discuss = false,
 ) {
   let id: number
   let note: string
@@ -191,7 +198,7 @@ function saveWork(
     id = cmd.id
     note = update(db, cmd, at)
   }
-  logWork(db, id, at, cmd.commandId, JSON.stringify(cmd), note, models)
+  logWork(db, id, at, cmd.commandId, JSON.stringify(cmd), note, models, discuss)
   return id
 }
 
@@ -201,6 +208,7 @@ function saveRequest(
   at: number,
   append: AppendManual,
   models: DecisionModels,
+  discuss: boolean,
 ) {
   if (cmd.action === 'create') {
     const origin = cmd.origin ?? manual(append, cmd.commandId, cmd.description)
@@ -235,27 +243,40 @@ function saveRequest(
       }),
       'R-' + cmd.id + ' · ' + note,
       models,
+      discuss,
     )
   }
   return cmd.id
 }
 
-function commit(
-  db: DatabaseSync,
-  cmd: WorkCommand | RequestCommand | ParticipationCommand,
-  apply: () => number,
-) {
+// All command families share a namespace, even in journals where some of
+// their tables have never been installed.
+export function priorCommand(db: DatabaseSync, cmd: { commandId: string }) {
+  const sources = {
+    work_history: 'workId',
+    request_history: 'requestId',
+    agent_decisions: 'workId',
+    discussion_commands: 'workId',
+    work_run_commands: 'workId',
+  }
+  const installed = db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name=?")
+  for (const [table, column] of Object.entries(sources)) {
+    if (!installed.get(table)) continue
+    const prior = db
+      .prepare(`SELECT ${column} AS id,command FROM ${table} WHERE commandId=?`)
+      .get(cmd.commandId)
+    if (!prior) continue
+    if (prior.command !== JSON.stringify(cmd))
+      throw new WorkConflict('That action ID was already used.')
+    return Number(prior.id)
+  }
+}
+
+function commit(db: DatabaseSync, cmd: { commandId: string }, apply: () => number) {
   db.exec('BEGIN IMMEDIATE')
   try {
     install(db)
-    const prior = db
-      .prepare(`SELECT workId AS id,command FROM work_history WHERE commandId=?
-      UNION ALL SELECT requestId AS id,command FROM request_history WHERE commandId=?
-      UNION ALL SELECT workId AS id,command FROM agent_decisions WHERE commandId=?`)
-      .get(cmd.commandId, cmd.commandId, cmd.commandId)
-    if (prior && prior.command !== JSON.stringify(cmd))
-      throw new WorkConflict('That action ID was already used.')
-    const id = prior ? Number(prior.id) : apply()
+    const id = priorCommand(db, cmd) ?? apply()
     db.exec('COMMIT')
     return id
   } catch (error) {
@@ -270,9 +291,10 @@ export function commitWork(
   at: number,
   append: AppendManual,
   models: DecisionModels = {},
+  discuss = false,
 ) {
   const cmd = workCommand.parse(input)
-  return commit(db, cmd, () => saveWork(db, cmd, at, append, models))
+  return commit(db, cmd, () => saveWork(db, cmd, at, append, models, discuss))
 }
 export function commitRequest(
   db: DatabaseSync,
@@ -280,9 +302,10 @@ export function commitRequest(
   at: number,
   append: AppendManual,
   models: DecisionModels = {},
+  discuss = false,
 ) {
   const cmd = requestCommand.parse(input)
-  return commit(db, cmd, () => saveRequest(db, cmd, at, append, models))
+  return commit(db, cmd, () => saveRequest(db, cmd, at, append, models, discuss))
 }
 
 export function commitParticipation(
@@ -290,10 +313,32 @@ export function commitParticipation(
   input: ParticipationCommand,
   at: number,
   models: DecisionModels,
+  discuss = false,
 ) {
   const cmd = participationCommand.parse(input)
   return commit(db, cmd, () => {
-    changeParticipation(db, getWork(db, cmd.id), cmd, at, models)
+    const item = getWork(db, cmd.id)
+    changeParticipation(db, item, cmd, at, models)
+    if (cmd.action === 'pause')
+      db.prepare('DELETE FROM discussion_turns WHERE workId=? AND decisionId=?').run(
+        cmd.id,
+        cmd.latest,
+      )
+    else scheduleDiscussion(db, item, models, discuss)
+    return cmd.id
+  })
+}
+
+export function commitDiscussion(
+  db: DatabaseSync,
+  input: DiscussionCommand,
+  at: number,
+  models: DecisionModels,
+  enabled: boolean,
+) {
+  const cmd = discussionCommand.parse(input)
+  return commit(db, cmd, () => {
+    changeDiscussion(db, getWork(db, cmd.id), cmd, at, models, enabled)
     return cmd.id
   })
 }

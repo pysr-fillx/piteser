@@ -38,7 +38,24 @@ const actions = {
   paused: 'Paused',
   ended: 'Ended',
 }
-function status(agent: Agent) {
+export function AgentIcon({ id }: { id: Agent['id'] }) {
+  const Icon = icons[id]
+  return (
+    <span className={'agent-icon ' + id}>
+      <Icon size={17} />
+    </span>
+  )
+}
+export function joinedForVersion(agent: Agent, version: number) {
+  const latest = agent.history[0]
+  return (
+    agent.participation?.status === 'joined' &&
+    latest?.action === 'join' &&
+    latest.model === agent.model &&
+    latest.workVersion === version
+  )
+}
+export function agentStatus(agent: Agent) {
   const {
     participation,
     history: [latest],
@@ -53,7 +70,7 @@ export function WorkAgents({ data, onEvidence }: { data: WorkDetail; onEvidence:
   const [selected, setSelected] = useState<Agent['id']>()
   const current = agents.find((a) => a.id === selected)
   const ended = closed(item.state.status)
-  const count = (label: string) => agents.filter((agent) => status(agent) === label).length
+  const count = (label: string) => agents.filter((agent) => agentStatus(agent) === label).length
   return (
     <section aria-label="Agent participation">
       <div className="work-progress agent-summary">
@@ -73,9 +90,8 @@ export function WorkAgents({ data, onEvidence }: { data: WorkDetail; onEvidence:
         )}
       </div>
       {agents.map((agent) => {
-        const Icon = icons[agent.id]
         const latest = agent.history[0]
-        const label = status(agent)
+        const label = agentStatus(agent)
         return (
           <button
             key={agent.id}
@@ -84,9 +100,7 @@ export function WorkAgents({ data, onEvidence }: { data: WorkDetail; onEvidence:
             aria-label={agent.name + ', ' + label}
             onClick={() => setSelected(agent.id)}
           >
-            <span className={'agent-icon ' + agent.id}>
-              <Icon size={17} />
-            </span>
+            <AgentIcon id={agent.id} />
             <span>
               <span className="agent-name">
                 {agent.name}
@@ -143,6 +157,10 @@ function AgentPanel({
   const latest = history[0]
   const changed = !agent.local && modelChanged(agent.model, latest?.model)
   const paused = participation?.status === 'paused'
+  const outdated = latest && latest.workVersion !== item.version
+  const canReview =
+    !paused &&
+    (!latest || outdated || changed || latest.action === 'failed' || latest.action === 'superseded')
   const save = useSaveParticipation(onClose)
   const change = (action: 'review' | 'pause' | 'resume') =>
     save.mutate({
@@ -171,7 +189,7 @@ function AgentPanel({
           <div>
             <dt>Participation</dt>
             <dd>
-              {status(agent)}
+              {agentStatus(agent)}
               {participation && ' since ' + stamp(participation.since)}
             </dd>
           </div>
@@ -187,17 +205,20 @@ function AgentPanel({
               {paused ? <ArrowRight size={14} /> : <Pause size={14} />}
               {paused ? 'Resume participation' : 'Pause participation'}
             </Button>
-            {(!latest ||
-              latest.action === 'failed' ||
-              latest.action === 'superseded' ||
-              changed) && (
+            {canReview && (
               <Button
                 size="small"
                 variant="solid"
                 disabled={save.isPending}
                 onClick={() => change('review')}
               >
-                {changed ? 'Review with new model' : latest ? 'Retry decision' : 'Request decision'}
+                {changed
+                  ? 'Review with new model'
+                  : outdated
+                    ? 'Review current revision'
+                    : latest
+                      ? 'Retry decision'
+                      : 'Request decision'}
               </Button>
             )}
           </div>

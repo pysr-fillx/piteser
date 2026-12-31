@@ -3,6 +3,8 @@ import { useEffect, useRef } from 'react'
 import { z } from 'zod'
 import { workCommand, type WorkCommand } from '@piteser/core/work'
 import { participationCommand, type ParticipationCommand } from '@piteser/core/participation'
+import { discussionCommand, type DiscussionCommand } from '@piteser/core/discussion'
+import { activeRun, runCommand, type RunCommand } from '@piteser/core/runs'
 import { requestCommand, type RequestCommand } from '@piteser/core/request'
 import {
   workDetail,
@@ -58,22 +60,28 @@ function useItem<T>(
   resource: string,
   schema: z.ZodType<T>,
   id: number | undefined,
-  pending?: (data: T) => boolean,
+  interval?: (data: T) => number | false,
 ) {
   return useQuery<T>({
     queryKey: ['work', resource, 'item', id],
     enabled: !!id,
-    refetchInterval: ({ state }) => (state.data && pending?.(state.data) ? 1500 : false),
+    refetchInterval: ({ state }) => (state.data && interval ? interval(state.data) : false),
     retry: false,
     gcTime: 0,
     queryFn: ({ signal }) => read('/api/' + resource + '/' + id, signal, schema),
   })
 }
-export function useWorkItem(id: number | undefined) {
+export function useWorkItem(id: number | undefined, live = false) {
   const client = useQueryClient()
-  const result = useItem('work', workDetail, id, (data) =>
-    data.agents.some((agent) => agent.history[0]?.action === 'pending'),
-  )
+  const result = useItem('work', workDetail, id, (data) => {
+    if (
+      data.agents.some((agent) => agent.history[0]?.action === 'pending') ||
+      data.discussion.pending ||
+      data.runs.items.some(activeRun)
+    )
+      return 1500
+    return live ? 15000 : false
+  })
   const joined = result.data?.agents.filter((a) => a.participation?.status === 'joined').length
   const previous = useRef<{ id: number | undefined; joined: number | undefined }>(undefined)
   useEffect(() => {
@@ -93,11 +101,9 @@ export function useRequestItem(id: number | undefined) {
 }
 
 type Action<T> = T extends { commandId: string } ? Omit<T, 'commandId'> : never
-function useSave<T extends WorkCommand | RequestCommand | ParticipationCommand>(
-  resource: string,
-  schema: z.ZodType<T>,
-  saved?: (id: number) => void,
-) {
+function useSave<
+  T extends WorkCommand | RequestCommand | ParticipationCommand | DiscussionCommand | RunCommand,
+>(resource: string, schema: z.ZodType<T>, saved?: (id: number) => void) {
   const client = useQueryClient()
   const last = useRef<{ body: string; id: string } | null>(null)
   return useMutation({
@@ -140,4 +146,10 @@ export function useSaveRequest(saved?: (id: number) => void) {
 
 export function useSaveParticipation(saved?: (id: number) => void) {
   return useSave<ParticipationCommand>('participation', participationCommand, saved)
+}
+export function useSaveDiscussion() {
+  return useSave<DiscussionCommand>('discussion', discussionCommand)
+}
+export function useSaveRun() {
+  return useSave<RunCommand>('runs', runCommand)
 }

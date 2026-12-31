@@ -3,6 +3,8 @@ import type { Hono } from 'hono'
 import { bodyLimit } from 'hono/body-limit'
 import { z } from 'zod'
 import { workCommand } from '@piteser/core/work'
+import { discussionCommand } from '@piteser/core/discussion'
+import { runCommand } from '@piteser/core/runs'
 import {
   agentsForProject,
   participationCommand,
@@ -10,6 +12,7 @@ import {
 } from '@piteser/core/participation'
 import { requestCommand } from '@piteser/core/request'
 import type { EventStore } from '../../bot/src/store.ts'
+import { readDiscussion } from '../../bot/src/discussion.ts'
 import { getWork } from '../../bot/src/work.ts'
 import {
   requestFromRow,
@@ -22,6 +25,7 @@ import type { Snapshot } from '../contract.ts'
 import { workDetail, workList, workQuery, requestQuery } from '../work-contract.ts'
 import { writeJournal } from './local.ts'
 import { hasTable, projectReceipts, readJournal } from './read.ts'
+import type { RunWorker } from './runs.ts'
 
 const joinOrigin = 'e.source=s.source AND e.account_id=s.accountId AND e.event_id=s.eventId'
 // Direct evidence/context and current request assignments are independent.
@@ -139,7 +143,8 @@ function agentDetails(
   )
 }
 
-function detail(db: DatabaseSync, id: number, sample: Snapshot['sample'], models: DecisionModels) {
+function detail(db: DatabaseSync, id: number, sample: Snapshot['sample'], reviews?: WorkReviews) {
+  const models = reviews?.models ?? {}
   const item = getWork(db, id)
   // A request may have left this item and returned. Its current assignment
   // starts one revision after its last different (or null) workId.
@@ -182,10 +187,17 @@ function detail(db: DatabaseSync, id: number, sample: Snapshot['sample'], models
     requests: assigned,
     history,
     agents: agentDetails(db, id, item.definition.project, models),
+    discussion: readDiscussion(db, item, models, reviews?.discussionEnabled ?? false),
+    runs: reviews?.runs?.detail(db, item) ?? { enabled: false, baseCommit: null, items: [] },
   })
 }
 
-export type WorkReviews = { models: DecisionModels; refresh: () => void }
+export type WorkReviews = {
+  models: DecisionModels
+  discussionEnabled?: boolean
+  runs?: RunWorker
+  refresh: () => void
+}
 
 // Registered behind the same session and origin checks as the journal.
 export function addWork(
@@ -195,6 +207,7 @@ export function addWork(
   reviews?: WorkReviews,
 ) {
   const models = reviews?.models ?? {}
+  const discuss = reviews?.discussionEnabled ?? false
   // Upgrade only journals that already have the previous Work schema.
   // Empty and ingestion-only journals stay untouched on a dashboard read.
   if (directory !== ':memory:' && readJournal(directory, legacyRequests))
@@ -228,7 +241,7 @@ export function addWork(
     const id = z.coerce.number().int().positive().safeParse(c.req.param('id'))
     if (!id.success) return c.json({ error: 'Invalid work ID.' }, 400)
     try {
-      const result = read((db) => detail(db, id.data, sample, models))
+      const result = read((db) => detail(db, id.data, sample, reviews))
       if (result) return c.json(result)
     } catch (error) {
       if (!(error instanceof MissingReference))
@@ -262,27 +275,46 @@ export function addWork(
   function save(apply: (store: EventStore) => number) {
     const id = writeJournal(directory, apply)
     reviews?.refresh()
+    reviews?.runs?.refresh()
     return { id }
   }
-  for (const path of ['/api/work', '/api/requests', '/api/participation'])
+  for (const path of [
+    '/api/work',
+    '/api/requests',
+    '/api/participation',
+    '/api/discussion',
+    '/api/runs',
+  ])
     app.post(path, bodyLimit({ maxSize: 98_304 }), async (c) => {
       if (c.req.header('content-type')?.split(';')[0] !== 'application/json')
         return c.body(null, 415)
       const body: unknown = await c.req.json().catch(() => null)
       try {
+        if (path === '/api/runs') {
+          if (!reviews?.runs) return c.json({ error: 'Runs require a paired host.' }, 403)
+          const parsed = runCommand.safeParse(body)
+          if (!parsed.success) return c.json({ error: 'Check the run and approval details.' }, 400)
+          return c.json({ id: reviews.runs.save(parsed.data) })
+        }
+        if (path === '/api/discussion') {
+          const parsed = discussionCommand.safeParse(body)
+          if (!parsed.success)
+            return c.json({ error: 'Check the message and discussion details.' }, 400)
+          return c.json(save((store) => store.saveDiscussion(parsed.data, models, discuss)))
+        }
         if (path === '/api/participation') {
           const parsed = participationCommand.safeParse(body)
           if (!parsed.success) return c.json({ error: 'Check the agent and work details.' }, 400)
-          return c.json(save((store) => store.saveParticipation(parsed.data, models)))
+          return c.json(save((store) => store.saveParticipation(parsed.data, models, discuss)))
         }
         if (path === '/api/requests') {
           const parsed = requestCommand.safeParse(body)
           if (!parsed.success) return c.json({ error: 'Check the request details.' }, 400)
-          return c.json(save((store) => store.saveRequest(parsed.data, models)))
+          return c.json(save((store) => store.saveRequest(parsed.data, models, discuss)))
         }
         const parsed = workCommand.safeParse(body)
         if (!parsed.success) return c.json({ error: 'Check the work details.' }, 400)
-        return c.json(save((store) => store.saveWork(parsed.data, models)))
+        return c.json(save((store) => store.saveWork(parsed.data, models, discuss)))
       } catch (error) {
         if (error instanceof MissingReference)
           return c.json({ error: 'The item or source is unavailable.' }, 404)
