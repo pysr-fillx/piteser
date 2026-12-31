@@ -107,7 +107,7 @@ Model selection checks the project's role override, its team model, the host's `
 
 Luna always requires the exact response model ID. Set `requireModelMatch` to `true` to enforce this for other models. The team rejects replies with a different or missing `model` field. This also applies to per-role overrides. After changing models, select **Review with new model** in an agent's details to request a new decision on the same Work revision. The earlier decision keeps its original model in history. Paused agents stay paused.
 
-Only enable a provider allowed to receive the Work title, objective, criteria, project, priority, status, counts of evidence and accepted requests, evidence types and recognized outcomes of linked GitHub workflows. Participation reviews exclude raw receipts, owner, request bodies, discussion and other agents' decisions. Each review has a 50-second deadline and no tools. Failed reviews keep previous participation and can be retried from the agent's details. AI failures never fall back to rules. Pending reviews survive a restart. A newer revision or a pause invalidates older answers.
+Only enable a provider allowed to receive the Work title, objective, criteria, project, priority, status, counts of evidence and accepted requests, evidence types and recognized outcomes of linked GitHub workflows. Participation reviews exclude raw receipts, owner, request bodies, discussion and other agents' decisions. Each review has a two-minute deadline and no tools. Failed reviews keep previous participation and can be retried from the agent's details. AI failures never fall back to rules. Pending reviews survive a restart. A newer revision or a pause invalidates older answers.
 
 ### Discussion and Runs
 

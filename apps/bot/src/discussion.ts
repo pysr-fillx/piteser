@@ -9,6 +9,7 @@ import {
 } from '@piteser/core/discussion'
 import {
   agentsForProject,
+  workAgentLeaseMs,
   projectKey,
   type DecisionContext,
   type DecisionModels,
@@ -321,7 +322,7 @@ export function claimDiscussion(
         item.id,
         JSON.stringify(team.map((a) => a.decisionId)),
       )
-      const leaseUntil = now + 60_000
+      const leaseUntil = now + workAgentLeaseMs
       const turn = db
         .prepare(`UPDATE discussion_turns SET leaseUntil=? WHERE id=(
         SELECT id FROM discussion_turns WHERE workId=? AND status='pending'

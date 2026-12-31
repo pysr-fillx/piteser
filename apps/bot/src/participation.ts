@@ -3,6 +3,7 @@ import { closed, type Work } from '@piteser/core/work'
 import {
   decision,
   agentsForProject,
+  workAgentLeaseMs,
   modelChanged,
   type ProjectAgent,
   type AgentDecision,
@@ -253,7 +254,7 @@ export function claimDecision(
       .prepare(`UPDATE agent_decisions SET leaseUntil=? WHERE id=(
       SELECT id FROM agent_decisions WHERE (agentId=? OR agentId GLOB ?) AND action='pending' AND leaseUntil<=? ORDER BY id LIMIT 1
     ) RETURNING id,agentId,model,workId,leaseUntil`)
-      .get(now + 60_000, agentId, agentId + '@*', now)
+      .get(now + workAgentLeaseMs, agentId, agentId + '@*', now)
     const job = row && {
       id: Number(row.id),
       agentId,

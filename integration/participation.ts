@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { test, type TestContext } from 'node:test'
+import { workAgentLeaseMs } from '@piteser/core/participation'
 import { EventStore } from '../apps/bot/src/store.ts'
 import { messagesApi } from '../apps/web/server/app.ts'
 import { decisionWorker } from '../apps/web/server/decisions.ts'
@@ -230,6 +231,8 @@ test('in-flight decisions cannot overwrite edits, pauses, newer leases or closed
   assert.equal(store.finishDecision(first, join), false)
   const old = store.claimDecision('qa')!
   advance(60_001)
+  assert.equal(store.claimDecision('qa'), undefined)
+  advance(workAgentLeaseMs - 60_000)
   const replacement = store.claimDecision('qa')!
   assert.equal(old.id, replacement.id)
   assert.equal(store.finishDecision(old, join), false)

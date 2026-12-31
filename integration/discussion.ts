@@ -10,7 +10,7 @@ import {
   discussionResponse,
   type DiscussionResponse,
 } from '@piteser/core/discussion'
-import type { WorkAgentId } from '@piteser/core/participation'
+import { workAgentLeaseMs, type WorkAgentId } from '@piteser/core/participation'
 import { EventStore } from '../apps/bot/src/store.ts'
 import { getWork, priorCommand } from '../apps/bot/src/work.ts'
 import { discussionDue, readDiscussion } from '../apps/bot/src/discussion.ts'
@@ -56,7 +56,7 @@ async function fixture(t: TestContext) {
     store,
     open,
     advance: () => {
-      now += 60_001
+      now += workAgentLeaseMs + 1
     },
     detail: (id = 1) => readDiscussion(db, getWork(db, id), models, true),
     decide: (agent: WorkAgentId, action: 'join' | 'watch' | 'pass' = 'join') => {
