@@ -531,6 +531,17 @@
 .message-text > * + * {
   margin-top: 0.9em;
 }
+.message-text > .message-section {
+  display: grid;
+  grid-template-columns: 1.65em minmax(0, 1fr);
+  align-items: baseline;
+  line-height: 1.55;
+  text-wrap: pretty;
+  color: var(--quiet);
+}
+.message-section strong {
+  color: var(--ink);
+}
 .full-message > .message-text {
   line-height: 1.55;
   text-wrap: pretty;
