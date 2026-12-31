@@ -80,20 +80,25 @@ export function useWorkItem(id: number | undefined, live = false) {
       data.runs.items.some(activeRun)
     )
       return 1500
-    return live ? 15000 : false
+    return live || data.runs.automatic ? 15000 : false
   })
   const joined = result.data?.agents.filter((a) => a.participation?.status === 'joined').length
-  const previous = useRef<{ id: number | undefined; joined: number | undefined }>(undefined)
+  const version = result.data?.item.version
+  const previous = useRef<{
+    id: number | undefined
+    joined: number | undefined
+    version: number | undefined
+  }>(undefined)
   useEffect(() => {
     if (
       previous.current &&
       previous.current.id === id &&
       previous.current.joined !== undefined &&
-      previous.current.joined !== joined
+      (previous.current.joined !== joined || previous.current.version !== version)
     )
       void client.invalidateQueries({ queryKey: ['work', 'work', 'list'] })
-    previous.current = { id, joined }
-  }, [id, joined, client])
+    previous.current = { id, joined, version }
+  }, [id, joined, version, client])
   return result
 }
 export function useRequestItem(id: number | undefined) {

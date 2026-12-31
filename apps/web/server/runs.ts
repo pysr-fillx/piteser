@@ -1,31 +1,42 @@
 import type { DatabaseSync, SQLOutputValue } from 'node:sqlite'
 import {
   agentsForProject,
+  automaticDecisionModel,
   projectKey,
   type DecisionModels,
   type WorkAgentId,
 } from '@piteser/core/participation'
-import { runCommand, workRun, type RunCommand, type WorkRun } from '@piteser/core/runs'
+import {
+  defaultRunModel,
+  maxRunAttempts,
+  type RunBrief,
+  type RunCheck,
+  runModel,
+  runCommand,
+  workRun,
+  type RunCommand,
+  type WorkRun,
+} from '@piteser/core/runs'
 import { closed, type Work } from '@piteser/core/work'
 import { MissingReference, WorkConflict } from '../../bot/src/requests.ts'
-import { getWork, priorCommand } from '../../bot/src/work.ts'
+import { getWork, priorCommand, recordRunOutcome } from '../../bot/src/work.ts'
 import { transactJournal } from './local.ts'
 import { hasTable, readJournal } from './read.ts'
-import { runInWorktree, runProjects, type RunProject } from './run-worktree.ts'
+import { runInWorktree, runProjectKey, runProjects, type RunProject } from './run-worktree.ts'
 
 const pending = "status IN ('queued','running')"
 const interrupted = 'The host stopped. Review the worktree before approving another Run.'
-const stale = 'Work or participation changed. Approve a new Run to continue.'
+const stale = 'The work, participation or host configuration changed.'
 
 function install(db: DatabaseSync) {
   db.exec(`
     CREATE TABLE IF NOT EXISTS work_runs (
       id INTEGER PRIMARY KEY, workId INTEGER NOT NULL, workVersion INTEGER NOT NULL,
       agentId TEXT NOT NULL, decisionId INTEGER NOT NULL REFERENCES agent_decisions(id),
-      task TEXT NOT NULL, baseCommit TEXT NOT NULL, worktree TEXT UNIQUE,
+      task TEXT NOT NULL, baseCommit TEXT NOT NULL, model TEXT NOT NULL, worktree TEXT UNIQUE,
       status TEXT NOT NULL CHECK(status IN ('queued','running','succeeded','failed','cancelled')),
       createdAt INTEGER NOT NULL, startedAt INTEGER, finishedAt INTEGER, summary TEXT,
-      files TEXT NOT NULL DEFAULT '[]' CHECK(json_valid(files)),
+      files TEXT NOT NULL DEFAULT '[]' CHECK(json_valid(files)), checks TEXT CHECK(checks IS NULL OR json_valid(checks)),
       FOREIGN KEY(workId,workVersion) REFERENCES work_history(workId,version)
     ) STRICT;
     CREATE UNIQUE INDEX IF NOT EXISTS work_run_active ON work_runs(workId,agentId) WHERE ${pending};
@@ -35,10 +46,22 @@ function install(db: DatabaseSync) {
       command TEXT NOT NULL CHECK(json_valid(command))
     ) STRICT;
   `)
+  // Historical Runs did not record a model. Leave them unattributed.
+  if (!db.prepare("SELECT 1 FROM pragma_table_info('work_runs') WHERE name='model'").get())
+    db.exec('ALTER TABLE work_runs ADD COLUMN model TEXT')
+  if (!db.prepare("SELECT 1 FROM pragma_table_info('work_runs') WHERE name='checks'").get())
+    db.exec('ALTER TABLE work_runs ADD COLUMN checks TEXT')
+  db.exec(`CREATE UNIQUE INDEX IF NOT EXISTS automatic_active ON work_runs(workId)
+    WHERE checks IS NOT NULL AND ${pending}`)
 }
 
 function fromRow(row: Record<string, SQLOutputValue>) {
-  return workRun.parse({ ...row, files: JSON.parse(String(row.files)) })
+  return workRun.parse({
+    model: null,
+    ...row,
+    files: JSON.parse(String(row.files)),
+    checks: row.checks ? JSON.parse(String(row.checks)) : null,
+  })
 }
 
 // A failed or pending review can leave an earlier membership in place. Only
@@ -53,12 +76,26 @@ function joined(db: DatabaseSync, item: Work, agentId: WorkAgentId, models: Deci
     .get(item.id, agent.key, item.version, agent.model ?? agent.decisionModel!.name)?.id
 }
 
-type Job = { run: WorkRun; project: RunProject; decisionId: number }
+type Job = { run: WorkRun; project: RunProject; decisionId: number; brief?: RunBrief }
 export type RunWorker = ReturnType<typeof runWorker>
 
 export function runWorker(directory: string, env: NodeJS.ProcessEnv, models: DecisionModels) {
   const projects = runProjects(env)
-  const target = (item: Work) => projects.get(projectKey(item.definition.project))
+  const selected = runModel.safeParse(env.PITESER_WORK_RUN_MODEL?.trim() || defaultRunModel)
+  if (!selected.success) throw new Error('Check the Work Run model ID.')
+  const model = selected.data
+  const target = (item: Work) =>
+    projects.get(runProjectKey(item.definition.project, item)) ??
+    projects.get(runProjectKey(item.definition.project))
+  const automatic = [...projects.values()].some((p) => p.automation)
+  const discuss = env.PITESER_WORK_DISCUSSION === 'on'
+  for (const project of projects.values()) {
+    if (
+      project.automation &&
+      !agentsForProject(project.project, models).some((a) => a.model === automaticDecisionModel)
+    )
+      throw new Error('Automatic Runs need a Luna agent on the project team.')
+  }
   const active = new Map<number, AbortController>()
   let timer: NodeJS.Timeout | undefined
   let ready = false
@@ -75,17 +112,112 @@ export function runWorker(directory: string, env: NodeJS.ProcessEnv, models: Dec
           .map(fromRow)
       : []
     const baseCommit = stopped ? null : (target(item)?.base ?? null)
-    return { enabled: !!baseCommit, baseCommit, items }
+    return {
+      enabled: !!baseCommit,
+      automatic: !!baseCommit && !!target(item)?.automation,
+      baseCommit,
+      model: baseCommit ? model : null,
+      items,
+    }
   }
 
-  // Never replay an approval across listener restarts. The pinned runner,
-  // project mapping or filesystem may have changed while the host was down.
+  function enqueue(
+    db: DatabaseSync,
+    item: Work,
+    project: RunProject,
+    agentId: WorkAgentId,
+    decisionId: number,
+    checks: RunCheck[],
+  ) {
+    db.prepare(`INSERT INTO work_runs(workId,workVersion,agentId,decisionId,task,baseCommit,model,status,createdAt,checks)
+      VALUES(?,?,?,?,?,?,?,'queued',?,?)`).run(
+      item.id,
+      item.version,
+      agentId,
+      decisionId,
+      item.definition.title.replaceAll('\0', ' ').trim() || 'W-' + item.id,
+      project.base,
+      model,
+      Date.now(),
+      JSON.stringify(checks),
+    )
+  }
+
+  // One checkout per outcome, with the first current volunteer in project
+  // order as lead. A cancellation is durable for the entire Work revision.
+  function discover(db: DatabaseSync) {
+    const turns = discuss && hasTable(db, 'discussion_turns')
+    const candidates = db
+      .prepare(`SELECT w.id FROM work w
+      WHERE w.state->>'status' IN ('open','active')
+      AND EXISTS(SELECT 1 FROM work_participation p WHERE p.workId=w.id AND p.status='joined')
+      AND NOT EXISTS(SELECT 1 FROM agent_decisions d WHERE d.workId=w.id AND d.action='pending')
+      ${turns ? "AND NOT EXISTS(SELECT 1 FROM discussion_turns t WHERE t.workId=w.id AND t.status='pending')" : ''}
+      AND NOT EXISTS(SELECT 1 FROM work_runs r WHERE r.workId=w.id
+        AND ((r.workVersion=w.version AND r.checks IS NOT NULL) OR r.status IN ('queued','running')))
+      ORDER BY w.updatedAt,w.id`)
+      .all()
+    for (const row of candidates) {
+      const item = getWork(db, Number(row.id))
+      const project = target(item)
+      if (!project?.automation) continue
+      for (const agent of agentsForProject(item.definition.project, models)) {
+        if (agent.model !== automaticDecisionModel) continue
+        const decisionId = joined(db, item, agent.id, models)
+        if (!decisionId) continue
+        enqueue(db, item, project, agent.id, Number(decisionId), [])
+        break
+      }
+    }
+  }
+
+  function brief(db: DatabaseSync, item: Work): RunBrief {
+    const { objective, acceptanceCriteria, project } = item.definition
+    const notes =
+      discuss && hasTable(db, 'discussion_messages')
+        ? db
+            .prepare(`SELECT agentId, text FROM discussion_messages
+      WHERE workId=? AND workVersion=? AND sharedProject=? AND agentId IS NOT NULL AND resolvedAt IS NULL
+      ORDER BY id DESC LIMIT 6`)
+            .all(item.id, item.version, projectKey(project))
+            .reverse()
+            .map((row) => (String(row.agentId) + ' · ' + String(row.text)).slice(0, 500))
+        : []
+    return { objective, acceptanceCriteria, notes }
+  }
+
+  // Never replay a manual approval. An interrupted automatic Run consumes
+  // one attempt and keeps its old tree for inspection. Resume on a fresh tree.
+  function recover(db: DatabaseSync, run: WorkRun, decisionId: number, project: RunProject) {
+    const now = Date.now()
+    const feedback = 'The host stopped before verification finished.'
+    db.prepare("UPDATE work_runs SET status='failed',finishedAt=?,summary=? WHERE id=?").run(
+      now,
+      run.checks ? feedback : interrupted,
+      run.id,
+    )
+    if (!run.checks) return
+    const item = getWork(db, run.workId)
+    const checks: RunCheck[] = [...run.checks, { status: 'retry', feedback }]
+    if (checks.length < maxRunAttempts) enqueue(db, item, project, run.agentId, decisionId, checks)
+    else recordRunOutcome(db, item, run.id, now, models, feedback)
+  }
+
   function interrupt() {
     if (readJournal(directory, (db) => hasTable(db, 'work_runs')))
       transactJournal(directory, (db) => {
+        install(db)
         db.prepare(
-          `UPDATE work_runs SET status='failed',finishedAt=?,summary=? WHERE ${pending}`,
+          `UPDATE work_runs SET status='failed',finishedAt=?,summary=? WHERE checks IS NULL AND ${pending}`,
         ).run(Date.now(), interrupted)
+        for (const row of db.prepare(`SELECT * FROM work_runs WHERE ${pending}`).all()) {
+          const run = fromRow(row)
+          const decisionId = Number(row.decisionId)
+          const project = current(db, { run, decisionId })
+          if (!project) continue
+          if (run.status === 'running') recover(db, run, decisionId, project)
+          busy = true
+        }
       })
   }
 
@@ -115,16 +247,30 @@ export function runWorker(directory: string, env: NodeJS.ProcessEnv, models: Dec
       } else {
         const project = target(item)
         if (!project) throw new WorkConflict('Runs are unavailable for this project.')
+        if (project.automation) throw new WorkConflict('This project starts Runs automatically.')
         const decisionId = joined(db, item, cmd.agentId, models)
         if (!decisionId) throw new WorkConflict('Choose an agent joined on this Work revision.')
-        if (project.base !== cmd.expectedBase || decisionId !== cmd.decisionId)
+        if (
+          project.base !== cmd.expectedBase ||
+          decisionId !== cmd.decisionId ||
+          cmd.expectedModel !== model
+        )
           throw new WorkConflict(
-            'The base commit or agent decision changed. Review the task again.',
+            'The base commit, agent decision or Run model changed. Review the task again.',
           )
         const added = db
-          .prepare(`INSERT INTO work_runs(workId,workVersion,agentId,decisionId,task,baseCommit,status,createdAt)
-          VALUES(?,?,?,?,?,?,'queued',?) ON CONFLICT DO NOTHING`)
-          .run(item.id, item.version, cmd.agentId, decisionId, cmd.task, project.base, Date.now())
+          .prepare(`INSERT INTO work_runs(workId,workVersion,agentId,decisionId,task,baseCommit,model,status,createdAt)
+          VALUES(?,?,?,?,?,?,?,'queued',?) ON CONFLICT DO NOTHING`)
+          .run(
+            item.id,
+            item.version,
+            cmd.agentId,
+            decisionId,
+            cmd.task,
+            project.base,
+            model,
+            Date.now(),
+          )
         if (!added.changes) throw new WorkConflict('This agent already has an active Run here.')
       }
       db.prepare('INSERT INTO work_run_commands(commandId,workId,command) VALUES(?,?,?)').run(
@@ -145,6 +291,13 @@ export function runWorker(directory: string, env: NodeJS.ProcessEnv, models: Dec
     if (
       item.version === workVersion &&
       project?.base === job.run.baseCommit &&
+      job.run.model === model &&
+      (!job.run.checks ||
+        (project.automation &&
+          item.state.status !== 'waiting' &&
+          agentsForProject(item.definition.project, models).some(
+            (a) => a.id === agentId && a.model === automaticDecisionModel,
+          ))) &&
       joined(db, item, agentId, models) === job.decisionId
     )
       return project
@@ -160,34 +313,60 @@ export function runWorker(directory: string, env: NodeJS.ProcessEnv, models: Dec
     let status = 'failed'
     let summary = 'Could not prepare the Git worktree.'
     let files: string[] = []
+    let checks = job.run.checks
     try {
-      const result = await runInWorktree(directory, job.project, job.run, signal, (worktree) => {
-        summary = 'The runner failed or did not return a valid result.'
-        return transactJournal(directory, (db) => {
-          if (!current(db, job)) return false
-          return !!db
-            .prepare("UPDATE work_runs SET worktree=? WHERE id=? AND status='running'")
-            .run(worktree, id).changes
-        })
-      })
+      const result = await runInWorktree(
+        directory,
+        job.project,
+        job.run,
+        signal,
+        (worktree, progress) => {
+          checks = progress
+          summary = 'The runner failed or did not return a valid result for the approved model.'
+          return transactJournal(directory, (db) => {
+            if (!current(db, job)) return false
+            return !!db
+              .prepare("UPDATE work_runs SET worktree=?,checks=? WHERE id=? AND status='running'")
+              .run(worktree, checks ? JSON.stringify(checks) : null, id).changes
+          })
+        },
+        job.brief,
+      )
       if (!result) return
       summary = result.summary
       files = result.files
-      status = 'succeeded'
+      checks = result.checks
+      if (!checks || checks.at(-1)?.status === 'passed') status = 'succeeded'
     } catch {
       if (timeout.aborted) summary = 'The Run exceeded its 15-minute time limit.'
     }
     if (controller.signal.aborted) return
     transactJournal(directory, (db) => {
-      if (current(db, job))
-        db.prepare(`UPDATE work_runs SET status=?,finishedAt=?,summary=?,files=?
-        WHERE id=? AND status='running'`).run(
+      if (!current(db, job)) return
+      const now = Date.now()
+      const changed = db
+        .prepare(`UPDATE work_runs SET status=?,finishedAt=?,summary=?,files=?,checks=?
+        WHERE id=? AND status='running'`)
+        .run(
           status,
-          Date.now(),
+          now,
           summary,
           JSON.stringify(files),
+          checks ? JSON.stringify(checks) : null,
           id,
         )
+      if (changed.changes && checks) {
+        const last = checks.at(-1)
+        recordRunOutcome(
+          db,
+          getWork(db, job.run.workId),
+          id,
+          now,
+          models,
+          summary,
+          status === 'succeeded' && last?.status === 'passed' ? last.evidence : undefined,
+        )
+      }
     })
   }
 
@@ -196,17 +375,18 @@ export function runWorker(directory: string, env: NodeJS.ProcessEnv, models: Dec
   function schedule(db: DatabaseSync) {
     const running = new Set<number>()
     const next: Job[] = []
+    let changed = false
     for (const row of db.prepare(`SELECT * FROM work_runs WHERE ${pending} ORDER BY id`).all()) {
       const run = fromRow(row)
       const decisionId = Number(row.decisionId)
       const project = current(db, { run, decisionId })
-      if (!project) continue
+      if (!project) {
+        changed = true
+        continue
+      }
       if (run.status === 'running' && !active.has(run.id)) {
-        db.prepare("UPDATE work_runs SET status='failed',finishedAt=?,summary=? WHERE id=?").run(
-          Date.now(),
-          interrupted,
-          run.id,
-        )
+        recover(db, run, decisionId, project)
+        changed = true
         continue
       }
       if (run.status === 'running') running.add(run.id)
@@ -215,19 +395,32 @@ export function runWorker(directory: string, env: NodeJS.ProcessEnv, models: Dec
           Date.now(),
           run.id,
         )
-        next.push({ run, project, decisionId })
+        next.push({
+          run,
+          project,
+          decisionId,
+          ...(run.checks && { brief: brief(db, getWork(db, run.workId)) }),
+        })
       }
     }
-    return { running, next }
+    return { running, next, changed }
   }
 
-  function refresh() {
+  function refresh(scan = true) {
     clearTimeout(timer)
     if (stopped) return
     try {
       start()
-      if (!busy) return
-      const { running, next } = transactJournal(directory, schedule)
+      const look =
+        scan && automatic && readJournal(directory, (db) => hasTable(db, 'work_participation'))
+      if (!busy && !look) return
+      const { running, next, changed } = transactJournal(directory, (db) => {
+        if (look) {
+          install(db)
+          discover(db)
+        }
+        return schedule(db)
+      })
       for (const [id, controller] of active) if (!running.has(id)) controller.abort()
       for (const job of next) {
         const controller = new AbortController()
@@ -242,11 +435,17 @@ export function runWorker(directory: string, env: NodeJS.ProcessEnv, models: Dec
           })
       }
       busy = active.size > 0
+      // A revoked or interrupted Run may have held the queue slot for a
+      // newer revision. Reconcile it even when no other job will wake us.
+      if (changed && automatic) {
+        timer = setTimeout(refresh, 0)
+        return
+      }
       if (!busy) return
     } catch {
       for (const controller of active.values()) controller.abort()
     }
-    timer = setTimeout(refresh, 1000)
+    timer = setTimeout(() => refresh(!busy), 1000)
   }
 
   function stop() {
@@ -257,7 +456,7 @@ export function runWorker(directory: string, env: NodeJS.ProcessEnv, models: Dec
       try {
         interrupt()
       } catch {
-        // The next listener will mark unfinished Runs interrupted.
+        // The next listener will recover the remaining queue.
       }
     }
   }

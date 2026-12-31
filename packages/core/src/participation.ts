@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import type { WorkDefinition, WorkStatus } from './work.ts'
 
+export const automaticDecisionModel = 'gpt-6-luna'
 const offlineAgents = ['design', 'qa', 'investigator'] as const
 export const workAgentId = z.enum([...offlineAgents, 'engineer', 'exchange', 'mobile'])
 export type WorkAgentId = z.infer<typeof workAgentId>

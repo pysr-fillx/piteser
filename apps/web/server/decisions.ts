@@ -9,6 +9,7 @@ import {
   decision,
   workAgentId,
   agentsForProject,
+  automaticDecisionModel,
   projectTeams,
   type DecisionModels,
   type WorkAgentId,
@@ -57,6 +58,7 @@ export function decisionWorker(
   directory: string,
   env: NodeJS.ProcessEnv,
   transport = globalThis.fetch,
+  onProgress?: () => void,
 ) {
   let key = env.PITESER_WORK_AGENT_API_KEY?.trim()
   const keyFile = env.PITESER_WORK_AGENT_API_KEY_FILE?.trim()
@@ -96,7 +98,7 @@ export function decisionWorker(
         createChatModel(
           {
             model,
-            requireModelMatch: agent.requireModelMatch,
+            requireModelMatch: agent.requireModelMatch || model === automaticDecisionModel,
             system,
             url: env.PITESER_WORK_AGENT_URL?.trim() ?? '',
             ...(key && { key }),
@@ -158,6 +160,7 @@ export function decisionWorker(
           if (job) await processJob(job)
           else {
             // Another worker may have claimed it or retired a stale round.
+            onProgress?.()
             timer = setTimeout(refresh, 250)
             return
           }
@@ -182,8 +185,10 @@ export function decisionWorker(
       (store) => store.claimDiscussion(models),
       async (job) => {
         const result = discussionResponse.safeParse(await ask(job, 'discuss'))
-        if (!signal.aborted)
+        if (!signal.aborted) {
           writeJournal(directory, (store) => store.finishDiscussion(job, result.data))
+          onProgress?.()
+        }
       },
     )
   }
@@ -204,6 +209,7 @@ export function decisionWorker(
         const result = decision.safeParse(await ask(job, 'decide'))
         if (signal.aborted) return
         writeJournal(directory, (store) => store.finishDecision(job, result.data))
+        onProgress?.()
         for (const thread of discussions) void thread.refresh()
       },
     )

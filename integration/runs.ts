@@ -21,6 +21,7 @@ import type { WorkRun } from '@piteser/core/runs'
 import { EventStore } from '../apps/bot/src/store.ts'
 import { messagesApi } from '../apps/web/server/app.ts'
 import { transactJournal } from '../apps/web/server/local.ts'
+import { workServices } from '../apps/web/server/listen.ts'
 import { Pairing, cookieName } from '../apps/web/server/pairing.ts'
 import { runWorker } from '../apps/web/server/runs.ts'
 import { workDetail } from '../apps/web/work-contract.ts'
@@ -45,7 +46,9 @@ const fs = require('node:fs')
 const assert = require('node:assert/strict')
 const git = (...args) => require('node:child_process').execFileSync('/usr/bin/git',args,{encoding:'utf8'}).trim()
 const input = JSON.parse(fs.readFileSync(0, 'utf8'))
-assert.deepEqual(Object.keys(input).sort(), ['agentId','baseCommit','runId','task','workId','workVersion'])
+assert.deepEqual(Object.keys(input).sort(), ['agentId','baseCommit','model','reasoningEffort','runId','task','workId','workVersion'])
+assert.equal(input.reasoningEffort,'xhigh')
+assert.equal(input.model,input.task==='configured'?'next-model':'gpt-6.3-astra')
 assert.equal(process.argv.length, 2)
 assert.equal(process.env.PITESER_WORK_RUNS_FILE, undefined)
 assert.equal(process.env.USER, undefined)
@@ -63,9 +66,13 @@ if (input.task === 'wait') {
   setInterval(() => {}, 1000)
 } else if (input.task === 'invalid') {
   process.stderr.write('private-provider-error')
-  process.stdout.write(JSON.stringify({summary:'private-output', command:'unexpected'}))
+  process.stdout.write(JSON.stringify({model:input.model,summary:'private-output', command:'unexpected'}))
+} else if (input.task === 'substitution') {
+  process.stdout.write(JSON.stringify({model:'gpt-6-luna',summary:'private-output'}))
+} else if (input.task === 'unverified') {
+  process.stdout.write(JSON.stringify({summary:'private-output'}))
 } else {
-  process.stdout.write(JSON.stringify({summary:'Reviewed by ' + input.agentId}))
+  process.stdout.write(JSON.stringify({model:input.model,summary:'Reviewed by ' + input.agentId}))
 }
 `
 
@@ -141,6 +148,7 @@ function fixture(t: TestContext) {
     agentId,
     decisionId: decisions.get(agentId)!,
     expectedBase: base,
+    expectedModel: 'gpt-6.3-astra',
   })
   const reviews = { models, runs, refresh: () => {} }
   const api = messagesApi(directory, null, undefined, undefined, pairing, undefined, reviews)
@@ -190,6 +198,8 @@ test('only a paired owner can approve a concrete task for a current joined agent
   const cmd = start('Check the cart')
   assert.ok((await detail()).runs.enabled)
   assert.equal((await detail()).runs.baseCommit, cmd.expectedBase)
+  assert.equal((await detail()).runs.model, 'gpt-6.3-astra')
+  assert.ok((await detail()).agents.every((a) => a.model === 'gpt-6-luna'))
   assert.equal((await send(cmd, { cookie: '' })).status, 401)
   assert.equal((await send(cmd, { origin: 'https://other.example.test' })).status, 403)
   const local = messagesApi(directory, null, undefined, undefined, undefined, undefined, reviews)
@@ -210,6 +220,8 @@ test('only a paired owner can approve a concrete task for a current joined agent
     { task: 'invalid\0task' },
     { task: 'a'.repeat(4001) },
     { base: 'HEAD' },
+    { model: 'gpt-6-luna' },
+    { reasoningEffort: 'low' },
     { command: 'echo' },
   ])
     assert.equal((await send({ ...cmd, ...invalid })).status, 400)
@@ -218,6 +230,7 @@ test('only a paired owner can approve a concrete task for a current joined agent
     { version: 2 },
     { decisionId: cmd.decisionId + 1 },
     { expectedBase: '0'.repeat(40) },
+    { expectedModel: 'gpt-6-luna' },
     { agentId: 'investigator' },
     { agentId: 'mobile' },
   ])
@@ -245,6 +258,7 @@ test('one approval creates one private detached worktree, leaves the source alon
   )
   const result = await wait(1, 'succeeded')
   assert.equal(result.baseCommit, config.base)
+  assert.equal(result.model, 'gpt-6.3-astra')
   assert.ok(result.startedAt && result.finishedAt)
   assert.equal(result.summary, 'Reviewed by engineer')
   assert.deepEqual(result.files, ['cart.txt', 'output.txt'])
@@ -264,7 +278,41 @@ test('one approval creates one private detached worktree, leaves the source alon
   restarted.refresh()
   const { item } = await detail()
   const persisted = transactJournal(directory, (db) => restarted.detail(db, item))
-  assert.deepEqual(persisted, { enabled: false, baseCommit: null, items: [result] })
+  assert.deepEqual(persisted, {
+    enabled: false,
+    automatic: false,
+    baseCommit: null,
+    model: null,
+    items: [result],
+  })
+})
+
+test('changing the host Run model invalidates stale approval and leaves earlier execution history intact', async (t) => {
+  const { start, runs, wait, directory, env, detail } = fixture(t)
+  const before = await detail()
+  runs.save(start('first'))
+  await wait(1, 'succeeded')
+  runs.stop()
+  const next = runWorker(directory, { ...env, PITESER_WORK_RUN_MODEL: 'next-model' }, models)
+  t.after(next.stop)
+  const read = () => transactJournal(directory, (db) => next.detail(db, before.item))
+  assert.equal(read().model, 'next-model')
+  assert.throws(() => next.save(start('configured')), /Run model changed/)
+  next.save({ ...start('configured'), expectedModel: 'next-model' })
+  assert.equal((await wait(2, 'succeeded')).model, 'next-model')
+  assert.equal(read().items[1]?.model, 'gpt-6.3-astra')
+  assert.deepEqual((await detail()).agents, before.agents)
+  // Reproduce an older journal, including a read before the first new approval.
+  transactJournal(directory, (db) =>
+    db.exec(
+      'DROP INDEX automatic_active; ALTER TABLE work_runs DROP COLUMN model; ALTER TABLE work_runs DROP COLUMN checks',
+    ),
+  )
+  assert.equal(read().items[0]?.model, null)
+  assert.equal(read().items[0]?.checks, null)
+  next.save({ ...start('configured'), expectedModel: 'next-model' })
+  assert.equal((await wait(3, 'succeeded')).model, 'next-model')
+  assert.equal(read().items[1]?.model, null)
 })
 
 test('parallel Runs are isolated, queued work is cancellable and revoked joins stop the running process', async (t) => {
@@ -330,10 +378,12 @@ test('a newer revision revokes approval before launch and stale memberships cann
 
 test('invalid runner responses leave the worktree but hide raw process output', async (t) => {
   const { start, send, wait } = fixture(t)
-  assert.equal((await send(start('invalid'))).status, 200)
-  const result = await wait(1, 'failed')
-  assert.ok(result.worktree)
-  assert.doesNotMatch(JSON.stringify(result), /private-output|private-provider-error/)
+  for (const [i, task] of ['invalid', 'substitution', 'unverified'].entries()) {
+    assert.equal((await send(start(task))).status, 200)
+    const result = await wait(i + 1, 'failed')
+    assert.ok(result.worktree)
+    assert.doesNotMatch(JSON.stringify(result), /private-output|private-provider-error/)
+  }
 })
 
 test('abrupt listener death stops the runner and never replays approval on restart', async (t) => {
@@ -370,8 +420,35 @@ test('abrupt listener death stops the runner and never replays approval on resta
   assert.equal(readdirSync(join(directory, 'runs')).length, 1)
 })
 
-test('host configuration rejects unsafe paths, ambiguous mappings and unpinned bases', (t) => {
+test('the host can pin separate commits for Work revisions in one project', async (t) => {
+  const { file, config, env, directory, store, detail } = fixture(t)
+  const work = { id: 1, version: 1 }
+  const scoped = { ...config, work, base: 'b'.repeat(40) }
+  const load = () => runWorker(directory, env, models)
+  writeFileSync(
+    file,
+    JSON.stringify([config, scoped, { ...scoped, work: { ...work, id: 2 }, base: 'a'.repeat(40) }]),
+  )
+  const worker = load()
+  const current = async () => {
+    const { item } = await detail()
+    return transactJournal(directory, (db) => worker.detail(db, item))
+  }
+  assert.equal((await current()).baseCommit, scoped.base)
+  store.saveWork({ ...target(), action: 'edit', definition }, models)
+  assert.equal((await current()).baseCommit, config.base)
+  writeFileSync(file, JSON.stringify([scoped, scoped]))
+  assert.throws(load, /private Work Runs/)
+})
+
+test('host configuration rejects invalid models, unsafe paths, ambiguous mappings and unpinned bases', (t) => {
   const { file, config, env, directory } = fixture(t)
+  for (const invalid of ['model with spaces', 'a'.repeat(121)]) {
+    assert.throws(
+      () => runWorker(directory, { ...env, PITESER_WORK_RUN_MODEL: invalid }, models),
+      /Work Run model ID/,
+    )
+  }
   const load = () => runWorker(directory, env, models)
   const link = join(directory, 'runner-link')
   symlinkSync(config.runner, link)
@@ -382,6 +459,10 @@ test('host configuration rejects unsafe paths, ambiguous mappings and unpinned b
     [{ ...config, repository: 'relative' }],
     [{ ...config, runner: link }],
     [{ ...config, runner: inside }],
+    [{ ...config, automation: { verifier: inside } }],
+    [{ ...config, automation: { verifier: link } }],
+    [{ ...config, automation: { verifier: config.runner } }],
+    [{ ...config, automation: { verifier: './verify' } }],
     [{ ...config, base: 'main' }],
     [config, { ...config, project: 'ACME/shop #1' }],
   ]) {
@@ -391,4 +472,227 @@ test('host configuration rejects unsafe paths, ambiguous mappings and unpinned b
   writeFileSync(file, JSON.stringify([config]))
   chmodSync(file, 0o644)
   assert.throws(load, /private Work Runs/)
+})
+
+// Use real disposable Git worktrees and independent host processes for the
+// execution and verification boundary. Neither process can select the other.
+function automaticFixture(
+  t: TestContext,
+  mode: 'fix' | 'blocked' | 'incomplete' | 'hang' | 'interrupt',
+) {
+  const f = fixture(t)
+  f.runs.stop()
+  const verifier = join(f.directory, 'verifier')
+  const read = `#!${process.execPath}
+const fs=require('node:fs')
+const assert=require('node:assert/strict')
+const input=JSON.parse(fs.readFileSync(0,'utf8'))
+const {attempt,feedback,objective,acceptanceCriteria,notes}=input.automation
+const mode=${JSON.stringify(mode)}
+assert.equal(input.model,'gpt-6.3-astra')
+assert.equal(input.reasoningEffort,'xhigh')
+assert.equal(input.agentId,'engineer')
+assert.equal(objective,'Improve the cart')
+assert.deepEqual(acceptanceCriteria,['Review results'])
+assert.doesNotMatch(JSON.stringify(input),/private-owner|private-request/)
+`
+  writeFileSync(
+    f.config.runner,
+    read +
+      `
+if (mode==='fix') {
+  assert.deepEqual(notes,['engineer · Check rounding.'])
+  if(attempt===2) {
+    assert.equal(feedback,'Check decimal rounding.')
+    assert.equal(fs.readFileSync('cart.txt','utf8'),'first edit')
+  }
+}
+fs.writeFileSync('cart.txt',attempt===1?'first edit':'corrected')
+console.log(JSON.stringify({model:input.model,summary:'Updated cart.'}))
+`,
+  )
+  writeFileSync(
+    verifier,
+    read +
+      `
+const result=fs.readFileSync('cart.txt','utf8')
+if(mode==='hang'|| (mode==='interrupt' && attempt===1)){
+  fs.writeFileSync('verifying','in progress')
+  setInterval(()=>{},1000)
+} else if(mode==='blocked') console.log(JSON.stringify({status:'blocked',feedback:'Missing a required dependency.'}))
+else if(mode==='incomplete') console.log(JSON.stringify({status:'passed',evidence:['One','Extra']}))
+else if(result==='first edit') console.log(JSON.stringify({status:'retry',feedback:'Check decimal rounding.'}))
+else console.log(JSON.stringify({status:'passed',evidence:['Rounding test passed.']}))
+`,
+    { mode: 0o700 },
+  )
+  writeFileSync(f.file, JSON.stringify([{ ...f.config, automation: { verifier } }]))
+  function attach(runs = runWorker(f.directory, f.env, models)) {
+    f.reviews.runs = runs
+    t.after(runs.stop)
+    return runs
+  }
+  const verifying = () =>
+    t.waitFor(async () => {
+      const run = (await f.detail()).runs.items[0]!
+      assert.ok(run?.worktree && existsSync(join(f.checkout(run), 'verifying')))
+      return run
+    }, deadline)
+  return { ...f, attach, verifying }
+}
+
+test('a Luna join and settled discussion automatically trigger one Astra Run, fix and verified Work completion', async (t) => {
+  const { directory, env, store, attach, detail, wait, git, checkout, start, send } =
+    automaticFixture(t, 'fix')
+  const discussion = Promise.withResolvers<void>()
+  const release = Promise.withResolvers<void>()
+  const service = workServices(
+    directory,
+    {
+      ...env,
+      PITESER_WORK_AGENT_MODEL: 'gpt-6-luna',
+      PITESER_WORK_AGENT_URL: 'https://models.example.test/v1/chat/completions',
+      PITESER_WORK_DISCUSSION: 'on',
+    },
+    async (_url, init) => {
+      assert.ok(typeof init?.body === 'string')
+      const body = JSON.parse(init.body)
+      assert.equal(body.model, 'gpt-6-luna')
+      assert.equal(body.reasoning_effort, undefined)
+      const context = JSON.parse(body.messages[1].content)
+      if (context.joined) {
+        discussion.resolve()
+        await release.promise
+      }
+      const answer = context.joined
+        ? { action: 'post', kind: 'proposal', text: 'Check rounding.', mentions: [], replyTo: null }
+        : {
+            action: body.messages[0].content.includes('Software engineer') ? 'join' : 'watch',
+            reason: 'Check implementation.',
+          }
+      return Response.json({
+        model: body.model,
+        choices: [
+          {
+            finish_reason: 'stop',
+            message: { role: 'assistant', content: JSON.stringify(answer) },
+          },
+        ],
+      })
+    },
+  )
+  t.after(service.stop)
+  attach(service.runs)
+  store.saveWork({ ...target(), action: 'edit', definition }, service.models, true)
+  service.start()
+  await discussion.promise
+  assert.equal((await detail()).runs.automatic, true)
+  assert.equal((await detail()).runs.items.length, 0)
+  assert.equal((await send({ ...start('bypass'), version: 2 })).status, 409)
+  release.resolve()
+  const run = await wait(1, 'succeeded')
+  assert.deepEqual(run.checks, [
+    { status: 'retry', feedback: 'Check decimal rounding.' },
+    { status: 'passed', evidence: ['Rounding test passed.'] },
+  ])
+  assert.equal(readFileSync(join(checkout(run), 'cart.txt'), 'utf8'), 'corrected')
+  assert.equal(git('status', '--porcelain'), 'M cart.txt')
+  assert.deepEqual(run.files, ['cart.txt'])
+  service.runs.refresh()
+  const result = await detail()
+  assert.equal(result.runs.items.length, 1)
+  assert.equal(result.item.version, 3)
+  assert.deepEqual(result.item.state, {
+    status: 'completed',
+    summary: 'Updated cart.',
+    evidence: 'Run #1\n1. Rounding test passed.',
+  })
+  assert.match(result.history[0]!.note, /Run #1/)
+  assert.ok(result.agents.every((a) => a.participation === null))
+  assert.equal(result.requests[0]!.status, 'accepted')
+})
+
+for (const mode of ['incomplete', 'blocked'] as const) {
+  test(
+    'automatic Runs pause on ' + mode + ' verification and never loop across a restart',
+    async (t) => {
+      const { attach, wait, detail, directory } = automaticFixture(t, mode)
+      if (mode === 'blocked') {
+        // Existing joins can come from a journal created before discussion support.
+        transactJournal(directory, (db) =>
+          db.exec(`
+          DROP TRIGGER decline_discussion;
+          DROP TABLE discussion_turns;
+          DROP TABLE discussion_messages;
+          DROP TABLE discussion_commands;
+        `),
+        )
+      }
+      const runs = attach()
+      runs.refresh()
+      const run = await wait(1, 'failed')
+      assert.equal(run.checks?.length, mode === 'blocked' ? 1 : 3)
+      assert.match(run.summary!, mode === 'blocked' ? /dependency/ : /criterion/)
+      runs.stop()
+      attach().refresh()
+      const result = await detail()
+      assert.equal(result.runs.items.length, 1)
+      assert.equal(result.item.state.status, 'waiting')
+      assert.equal(result.item.version, 2)
+      assert.equal(result.history[0]?.evidence, null)
+    },
+  )
+}
+
+test('automatic cancellation while verifying is durable even with other joined agents', async (t) => {
+  const { attach, verifying, send, detail } = automaticFixture(t, 'hang')
+  const runs = attach()
+  runs.refresh()
+  await verifying()
+  assert.equal((await send(cancel(1))).status, 200)
+  runs.stop()
+  attach().refresh()
+  const result = await detail()
+  assert.equal(result.runs.items.length, 1)
+  assert.equal(result.runs.items[0]?.status, 'cancelled')
+  assert.equal(result.item.state.status, 'open')
+})
+
+test('newer Work invalidates an automatic check, and a watch or pass never starts its replacement', async (t) => {
+  const { attach, verifying, store, detail, wait } = automaticFixture(t, 'hang')
+  const runs = attach()
+  runs.refresh()
+  await verifying()
+  store.saveWork(
+    { ...target(), action: 'edit', definition: { ...definition, title: 'Different scope' } },
+    models,
+  )
+  for (const role of ['engineer', 'design', 'qa', 'investigator'] as const) {
+    const job = store.claimDecision(role)!
+    store.finishDecision(job, {
+      action: role === 'qa' ? 'watch' : 'pass',
+      reason: 'Outside my scope.',
+    })
+  }
+  runs.refresh()
+  await wait(1, 'cancelled')
+  runs.stop()
+  attach().refresh()
+  const result = await detail()
+  assert.equal(result.item.version, 2)
+  assert.equal(result.item.state.status, 'open')
+  assert.equal(result.runs.items.length, 1)
+})
+
+test('an interrupted automatic Run resumes with a bounded attempt in a fresh checkout', async (t) => {
+  const { attach, verifying, wait, detail } = automaticFixture(t, 'interrupt')
+  const runs = attach()
+  runs.refresh()
+  const first = await verifying()
+  runs.stop()
+  attach().refresh()
+  const next = await wait(2, 'succeeded')
+  assert.notEqual(first.worktree, next.worktree)
+  assert.equal(next.checks?.length, 2)
+  assert.equal((await detail()).item.state.status, 'completed')
 })

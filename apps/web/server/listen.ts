@@ -10,9 +10,9 @@ import { Pairing, pairingSettings } from './pairing.ts'
 
 // Construction validates the private host settings during --doctor. Workers
 // only start once the paired listener has successfully bound its port.
-function workServices(directory: string) {
-  const reviews = decisionWorker(directory, process.env)
-  const runs = runWorker(directory, process.env, reviews.models)
+export function workServices(directory: string, env = process.env, transport = globalThis.fetch) {
+  const reviews = decisionWorker(directory, env, transport, () => runs.refresh())
+  const runs = runWorker(directory, env, reviews.models)
   return {
     ...reviews,
     runs,

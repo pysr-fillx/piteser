@@ -2,7 +2,15 @@ import { randomUUID } from 'node:crypto'
 import type { Append } from '@piteser/core'
 import type { WorkSignal, WorkResult } from '@piteser/telegram/personal'
 import type { DatabaseSync } from 'node:sqlite'
-import { canTransition, closed, work, workCommand, type WorkCommand } from '@piteser/core/work'
+import {
+  canTransition,
+  closed,
+  work,
+  workCommand,
+  workState,
+  type Work,
+  type WorkCommand,
+} from '@piteser/core/work'
 import {
   participationCommand,
   type ParticipationCommand,
@@ -89,8 +97,8 @@ function logWork(
   db.prepare(
     'INSERT INTO work_history(workId,version,at,commandId,command,note) VALUES(?,?,?,?,?,?)',
   ).run(id, Number(result.version), at, commandId, command, note)
-  // Private chat activity invalidates stale reviews. It must never send
-  // shared Work fields to a provider or start a new review on its own.
+  // A private chat update or a blocked Run invalidates stale reviews
+  // without sending Work to the provider again.
   const item = getWork(db, id)
   if (models === null) {
     db.prepare(`UPDATE agent_decisions SET action='superseded',reason='A newer change replaced this review.'
@@ -152,6 +160,47 @@ function update(
       return 'Request R-' + cmd.requestId + ' marked ' + cmd.status
     }
   }
+}
+
+// Called inside the same write transaction as the final Run result. Use
+// ordinary Work transitions so history, membership and revision checks agree.
+export function recordRunOutcome(
+  db: DatabaseSync,
+  item: Work,
+  runId: number,
+  at: number,
+  models: DecisionModels,
+  summary: string,
+  evidence?: string[],
+) {
+  // A join may predate discussions. A startup Run can be the first write
+  // to that journal since it was upgraded.
+  install(db)
+  const state = evidence
+    ? {
+        status: 'completed',
+        summary,
+        evidence:
+          'Run #' + runId + '\n' + evidence.map((proof, i) => i + 1 + '. ' + proof).join('\n'),
+      }
+    : { status: 'waiting', reason: 'Run #' + runId + ' · ' + summary.slice(0, 950) }
+  const cmd = {
+    commandId: randomUUID(),
+    action: 'transition' as const,
+    id: item.id,
+    version: item.version,
+    state: workState.parse(state),
+  }
+  const note = update(db, cmd, at)
+  logWork(
+    db,
+    item.id,
+    at,
+    cmd.commandId,
+    JSON.stringify(cmd),
+    note + ' by Run #' + runId,
+    evidence ? models : null,
+  )
 }
 
 type AppendManual = (id: string, text: string) => 'stored' | 'duplicate'

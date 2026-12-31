@@ -15,16 +15,35 @@ import { finished } from 'node:stream/promises'
 import { pathToFileURL } from 'node:url'
 import { z } from 'zod'
 import { projectKey } from '@piteser/core/participation'
-import { workRun, type WorkRun } from '@piteser/core/runs'
+import {
+  maxRunAttempts,
+  runCheck,
+  runInput,
+  runReasoningEffort,
+  runResult,
+  workRun,
+  type RunBrief,
+  type RunCheck,
+  type WorkRun,
+} from '@piteser/core/runs'
 
 const absolute = z.string().refine(isAbsolute)
 const project = z.strictObject({
   project: z.string().trim().min(1).max(80),
+  work: z.strictObject({ id: z.int().positive(), version: z.int().positive() }).optional(),
   repository: absolute,
   base: workRun.shape.baseCommit.unwrap(),
   runner: absolute,
+  automation: z.strictObject({ verifier: absolute }).optional(),
 })
 export type RunProject = z.infer<typeof project>
+
+// The host can bind an individual review to its PR head. Never parse a ref,
+// path or commit out of the Work description.
+export function runProjectKey(name?: string, work?: RunProject['work']) {
+  const key = projectKey(name)
+  return key && JSON.stringify([key, work?.id, work?.version])
+}
 
 function trusted(path: string, kind: 'directory' | 'private' | 'executable') {
   if (!isAbsolute(path)) throw new Error('Use absolute paths.')
@@ -47,16 +66,27 @@ export function runProjects(env: NodeJS.ProcessEnv) {
   try {
     const config = trusted(file, 'private')
     for (const entry of z.array(project).parse(JSON.parse(readFileSync(config, 'utf8')))) {
-      const key = projectKey(entry.project)
+      const key = runProjectKey(entry.project, entry.work)
       const repository = trusted(entry.repository, 'directory')
       const runner = trusted(entry.runner, 'executable')
+      const verifier = entry.automation && trusted(entry.automation.verifier, 'executable')
       trusted(join(repository, '.git'), 'directory')
-      if (!key || projects.has(key) || config.startsWith(repository + sep)) throw new Error()
-      projects.set(key, { ...entry, repository, runner })
+      if (!key || projects.has(key) || config.startsWith(repository + sep) || verifier === runner)
+        throw new Error()
+      projects.set(key, {
+        ...entry,
+        repository,
+        runner,
+        automation: verifier ? { verifier } : undefined,
+      })
     }
-    for (const { runner } of projects.values()) {
+    for (const { runner, automation } of projects.values()) {
       for (const { repository } of projects.values())
-        if (runner.startsWith(repository + sep)) throw new Error()
+        if (
+          runner.startsWith(repository + sep) ||
+          automation?.verifier.startsWith(repository + sep)
+        )
+          throw new Error()
     }
     return projects
   } catch {
@@ -106,14 +136,13 @@ async function execute(
   }
 }
 
-const result = z.strictObject({ summary: workRun.shape.summary.unwrap() })
-
 export async function runInWorktree(
   directory: string,
   target: RunProject,
   run: WorkRun,
   signal: AbortSignal,
-  authorize: (worktree: string) => boolean,
+  authorize: (worktree: string, checks: RunCheck[] | null) => boolean,
+  brief?: RunBrief,
 ) {
   const root = join(realpathSync(directory), 'runs')
   if (
@@ -170,13 +199,61 @@ export async function runInWorktree(
     if ((await git(cwd, 'rev-parse', 'HEAD')).trim() !== target.base)
       throw new Error('Incorrect base.')
 
-    signal.throwIfAborted()
-    if (!authorize(basename(working) + '/checkout')) return
-    retained = true
-    const { id, workId, workVersion, agentId, task, baseCommit } = run
-    const input = JSON.stringify({ runId: id, workId, workVersion, agentId, task, baseCommit })
-    const stdout = await execute(trusted(target.runner, 'executable'), [], cwd, env, signal, input)
-    const { summary } = result.parse(JSON.parse(stdout))
+    const { id, workId, workVersion, agentId, task, baseCommit, model } = run
+    const checks = run.checks?.slice() ?? null
+    const verifier = target.automation?.verifier
+    if (checks && (!brief || !verifier)) throw new Error('Missing verification policy.')
+    const recheck = () => {
+      signal.throwIfAborted()
+      return authorize(basename(working) + '/checkout', checks)
+    }
+    let summary = ''
+    // Corrections use the same checkout and the same overall time budget.
+    // The runner is never allowed to provide its own verification result.
+    for (;;) {
+      if (!recheck()) return
+      retained = true
+      const previous = checks?.at(-1)
+      const input = runInput.parse({
+        runId: id,
+        workId,
+        workVersion,
+        agentId,
+        task,
+        baseCommit,
+        model,
+        reasoningEffort: runReasoningEffort,
+        ...(checks && {
+          automation: {
+            ...brief,
+            attempt: checks.length + 1,
+            feedback: previous?.status === 'retry' ? previous.feedback : null,
+          },
+        }),
+      })
+      const invoke = (file: string) =>
+        execute(trusted(file, 'executable'), [], cwd, env, signal, JSON.stringify(input))
+      let check: RunCheck
+      let failure = 'The runner did not return a valid result for the selected model.'
+      try {
+        const result = runResult.parse(JSON.parse(await invoke(target.runner)))
+        if (result.model !== input.model) throw new Error('Unexpected Run model.')
+        summary = result.summary
+        if (!checks || !verifier || !brief) break
+        if (!recheck()) return
+        failure = 'The verifier did not provide a valid check for each completion criterion.'
+        check = runCheck.parse(JSON.parse(await invoke(verifier)))
+        if (check.status === 'passed' && check.evidence.length !== brief.acceptanceCriteria.length)
+          throw new Error('Incomplete evidence.')
+      } catch (error) {
+        if (!checks || signal.aborted) throw error
+        check = { status: 'retry', feedback: failure }
+      }
+      checks.push(check)
+      if (check.status === 'passed') break
+      summary = check.feedback
+      if (check.status === 'blocked' || checks.length >= maxRunAttempts) break
+    }
     const changes = await git(
       cwd,
       'diff',
@@ -193,7 +270,7 @@ export async function runInWorktree(
       .split('\0')
       .filter((file) => file && file.length <= 512)
       .slice(0, 50)
-    return { summary, files }
+    return { summary, files, checks }
   } finally {
     // Remove only unlaunched scratch directories. Once handed to a runner,
     // even a cancelled or failed tree may contain useful work for the owner.

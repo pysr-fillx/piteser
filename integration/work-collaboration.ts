@@ -75,6 +75,7 @@ async function fixture(t: TestContext, speak: (turn: Turn) => unknown, enabled =
       assert.ok(typeof options?.body === 'string')
       const body = JSON.parse(options.body)
       assert.equal(body.tools, undefined)
+      assert.equal(body.reasoning_effort, undefined)
       assert.doesNotMatch(options.body, /Private owner|Private request|eventId|senderId/)
       const context = JSON.parse(body.messages[1].content)
       const turn = { model: body.model, ...context }
@@ -141,7 +142,13 @@ test('a paired Work round waits for joins, supports directed replies and silence
     ],
   )
   assert.equal(first.item.version, 1)
-  assert.deepEqual(first.runs, { enabled: false, baseCommit: null, items: [] })
+  assert.deepEqual(first.runs, {
+    enabled: false,
+    automatic: false,
+    baseCommit: null,
+    model: null,
+    items: [],
+  })
   assert.equal((await send('work', cmd)).status, 200)
   await worker.refresh()
   assert.equal(turns.length, 3)

@@ -6,6 +6,7 @@ type ChatSettings = Readonly<{
   key?: string
   system?: string
   requireModelMatch?: boolean
+  reasoningEffort?: 'xhigh'
 }>
 
 const instructions = [
@@ -61,7 +62,7 @@ async function completion(response: Response, expectedModel?: string) {
 }
 
 export function createChatModel(
-  { url, model, key, system = instructions, requireModelMatch }: ChatSettings,
+  { url, model, key, system = instructions, requireModelMatch, reasoningEffort }: ChatSettings,
   fetchImpl: typeof fetch = globalThis.fetch,
 ): AgentModel {
   const endpoint = URL.parse(url)
@@ -100,6 +101,7 @@ export function createChatModel(
       model,
       messages,
       stream: false,
+      ...(reasoningEffort && { reasoning_effort: reasoningEffort }),
       ...(tools.length && {
         tools: tools.map(({ name, description, parameters }) => ({
           type: 'function',

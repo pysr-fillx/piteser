@@ -1,8 +1,19 @@
 import { useState } from 'react'
 import { FolderGit2, GitBranch, Play, Square } from 'lucide-react'
 import type { DiscussionMessage } from '@piteser/core/discussion'
-import { workAgentId, workAgents, type WorkAgentId } from '@piteser/core/participation'
-import { activeRun, runTaskLimit, type WorkRun } from '@piteser/core/runs'
+import {
+  automaticDecisionModel,
+  workAgentId,
+  workAgents,
+  type WorkAgentId,
+} from '@piteser/core/participation'
+import {
+  activeRun,
+  maxRunAttempts,
+  runReasoningEffort,
+  runTaskLimit,
+  type WorkRun,
+} from '@piteser/core/runs'
 import { closed } from '@piteser/core/work'
 import type { WorkDetail } from '../../work-contract.ts'
 import { Button } from '../components/ui/button.tsx'
@@ -12,7 +23,7 @@ import { useSaveRun } from './data.ts'
 import { stamp } from './parts.tsx'
 
 export function availableAgents({ item, agents, runs }: WorkDetail) {
-  if (!runs.enabled || closed(item.state.status)) return []
+  if (!runs.enabled || runs.automatic || closed(item.state.status)) return []
   return agents.filter(
     (agent) =>
       joinedForVersion(agent, item.version) &&
@@ -36,6 +47,7 @@ export function RunForm({
   const { item } = data
   const [agents] = useState(() => availableAgents(data))
   const [expectedBase] = useState(data.runs.baseCommit)
+  const [expectedModel] = useState(data.runs.model)
   const [agentId, setAgentId] = useState<WorkAgentId | ''>(() => {
     const preferred = from?.agentId ?? from?.mentions[0]
     return agents.find((a) => a.id === preferred)?.id ?? (agents.length === 1 ? agents[0]!.id : '')
@@ -48,6 +60,8 @@ export function RunForm({
     item.version !== version ||
     !expectedBase ||
     data.runs.baseCommit !== expectedBase ||
+    !expectedModel ||
+    data.runs.model !== expectedModel ||
     (agent &&
       !availableAgents(data).some((a) => a.id === agent.id && a.history[0]?.id === decisionId))
   return (
@@ -76,6 +90,12 @@ export function RunForm({
             ))}
           </select>
         </label>
+        <div className="work-byline">
+          {agent && <div>Decision model · {agent.model}</div>}
+          <div>
+            Run model · {expectedModel} · {runReasoningEffort} reasoning
+          </div>
+        </div>
         <label>
           Run task
           <textarea
@@ -98,7 +118,7 @@ export function RunForm({
           local for your review. Nothing is pushed or merged automatically.
         </p>
         {stale && (
-          <p role="alert">The work, agent or base commit changed. Close and review again.</p>
+          <p role="alert">The work, agent, model or base commit changed. Close and review again.</p>
         )}
         {save.error && <p role="alert">{save.error.message}</p>}
         <div className="work-actions">
@@ -109,7 +129,7 @@ export function RunForm({
             variant="solid"
             disabled={stale || !decisionId || !task.trim() || save.isPending}
             onClick={() => {
-              if (agent && decisionId && expectedBase && !stale)
+              if (agent && decisionId && expectedBase && expectedModel && !stale)
                 save.mutate(
                   {
                     action: 'start',
@@ -118,6 +138,7 @@ export function RunForm({
                     agentId: agent.id,
                     decisionId,
                     expectedBase,
+                    expectedModel,
                     task: task.trim(),
                   },
                   { onSuccess: onSaved },
@@ -145,9 +166,19 @@ function RunDetails({ run }: { run: WorkRun }) {
           </span>
         </div>
         <div className="work-byline">
-          Run #{run.id} · v{run.workVersion} · <time>{stamp(run.createdAt)}</time>
+          Run #{run.id} · v{run.workVersion} · {run.model && run.model + ' · '}
+          <time>{stamp(run.createdAt)}</time>
         </div>
         <p className="work-entry-text">{run.task}</p>
+        {run.checks && (
+          <div className="work-byline">
+            {activeRun(run)
+              ? 'Automatic · Attempt ' + (run.checks.length + 1) + ' of ' + maxRunAttempts
+              : run.status === 'succeeded'
+                ? 'Automatic · All criteria verified'
+                : 'Automatic run'}
+          </div>
+        )}
         {run.summary && <p className="work-result">{run.summary}</p>}
         {(run.startedAt !== null ||
           run.finishedAt !== null ||
@@ -167,6 +198,23 @@ function RunDetails({ run }: { run: WorkRun }) {
             )}
             {run.startedAt !== null && <div>Started {stamp(run.startedAt)}</div>}
             {run.finishedAt !== null && <div>Finished {stamp(run.finishedAt)}</div>}
+            {run.checks?.map((check, i) =>
+              check.status === 'passed' ? (
+                <div key={i}>
+                  <strong>Attempt {i + 1} · Passed</strong>
+                  {check.evidence.map((proof, index) => (
+                    <div key={index}>
+                      {index + 1}. {proof}
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <div key={i}>
+                  Attempt {i + 1} · {check.status === 'blocked' ? 'Blocked' : 'Needs changes'} ·{' '}
+                  {check.feedback}
+                </div>
+              ),
+            )}
             {run.files.length > 0 && (
               <ul aria-label="Changed files">
                 {run.files.map((file) => (
@@ -183,6 +231,27 @@ function RunDetails({ run }: { run: WorkRun }) {
   )
 }
 
+function automaticStatus({ item, runs, agents, discussion }: WorkDetail) {
+  if (closed(item.state.status)) return 'This work is closed.'
+  if (item.state.status === 'waiting') return 'Automation is paused while this work is waiting.'
+  const current = runs.items.find((run) => run.workVersion === item.version && run.checks)
+  if (current?.status === 'cancelled')
+    return 'Automation stopped for this revision. A new revision can start another run.'
+  if (current && activeRun(current))
+    return 'Work completes when the project verifier confirms every criterion.'
+  if (agents.some((agent) => agent.history[0]?.action === 'pending'))
+    return 'Luna is deciding which agents should join.'
+  if (discussion.pending)
+    return 'The run will start when the team finishes discussing this revision.'
+  if (
+    !agents.some(
+      (agent) => agent.model === automaticDecisionModel && joinedForVersion(agent, item.version),
+    )
+  )
+    return 'Waiting for a Luna agent to join this revision.'
+  return 'A joined agent will start automatically in a separate Git worktree.'
+}
+
 export function WorkRuns({ data, onCreate }: { data: WorkDetail; onCreate: () => void }) {
   const { runs, item } = data
   const eligible = availableAgents(data)
@@ -194,7 +263,13 @@ export function WorkRuns({ data, onCreate }: { data: WorkDetail; onCreate: () =>
     <section aria-label="Agent runs">
       <div className="work-progress agent-summary">
         <FolderGit2 size={16} />
-        <strong>Isolated worktrees</strong>
+        <strong>{runs.automatic ? 'Automatic runs' : 'Isolated worktrees'}</strong>
+        {runs.model && (
+          <span>
+            {runs.model}
+            {runs.automatic && ' · ' + runReasoningEffort}
+          </span>
+        )}
         {!!eligible.length && (
           <Button size="small" onClick={onCreate}>
             <Play size={14} />
@@ -203,15 +278,17 @@ export function WorkRuns({ data, onCreate }: { data: WorkDetail; onCreate: () =>
         )}
       </div>
       <p className="work-byline">
-        {!runs.enabled
-          ? 'Runs are off for this project. A host runner and repository are required.'
-          : closed(item.state.status)
-            ? 'Reopen this work to start a new run.'
-            : !eligible.length
-              ? runs.items.some(activeRun)
-                ? 'Each joined agent can run one task at a time on this work.'
-                : 'An agent needs to join this revision before you can approve a task.'
-              : 'Approve one task per run. Each agent gets a separate Git worktree for your review.'}
+        {runs.automatic
+          ? automaticStatus(data)
+          : !runs.enabled
+            ? 'Runs are off for this project. A host runner and repository are required.'
+            : closed(item.state.status)
+              ? 'Reopen this work to start a new run.'
+              : !eligible.length
+                ? runs.items.some(activeRun)
+                  ? 'Each joined agent can run one task at a time on this work.'
+                  : 'An agent needs to join this revision before you can approve a task.'
+                : 'Approve one task per run. Each agent gets a separate Git worktree for your review.'}
       </p>
       {!runs.items.length && (
         <div className="work-empty">
@@ -241,6 +318,7 @@ export function WorkRuns({ data, onCreate }: { data: WorkDetail; onCreate: () =>
           <div className="work-form">
             <strong>{workAgents[target.agentId].name}</strong>
             <p className="whitespace-pre-wrap">{target.task}</p>
+            {target.checks && <p>Cancellation stops automatic retries for this revision.</p>}
             {!activeRun(target) && <p role="status">This run has already ended.</p>}
             {save.error && <p role="alert">{save.error.message}</p>}
             <div className="work-actions">
