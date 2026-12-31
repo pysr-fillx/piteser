@@ -206,7 +206,7 @@ export function ChatSettings({
 }: {
   accountId: string
   room: Approved
-  onSaved: (room: Approved) => void
+  onSaved: () => void
 }) {
   const [open, setOpen] = useState(false)
   const [values, setValues] = useState<Rules>(room.rules)
@@ -216,14 +216,14 @@ export function ChatSettings({
     if (busy) return
     setBusy(true)
     try {
-      const result = await personal<{ room: Approved }>('/rules', {
+      await personal('/rules', {
         accountId,
         roomId: room.id,
         accessVersion: room.accessVersion,
         rules: { ...values, owner: values.mode === 'assign' ? values.owner : room.rules.owner },
       })
       setOpen(false)
-      onSaved(result.room)
+      onSaved()
     } catch (e) {
       setError(errorText(e))
     } finally {

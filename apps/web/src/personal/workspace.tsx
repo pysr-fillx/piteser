@@ -37,13 +37,14 @@ function Avatar({ room }: { room: Room }) {
 }
 
 const kind = { private: 'Direct message', group: 'Group', saved: 'Private notes' }
+type Connection = Status & { reload: number }
 
 function Chats({
   connection,
   refresh,
   focus,
 }: {
-  connection: Status
+  connection: Connection
   refresh: () => void
   focus: string | undefined
 }) {
@@ -58,7 +59,7 @@ function Chats({
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [page, setPage] = useState(0)
-  const [reload, setReload] = useState(0)
+  const { reload } = connection
   const account = data?.account
   const room = data?.rooms.find((item) => item.id === selected)
   const rooms = data?.rooms.filter(
@@ -66,8 +67,10 @@ function Chats({
       (!approvedOnly || item.approved) &&
       item.name.toLowerCase().includes(query.trim().toLowerCase()),
   )
-  const refreshRooms = () => {
-    setReload((n) => n + 1)
+  const accessChanged = () => {
+    // A grant changes the status revision. Mount the conversation only after
+    // that refresh, or both mounts can send a receipt for the same message.
+    setData(undefined)
     refresh()
   }
 
@@ -131,28 +134,19 @@ function Chats({
     setError('')
     try {
       if (target) {
-        const { room: updated } = await personal<{ room: Room }>('/access', {
+        await personal('/access', {
           accountId: account.id,
           roomId: target.id,
           approve: !target.approved,
         })
-        setData((current) =>
-          current?.account.id === account.id
-            ? {
-                ...current,
-                rooms: current.rooms.map((item) => (item.id === updated.id ? updated : item)),
-              }
-            : current,
-        )
-        if (!updated.approved) select('')
+        if (target.approved) select('')
       } else {
         await personal('/revoke-all', { accountId: account.id, confirm: true })
         select('')
         setConfirm(false)
-        setData(undefined)
         setPage(0)
       }
-      refreshRooms()
+      accessChanged()
     } catch (err) {
       setError(errorText(err))
       setConfirm(false)
@@ -176,7 +170,7 @@ function Chats({
             variant="ghost"
             disabled={busy}
             aria-label="Refresh chats"
-            onClick={refreshRooms}
+            onClick={refresh}
           >
             <RefreshCw size={14} />
           </Button>
@@ -293,16 +287,7 @@ function Chats({
                   key={room.accessVersion}
                   accountId={account.id}
                   room={room}
-                  onSaved={(updated) => {
-                    setData(
-                      (current) =>
-                        current && {
-                          ...current,
-                          rooms: current.rooms.map((r) => (r.id === updated.id ? updated : r)),
-                        },
-                    )
-                    refreshRooms()
-                  }}
+                  onSaved={accessChanged}
                 />
               )}
               {room.approved && (
@@ -365,7 +350,7 @@ function Chats({
 
 export function TelegramPersonal({ focus }: { focus: string | undefined }) {
   const [initialFocus, setInitialFocus] = useState(focus)
-  const [connection, setConnection] = useState<Status>()
+  const [connection, setConnection] = useState<Connection>()
   const [retry, setRetry] = useState(0)
   const refresh = useCallback(() => setRetry((n) => n + 1), [])
   useEffect(() => {
@@ -384,10 +369,11 @@ export function TelegramPersonal({ focus }: { focus: string | undefined }) {
       void personal<Status>('/status', undefined, controller.signal)
         .then(
           (status) => {
-            if (!controller.signal.aborted) setConnection(status)
+            if (!controller.signal.aborted) setConnection({ ...status, reload: retry })
           },
           () => {
-            if (!controller.signal.aborted) setConnection({ status: 'unavailable', sample: false })
+            if (!controller.signal.aborted)
+              setConnection({ status: 'unavailable', sample: false, reload: retry })
           },
         )
         .finally(() => {
