@@ -99,6 +99,62 @@ export function slackTitle(message: Receipt, sample: Names) {
   return slackParts(message, sample).map(plain).join('').trim()
 }
 
+// Only prose needs translation. Keep the display values for code, mentions and
+// URLs here so a translation can never change them or introduce a new link.
+export function translationText(parts: Part[]) {
+  const literals: string[] = []
+  const protect = (value: string) => '⟦' + literals.push(value) + '⟧'
+  function prose(part: Part): string {
+    if (part.type === 'text')
+      return part.value.replace(/https?:\/\/[^\s<>]+|⟦\d+⟧|:[\w+-]+:/gi, protect)
+    if (
+      part.type === 'link' &&
+      part.url &&
+      (plain(part) === part.url || part.url === 'mailto:' + plain(part))
+    )
+      return protect(plain(part))
+    if (part.type === 'quote') return '\n' + part.children.map(prose).join('') + '\n'
+    if ('children' in part && part.type !== 'tag') return part.children.map(prose).join('')
+    return protect(plain(part))
+  }
+  // Models sometimes omit the addressee or closing emoji. Keep these outside
+  // the sentence and attach them locally, including when names load later.
+  const space = (p: Part) => p.type === 'text' && !p.value.trim()
+  let start = 0
+  let end = parts.length
+  while (start < end) {
+    const p = parts[start]!
+    if (p.type !== 'tag' && p.type !== 'emoji' && !space(p)) break
+    start++
+  }
+  while (end > start) {
+    const p = parts[end - 1]!
+    if (p.type !== 'emoji' && !space(p)) break
+    end--
+  }
+  const prefix = parts.slice(0, start).map(plain).join('').trim()
+  const suffix = parts.slice(end).map(plain).join('').trim()
+  const text = parts.slice(start, end).map(prose).join('').trim()
+  return {
+    text,
+    restore(translation: string) {
+      const used = new Set<number>()
+      let valid = true
+      const result = translation.replace(/⟦(\d+)⟧/g, (_, id: string) => {
+        const index = Number(id) - 1
+        if (used.has(index) || literals[index] === undefined) {
+          valid = false
+          return ''
+        }
+        used.add(index)
+        return literals[index]
+      })
+      if (!valid || used.size !== literals.length) return
+      return [prefix, result, suffix].filter(Boolean).join(' ')
+    },
+  }
+}
+
 // Telegram has already removed formatting delimiters. Keep UTF-16 offsets
 // relative to the untrimmed text or caption, including leading emoji.
 export function telegramParts({ text: source, entities }: Receipt) {

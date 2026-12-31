@@ -1,5 +1,6 @@
 import { Fragment, useState, type ReactNode } from 'react'
 import type { Receipt } from '../../contract.ts'
+import { SlackTranslation } from './slack-translation.tsx'
 import {
   plain,
   slackParts,
@@ -97,7 +98,9 @@ export function Content({
   sample,
   view = 'preview',
 }: {
-  message: Receipt | { source: 'slack'; text: string; seq: string }
+  message:
+    | Receipt
+    | { source: 'slack'; text: string; seq: string; translationKey?: string | undefined }
   sample: Names
   view?: 'preview' | 'conversation' | 'detail'
 }) {
@@ -164,11 +167,26 @@ export function Content({
         return plain(node)
     }
   }
-  if (view === 'preview') return children.map(inline)
+  const translation = message.source === 'slack' && message.translationKey && (
+    <SlackTranslation
+      key={message.translationKey}
+      access={message.translationKey}
+      parts={children}
+    />
+  )
+  if (view === 'preview') {
+    if (!translation) return children.map(inline)
+    return (
+      <>
+        <span className="translation-original">{children.map(inline)}</span>
+        {translation}
+      </>
+    )
+  }
 
   // Use phrasing content in the conversation button and native blocks in details.
   const Body = detail ? 'div' : 'span'
-  return (
+  const original = (
     <Body key={message.seq} className="message-text">
       {layout(children).map((block, i) => {
         if (block.type === 'pre') {
@@ -214,5 +232,11 @@ export function Content({
         )
       })}
     </Body>
+  )
+  return (
+    <>
+      {original}
+      {translation}
+    </>
   )
 }

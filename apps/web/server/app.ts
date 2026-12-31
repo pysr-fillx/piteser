@@ -12,6 +12,7 @@ import type { ScribeService } from '@piteser/telegram/personal'
 import type { SlackWorkspace } from '@piteser/slack/archive'
 import { addPersonal } from './personal.ts'
 import { addSlackPersonal } from './slack-personal.ts'
+import type { SlackTranslator } from './slack-translation.ts'
 import { deviceCookie, deviceToken, sessionId, type Pairing } from './pairing.ts'
 
 export function messagesApi(
@@ -23,6 +24,7 @@ export function messagesApi(
   personal?: ScribeService,
   reviews?: WorkReviews,
   slackPersonal?: SlackWorkspace,
+  translations?: SlackTranslator,
 ) {
   const app = new Hono()
   app.use('*', async (c, next) => {
@@ -93,17 +95,31 @@ export function messagesApi(
       await next()
     })
   }
+  const translator = pairing && !sample ? translations : undefined
+  if (pairing) translator?.register(app, pairing)
   addPersonal(app, directory, pairing, sample !== null, personal)
-  addSlackPersonal(app, pairing, sample === null ? slackPersonal : undefined)
+  addSlackPersonal(app, pairing, sample === null ? slackPersonal : undefined, translator)
   addWork(app, directory, sample, pairing && !sample ? reviews : undefined)
   addOperations(app, directory, sample !== null, !!pairing)
   const providers = providerReader(sample !== null, runStatus)
   app.get('/api/providers', async (c) => c.json(await providers()))
-  app.get('/api/:source', (c) => {
+  app.get('/api/:source', async (c) => {
     const params = request.safeParse({ ...c.req.query(), source: c.req.param('source') })
     if (!params.success) return c.json({ error: 'Invalid message filters.' }, 400)
     try {
-      return c.json(readEvents(directory, params.data, sample))
+      const data = readEvents(directory, params.data, sample)
+      if (
+        translator &&
+        data.messages.some((m) => m.source === 'slack') &&
+        (params.data.group !== 'conversation' || params.data.room)
+      ) {
+        const token = deviceToken(c.req.header('cookie'))
+        data.messages = await Promise.all(
+          data.messages.map(async (m) => (m.source === 'slack' ? translator.offer(m, token) : m)),
+        )
+        if (!pairing?.active(token)) return c.body(null, 401)
+      }
+      return c.json(data)
     } catch {
       return c.json({ error: 'Could not read the event journal.' }, 503)
     }
@@ -147,6 +163,7 @@ export function messagesApp(
   personal?: ScribeService,
   reviews?: WorkReviews,
   slackPersonal?: SlackWorkspace,
+  translations?: SlackTranslator,
 ) {
   const app = messagesApi(
     directory,
@@ -157,6 +174,7 @@ export function messagesApp(
     personal,
     reviews,
     slackPersonal,
+    translations,
   )
   const root = fileURLToPath(new URL('../dist/', import.meta.url))
   const index = serveStatic({ root, path: 'index.html' })

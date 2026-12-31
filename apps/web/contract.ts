@@ -144,6 +144,7 @@ export const receipt = z.object({
   receivedAt: count,
   occurredAt: count.nullable(),
   text: z.string(),
+  translationKey: z.string().optional(),
   profiles: z.array(profile).optional(),
   entities: z.array(entity).max(256).optional(),
   attachments: z.array(attachment),

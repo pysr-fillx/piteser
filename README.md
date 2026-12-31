@@ -38,6 +38,21 @@ Message details render [Slack mrkdwn](https://docs.slack.dev/messaging/formattin
 
 Sender names and @usernames come from accepted deliveries and the existing bot identity checks. Piteser reuses the latest known name for that ID within the same installation, including on older receipts and Slack mentions. Unknown senders keep their IDs. Original sender IDs remain in **Ingestion details**. No directory access is required.
 
+### Automatic English translation for Slack
+
+On paired devices, Piteser can show **English** below non-English messages in **Slack**, **Slack Personal** and Slack entries in **All**. This includes message details, live conversations, threads and saved history. The original stays visible. Search and **Copy text** still use the original. Short or ambiguous messages in Latin script can go undetected.
+
+Run a trusted, local Chat Completions model on the Piteser host. Choose one that can translate your languages and that keeps prompts on the host. It will receive message prose, including text from private channels and DMs. Keep the model server private and disable prompt logging and upstream forwarding. In the paired listener’s private environment, set the endpoint and the model ID it serves. For example, a local Qwen server could use these values.
+
+```dotenv
+PITESER_SLACK_TRANSLATION_URL=http://127.0.0.1:8080/v1/chat/completions
+PITESER_SLACK_TRANSLATION_MODEL=mlx-community/Qwen3-4B-Instruct-2507-4bit
+```
+
+Use a numeric loopback address (`127.0.0.1` or `[::1]`). If the model requires a bearer token, set `PITESER_SLACK_TRANSLATION_API_KEY`. On Apple silicon, see the [offline MLX service setup](ops/README.md#optional-slack-translation-on-apple-silicon) for its specific port and credentials. Run `npm run doctor` and restart the listener. The diagnostic validates the settings without calling the model. Clear all three settings and restart to turn translation off. The local viewer and demo keep translations off.
+
+The browser requests a translation when the message comes into view. Backfill alone never triggers one. Piteser masks Slack mentions, code and link destinations, and excludes files, sender profiles and surrounding messages. The model has no tools. Translations stay in browser memory and never change Slack, the journal or the search index. If translation fails, you can still read the original.
+
 ### Local events and demo
 
 Manual and Timer work without external credentials. They write local events only and cannot start an agent or send messages. To receive external events, [start the listener](#start-the-listener) separately. Both processes must see the same `PITESER_DATA_DIR`. The web app reads that setting from the environment or the root `.env`. Set `PITESER_WEB_PORT` in the shell for a different port.

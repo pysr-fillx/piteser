@@ -7,7 +7,7 @@ import { Button } from '../components/ui/button.tsx'
 import { Panel } from '../components/ui/controls.tsx'
 import { useRecent, useSlackPages } from './api.ts'
 
-export type Entry = { message: SlackMessage; room: SlackRoom }
+export type Entry = { message: SlackMessage & { translationKey?: string }; room: SlackRoom }
 type Props = {
   account: SlackAccount
   names: Record<string, string>
@@ -217,7 +217,12 @@ export function List({
                     <div className="chat-copy chat-text" dir="auto">
                       {m.text ? (
                         <Content
-                          message={{ source: 'slack', text: m.text, seq: m.id }}
+                          message={{
+                            source: 'slack',
+                            text: m.text,
+                            seq: m.id,
+                            translationKey: m.translationKey,
+                          }}
                           sample={names}
                           view="detail"
                         />
