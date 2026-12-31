@@ -2,6 +2,7 @@ import { openScribe, type ScribeService } from '@piteser/telegram/personal'
 import { serve } from '@hono/node-server'
 import { once } from 'node:events'
 import { existsSync } from 'node:fs'
+import { decisionWorker } from './decisions.ts'
 import { messagesApp } from './app.ts'
 import { startTimers } from './local.ts'
 import { Pairing, pairingSettings } from './pairing.ts'
@@ -17,11 +18,17 @@ export function listen(
   )
   if (!Number.isInteger(port) || port < 1 || port > 65535)
     throw new Error('Choose a valid PITESER_WEB_PORT.')
+  const reviews = pairing && !sample ? decisionWorker(directory, process.env) : undefined
   const timers = startTimers(directory)
-  const app = messagesApp(directory, sample, timers.refresh, pairing, personal)
+  const app = messagesApp(directory, sample, timers.refresh, pairing, personal, reviews)
   const server = serve({ fetch: app.fetch, hostname: '127.0.0.1', port }, () => {
     console.log('Piteser ' + (sample ? 'sample ' : '') + 'messages at http://127.0.0.1:' + port)
   })
+  if (reviews) {
+    server.once('listening', reviews.refresh)
+    server.once('close', reviews.stop)
+    server.once('error', reviews.stop)
+  }
   server.once('close', timers.stop)
   server.once('error', timers.stop)
   return server

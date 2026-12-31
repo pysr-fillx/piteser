@@ -1,7 +1,9 @@
-import { useNavigate } from '@tanstack/react-router'
+import { useNavigate, useSearch } from '@tanstack/react-router'
+import { WorkAgents } from './agents.tsx'
 import { RequestStatusChoice } from './request-inspector.tsx'
 import { useState } from 'react'
 import {
+  Bot,
   Check,
   ChevronRight,
   Clock3,
@@ -28,18 +30,33 @@ import { excerpt, labels, Priority, stamp, Status } from './parts.tsx'
 
 const tabs = [
   ['requests', 'Requests', MessageSquare],
+  ['agents', 'Agents', Bot],
   ['sources', 'Sources', Link2],
   ['history', 'History', History],
 ] as const
 type Dialog =
-  | { item: Work; mode: 'edit' | 'link' | 'waiting' | 'completed' | 'cancelled' }
+  | { item: Work; mode: 'edit' | 'link' | 'evidence' | 'waiting' | 'completed' | 'cancelled' }
   | { item: Work; mode: 'unlink'; linkId: number }
 
 export function WorkInspector({ data }: { data: WorkDetail }) {
   const { item, sources, requests, history, sample } = data
   const navigate = useNavigate()
   const { definition: d, state } = item
-  const [tab, setTab] = useState<(typeof tabs)[number][0]>('requests')
+  const { section: tab = 'requests' } = useSearch({ from: '/work' })
+  function setTab(section: (typeof tabs)[number][0]) {
+    void navigate({
+      to: '/work',
+      search: { id: item.id, section },
+      replace: true,
+      resetScroll: false,
+    })
+  }
+  const totals = {
+    requests: requests.length,
+    agents: data.agents.filter((a) => a.participation?.status === 'joined').length,
+    sources: sources.length,
+    history: history.length,
+  }
   const [source, setSource] = useState<Receipt>()
   const [dialog, setDialog] = useState<Dialog>()
   const close = () => setDialog(undefined)
@@ -148,17 +165,13 @@ export function WorkInspector({ data }: { data: WorkDetail }) {
         {tabs.map(([key, title, Icon]) => (
           <button key={key} aria-pressed={tab === key} onClick={() => setTab(key)}>
             <Icon size={15} />
-            {title}{' '}
-            <span>
-              {key === 'requests'
-                ? requests.length
-                : key === 'sources'
-                  ? sources.length
-                  : history.length}
-            </span>
+            {title} <span>{totals[key]}</span>
           </button>
         ))}
       </div>
+      {tab === 'agents' && (
+        <WorkAgents data={data} onEvidence={() => setDialog({ item, mode: 'evidence' })} />
+      )}
       {tab === 'requests' && (
         <>
           {requests.length > 0 && (
@@ -266,8 +279,9 @@ export function WorkInspector({ data }: { data: WorkDetail }) {
       {dialog &&
         (dialog.mode === 'edit' ? (
           <WorkForm item={dialog.item} {...props} />
-        ) : dialog.mode === 'link' ? (
+        ) : dialog.mode === 'link' || dialog.mode === 'evidence' ? (
           <LinkForm
+            initialRole={dialog.mode === 'evidence' ? 'evidence' : 'request'}
             sample={sample}
             target={{
               id: dialog.item.id,

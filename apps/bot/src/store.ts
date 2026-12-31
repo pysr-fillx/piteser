@@ -7,7 +7,14 @@ import { githubDetails } from '@piteser/core/github'
 import type { WorkCommand } from '@piteser/core/work'
 import type { RequestCommand } from '@piteser/core/request'
 import type { WorkSignal } from '@piteser/telegram/personal'
-import { commitPersonal, commitRequest, commitWork } from './work.ts'
+import type {
+  DecisionModels,
+  WorkAgentId,
+  ParticipationCommand,
+  AgentDecision,
+} from '@piteser/core/participation'
+import { claimDecision, finishDecision, type DecisionJob } from './participation.ts'
+import { commitPersonal, commitRequest, commitWork, commitParticipation, getWork } from './work.ts'
 import { upgradeRequests } from './requests.ts'
 
 export class EventStore {
@@ -214,18 +221,38 @@ export class EventStore {
     return commitPersonal(this.db, signal, this.now(), this.append)
   }
 
-  saveWork(command: WorkCommand) {
+  saveWork(command: WorkCommand, models: DecisionModels = {}) {
     const now = this.now()
-    return commitWork(this.db, command, now, (id, text) =>
-      this.appendLocal('manual', id, text, now),
+    return commitWork(
+      this.db,
+      command,
+      now,
+      (id, text) => this.appendLocal('manual', id, text, now),
+      models,
     )
   }
 
-  saveRequest(command: RequestCommand) {
+  saveRequest(command: RequestCommand, models: DecisionModels = {}) {
     const now = this.now()
-    return commitRequest(this.db, command, now, (id, text) =>
-      this.appendLocal('manual', id, text, now),
+    return commitRequest(
+      this.db,
+      command,
+      now,
+      (id, text) => this.appendLocal('manual', id, text, now),
+      models,
     )
+  }
+
+  saveParticipation(command: ParticipationCommand, models: DecisionModels = {}) {
+    return commitParticipation(this.db, command, this.now(), models)
+  }
+
+  claimDecision(agentId: WorkAgentId) {
+    return claimDecision(this.db, this.now(), agentId, getWork)
+  }
+
+  finishDecision(job: DecisionJob, result?: AgentDecision) {
+    return finishDecision(this.db, job, result, this.now())
   }
 
   schedule(id: string, text: string, delaySeconds: number) {

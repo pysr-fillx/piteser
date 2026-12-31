@@ -36,7 +36,9 @@ export default scenario(
             !(
               req.method() === 'GET' ||
               (req.method() === 'POST' &&
-                ['/api/work', '/api/requests'].some((path) => req.url() === origin + path))
+                ['/api/work', '/api/requests', '/api/participation'].some(
+                  (path) => req.url() === origin + path,
+                ))
             )
           ) {
             errors.push('Unexpected request ' + req.method())
@@ -128,6 +130,20 @@ export default scenario(
         await rows.filter({ hasText: 'Review the onboarding flow' }).click()
         await title('Review the onboarding flow').waitFor()
         await observe('work')
+        await button('Agents 1').click()
+        await button('Design reviewer, Joined').waitFor()
+        await button('Deployment investigator, Passed').waitFor()
+        await button('QA reviewer, Watching').waitFor()
+        await observe('work-agents')
+        await button('QA reviewer, Watching').click()
+        await page.getByText('Evidence check v1 · Local rules').waitFor()
+        await observe('work-decisions')
+        await page.getByText('Same decision on 6 earlier reviews').click()
+        await page.getByText(/v1 · Created from slack request/).waitFor()
+        await button('Pause participation').click()
+        await button('QA reviewer, Paused').click()
+        await button('Resume participation').click()
+        await button('QA reviewer, Watching').waitFor()
         await button('Sources 5').click()
         await observe('work-sources')
         await button('History 7').click()
@@ -167,7 +183,9 @@ export default scenario(
         await observe('work-create')
         await page.locator('.work-form').getByRole('button', { name: 'Create work' }).click()
         await title('Collect team feedback').waitFor()
-        await button('Link source').click()
+        await button('Agents 1').click()
+        await button('QA reviewer, Watching').waitFor()
+        await button('Link evidence').click()
         await page
           .getByRole('searchbox', { name: 'Find an event' })
           .fill('Weekly planning reminder')
@@ -175,9 +193,11 @@ export default scenario(
           .locator('.work-options button')
           .filter({ hasText: 'Weekly planning reminder' })
           .click()
-        await page.getByLabel('Link as').selectOption('evidence')
+        assert.equal(await page.getByLabel('Link as').inputValue(), 'evidence')
         await observe('work-link')
         await page.locator('.work-form').getByRole('button', { name: 'Link source' }).click()
+        await button('QA reviewer, Joined').waitFor()
+        await button('Agents 2').waitFor()
         await button('Sources 2').click()
         await button('Requests 1').waitFor()
         await page.locator('.work-origin').filter({ hasText: 'Capture feedback' }).click()

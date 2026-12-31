@@ -97,6 +97,7 @@ const workRoute = createRoute({
   path: '/work',
   validateSearch: z.object({
     view: z.literal('requests').optional().catch(undefined),
+    section: z.enum(['requests', 'agents', 'sources', 'history']).optional().catch(undefined),
     id: z.coerce.number().int().positive().optional().catch(undefined),
   }),
   component: () => <Workspace active="work" />,

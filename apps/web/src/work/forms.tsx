@@ -264,13 +264,18 @@ export function LinkForm({
   message,
   sample,
   target,
+  initialRole = 'request',
   onClose,
   onSaved,
-}: DialogProps & { message?: Receipt; target?: Target }) {
+}: DialogProps & {
+  message?: Receipt
+  target?: Target
+  initialRole?: (typeof sourceRole.options)[number]
+}) {
   const [q, setQ] = useState('')
   const [source, setSource] = useState(message)
   const [row, setRow] = useState(target)
-  const [role, setRole] = useState<(typeof sourceRole.options)[number]>('request')
+  const [role, setRole] = useState(initialRole)
   const save = useSaveWork(onSaved)
   const feed = useEvents({ source: 'all', kind: 'all', q }, 0, !source)
   const label = message ? 'Link to work' : 'Link source'
