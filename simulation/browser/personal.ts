@@ -30,6 +30,7 @@ export default scenario(
         page.setDefaultTimeout(5000)
         const failures: string[] = []
         const actions: string[] = []
+        const historyReads: string[] = []
         try {
           page.on('pageerror', (e) => failures.push(e.message))
           await page.route('**/*', async (route) => {
@@ -40,6 +41,8 @@ export default scenario(
               return
             }
             if (req.method() === 'POST') actions.push(new URL(req.url()).pathname)
+            if (req.url().endsWith('/telegram-personal/messages'))
+              historyReads.push(req.postDataJSON().roomId)
             const result = await app.request(req.url(), {
               method: req.method(),
               headers: req.headers(),
@@ -153,6 +156,8 @@ export default scenario(
           await button('Approve chat').click()
           await main.getByText(/cover sketches/).waitFor()
           await viewed
+          // Approval must open this conversation once, even as the grant revision changes.
+          assert.equal(historyReads.filter((id) => id === '403').length, 1)
           if (mobile) await button('Back to chats').click()
           const receipts = actions.filter((a) => a.endsWith('/view')).length
           await button('All messages').click()

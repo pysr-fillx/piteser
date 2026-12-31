@@ -188,6 +188,7 @@ function detail(db: DatabaseSync, id: number, sample: Snapshot['sample'], review
     runs: reviews?.runs?.detail(db, item) ?? {
       enabled: false,
       automatic: false,
+      destination: null,
       baseCommit: null,
       model: null,
       items: [],

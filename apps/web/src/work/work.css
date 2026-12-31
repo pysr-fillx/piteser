@@ -979,6 +979,16 @@ button.work-reply:hover,
 .work-run > button {
   margin-left: 46px;
 }
+.work-pull-request {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  margin-block: 0.5rem;
+  font-size: 0.875rem;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  overflow-wrap: anywhere;
+}
 .work-run .work-result {
   margin-top: 10px;
 }

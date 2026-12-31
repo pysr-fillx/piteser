@@ -154,6 +154,26 @@ test('Astra reviewer requests xhigh reasoning on selected committed files and re
   })
   assert.doesNotMatch(bodies.at(-1)!, /Previous check failed|Prior recommendation|Enabled focus\./)
   assert.equal(JSON.parse(bodies.at(-1)!).reasoning_effort, 'xhigh')
+  const largePrefix = 'private unselected text'.repeat(2000) + '\n'
+  const largeSuffix = '\nprivate ending'
+  writeFileSync(selected, largePrefix + 'export const focus = false' + largeSuffix)
+  answer = JSON.stringify({ summary: 'Fix focus', edits: [edit] })
+  const section = await review(6, 'view.ts:2-2', undefined, '--edit')
+  assert.equal(section.code, 0, section.errors)
+  assert.equal(readFileSync(selected, 'utf8'), largePrefix + original + largeSuffix)
+  assert.doesNotMatch(bodies.at(-1)!, /private unselected|private ending/)
+  answer = JSON.stringify({ status: 'passed', evidence: [proof] })
+  assert.deepEqual(
+    JSON.parse((await review(6, 'view.ts:2-2', undefined, '--verify')).output).evidence,
+    ['view.ts:2 · Focus is enabled.'],
+  )
+  answer = JSON.stringify({
+    summary: 'Out of scope',
+    edits: [{ ...edit, before: 'private ending' }],
+  })
+  assert.equal((await review(6, 'view.ts:2-2', undefined, '--edit')).code, 1)
+  assert.equal(readFileSync(selected, 'utf8'), largePrefix + original + largeSuffix)
+  writeFileSync(selected, original)
   const host = mkdtempSync(join(tmpdir(), 'piteser-evidence-'))
   t.after(() => rmSync(host, { recursive: true, force: true }))
   const evidence = join(host, 'host.json')
@@ -164,6 +184,21 @@ test('Astra reviewer requests xhigh reasoning on selected committed files and re
     text: 'The recorded focus check passed.',
   }
   writeFileSync(evidence, JSON.stringify(receipt), { mode: 0o600 })
+  answer = JSON.stringify({
+    summary: 'New file.',
+    edits: [{ path: 'focus.test.ts', before: '', after: 'assert(focus)' }],
+  })
+  assert.equal((await review(8, '+view.ts', undefined, '--edit')).code, 1)
+  const created = await review(8, '+focus.test.ts', undefined, '--edit', evidence)
+  assert.equal(created.code, 0, created.errors)
+  assert.equal(readFileSync(join(cwd, 'focus.test.ts'), 'utf8'), 'assert(focus)')
+  assert.match(bodies.at(-1)!, /recorded focus check passed/)
+  answer = JSON.stringify({
+    summary: 'Bad write.',
+    edits: [{ path: 'host-evidence.txt', before: receipt.text, after: 'changed' }],
+  })
+  assert.equal((await review(8, '+focus.test.ts', undefined, '--edit', evidence)).code, 1)
+  assert.equal(existsSync(join(cwd, 'host-evidence.txt')), false)
   answer = 'Focus is enabled in view.ts.'
   assert.equal((await review(7, '', undefined, 'report', evidence)).code, 0)
   assert.match(bodies.at(-1)!, /recorded focus check passed/)

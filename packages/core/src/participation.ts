@@ -2,6 +2,9 @@ import { z } from 'zod'
 import type { WorkDefinition, WorkStatus } from './work.ts'
 
 export const automaticDecisionModel = 'gpt-6-luna'
+// Keep the claim alive until the provider deadline and allow time to record its answer.
+export const workAgentTimeoutMs = 120_000
+export const workAgentLeaseMs = workAgentTimeoutMs + 10_000
 const offlineAgents = ['design', 'qa', 'investigator'] as const
 export const workAgentId = z.enum([...offlineAgents, 'engineer', 'exchange', 'mobile'])
 export type WorkAgentId = z.infer<typeof workAgentId>

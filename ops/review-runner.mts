@@ -8,7 +8,7 @@ import { createChatModel } from '@piteser/core/chat'
 import { workAgents } from '@piteser/core/participation'
 import { runAgent } from '@piteser/core/runner'
 import { runInput, runResult } from '@piteser/core/runs'
-import { applyEdits, editableFile, verifyFiles } from './work-edits.mts'
+import { applyEdits, editableFile, newFile, verifyFiles, type Selection } from './work-edits.mts'
 
 const reviewEvidence = runInput
   .pick({ workId: true, workVersion: true, baseCommit: true })
@@ -39,17 +39,34 @@ function evidenceFor(run: z.infer<typeof runInput>) {
   return { path: 'host-evidence.txt', text: evidence.text }
 }
 
-function sourceFiles(commit: string, paths: string[], checkout: boolean) {
+function sourceFiles(commit: string, paths: string[], checkout: boolean): Selection[] {
   if (!paths.length || paths.length > 12) throw new Error('Choose 1 to 12 files.')
-  return paths.map((path) => {
-    if (!path || isAbsolute(path) || path.split('/').some((p) => !p || p.startsWith('.')))
+  const seen = new Set<string>()
+  return paths.map((selector) => {
+    const create = checkout && selector.startsWith('+')
+    const range = checkout ? /:([1-9]\d*)-([1-9]\d*)$/.exec(selector) : null
+    const path = selector.slice(create ? 1 : 0, range?.index)
+    if (
+      seen.has(path) ||
+      !path ||
+      isAbsolute(path) ||
+      path.includes(':') ||
+      path.split('/').some((p) => !p || p.startsWith('.'))
+    )
       throw new Error('Choose a tracked project file.')
+    seen.add(path)
+    const limit = range ? 256 * 1024 : 32_768
     // Read blobs by object ID, never follow a checkout symlink or execute a filter.
     const original = execFileSync(
       '/usr/bin/git',
-      ['--no-replace-objects', 'cat-file', 'blob', commit + ':' + path],
+      [
+        '--no-replace-objects',
+        ...(create
+          ? ['ls-tree', '-z', commit, '--', ':(literal)' + path]
+          : ['cat-file', 'blob', commit + ':' + path]),
+      ],
       {
-        maxBuffer: 32_768,
+        maxBuffer: limit,
         timeout: 5000,
         env: {
           PATH: '/usr/bin:/bin',
@@ -59,9 +76,24 @@ function sourceFiles(commit: string, paths: string[], checkout: boolean) {
         },
       },
     )
-    const bytes = checkout ? editableFile(path) : original
+    if (create) {
+      if (range || original.length) throw new Error('Choose a new path.')
+      if (!lstatSync(path, { throwIfNoEntry: false })) return newFile(path)
+    }
+    const bytes = checkout ? editableFile(path, limit) : original
     if (bytes.includes(0)) throw new Error('Only text files can be reviewed.')
-    return { path, text: new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes) }
+    const text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes)
+    if (!range) return { path, text }
+    const lines = text.split(/(?<=\n)/)
+    const start = Number(range[1]) - 1
+    const end = Number(range[2])
+    const part = lines.slice(start, end).join('')
+    if (!part || Buffer.byteLength(part) > 32_768) throw new Error('Invalid source section.')
+    return {
+      path,
+      text: part,
+      section: { prefix: lines.slice(0, start).join(''), suffix: lines.slice(end).join('') },
+    }
   })
 }
 
@@ -74,12 +106,11 @@ async function review() {
   const attempt = run.automation && run.automation.attempt > 1 ? '-' + run.automation.attempt : ''
   const reportPath = 'piteser-review-' + run.runId + attempt + '.md'
   const paths = process.argv.slice(edit || verify ? 3 : 2)
-  const evidence = edit || (verify && !reviewCheck) ? undefined : evidenceFor(run)
+  const evidence = evidenceFor(run)
   const files =
-    !paths.length && evidence
+    !paths.length && evidence && (!verify || reviewCheck) && !edit
       ? []
       : sourceFiles(run.baseCommit, paths, edit || (verify && !reviewCheck))
-  if (evidence) files.push(evidence)
   const reportFile = reviewCheck
     ? {
         path: reportPath,
@@ -112,7 +143,7 @@ async function review() {
         : edit
           ? [
               'Implement the requested change using only the supplied files. They reflect the current checkout, including any earlier edits. Address verification feedback with minimal changes. Do not weaken checks.',
-              'Return only JSON shaped as {"summary":"short description","edits":[{"path":"exact supplied path","before":"unique nonempty existing text","after":"replacement text"}]}. Each edit must match exactly once, applied in order, at most 24 edits. Preserve unrelated code. Use an empty edits array if no changes are needed or possible.',
+              'Return only JSON shaped as {"summary":"short description","edits":[{"path":"exact supplied path","before":"unique existing text","after":"replacement text"}]}. For a file marked create, use an empty before and supply its complete new text. Otherwise before must be nonempty. Each edit must match exactly once within the supplied section. Apply at most 24 in order. Preserve unrelated code. Never edit host-evidence.txt. Use an empty edits array if no changes are needed or possible.',
             ]
           : [
               'Address each criterion and any prior verification feedback. Report concrete findings with file references, uncertainty and next checks. Distinguish recorded host observations from your own review. Do not claim to have changed code.',
@@ -135,7 +166,10 @@ async function review() {
             acceptanceCriteria: run.automation?.acceptanceCriteria,
           }
         : run.automation),
-      files,
+      files: [
+        ...files.map(({ path, text, create }) => ({ path, text, create })),
+        ...(evidence ? [evidence] : []),
+      ],
       ...(reportFile && { submittedReview: reportFile }),
     }),
   })

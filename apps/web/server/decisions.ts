@@ -8,6 +8,7 @@ import { runAgent, type AgentModel } from '@piteser/core/runner'
 import {
   decision,
   workAgentId,
+  workAgentTimeoutMs,
   agentsForProject,
   automaticDecisionModel,
   projectTeams,
@@ -125,8 +126,7 @@ export function decisionWorker(
         signal,
         tools: [],
         maxCalls: 0,
-        // Allow for slow responses while still finishing within the 60s journal lease.
-        timeoutMs: 50_000,
+        timeoutMs: workAgentTimeoutMs,
         invoke: async () => ({ ok: false, error: 'denied' }),
         prompt: JSON.stringify(job.context),
       })

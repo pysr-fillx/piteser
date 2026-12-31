@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { FolderGit2, GitBranch, Play, Square } from 'lucide-react'
+import { FolderGit2, GitBranch, GitPullRequest, Play, Square } from 'lucide-react'
 import type { DiscussionMessage } from '@piteser/core/discussion'
 import {
   automaticDecisionModel,
@@ -10,6 +10,7 @@ import {
 import {
   activeRun,
   maxRunAttempts,
+  pullUrl,
   runReasoningEffort,
   runTaskLimit,
   type WorkRun,
@@ -173,11 +174,24 @@ function RunDetails({ run }: { run: WorkRun }) {
         {run.checks && (
           <div className="work-byline">
             {activeRun(run)
-              ? 'Automatic · Attempt ' + (run.checks.length + 1) + ' of ' + maxRunAttempts
+              ? run.pullRequest
+                ? 'Verified · Opening draft PR'
+                : 'Automatic · Attempt ' + (run.checks.length + 1) + ' of ' + maxRunAttempts
               : run.status === 'succeeded'
                 ? 'Automatic · All criteria verified'
                 : 'Automatic run'}
           </div>
+        )}
+        {run.pullRequest?.number && (
+          <a
+            className="work-pull-request"
+            href={pullUrl(run.pullRequest)}
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            <GitPullRequest size={14} />
+            {run.pullRequest.repository} #{run.pullRequest.number}
+          </a>
         )}
         {run.summary && <p className="work-result">{run.summary}</p>}
         {(run.startedAt !== null ||
@@ -195,6 +209,17 @@ function RunDetails({ run }: { run: WorkRun }) {
               <div>
                 Base commit <code>{run.baseCommit}</code>
               </div>
+            )}
+            {run.pullRequest && (
+              <>
+                <div>
+                  Branch <code>{run.pullRequest.branch}</code> →{' '}
+                  <code>{run.pullRequest.baseBranch}</code>
+                </div>
+                <div>
+                  Verified commit <code>{run.pullRequest.commit}</code>
+                </div>
+              </>
             )}
             {run.startedAt !== null && <div>Started {stamp(run.startedAt)}</div>}
             {run.finishedAt !== null && <div>Finished {stamp(run.finishedAt)}</div>}
@@ -238,7 +263,9 @@ function automaticStatus({ item, runs, agents, discussion }: WorkDetail) {
   if (current?.status === 'cancelled')
     return 'Automation stopped for this revision. A new revision can start another run.'
   if (current && activeRun(current))
-    return 'Work completes when the project verifier confirms every criterion.'
+    return runs.destination
+      ? 'The agent will open a draft PR after verification. Merging stays separate.'
+      : 'Work completes when the project verifier confirms every criterion.'
   if (agents.some((agent) => agent.history[0]?.action === 'pending'))
     return 'Luna is deciding which agents should join.'
   if (discussion.pending)
@@ -264,6 +291,11 @@ export function WorkRuns({ data, onCreate }: { data: WorkDetail; onCreate: () =>
       <div className="work-progress agent-summary">
         <FolderGit2 size={16} />
         <strong>{runs.automatic ? 'Automatic runs' : 'Isolated worktrees'}</strong>
+        {runs.destination && (
+          <span>
+            Draft PR · {runs.destination.repository} → {runs.destination.baseBranch}
+          </span>
+        )}
         {runs.model && (
           <span>
             {runs.model}
@@ -280,10 +312,10 @@ export function WorkRuns({ data, onCreate }: { data: WorkDetail; onCreate: () =>
       <p className="work-byline">
         {runs.automatic
           ? automaticStatus(data)
-          : !runs.enabled
-            ? 'Runs are off for this project. A host runner and repository are required.'
-            : closed(item.state.status)
-              ? 'Reopen this work to start a new run.'
+          : closed(item.state.status)
+            ? 'This work is closed.'
+            : !runs.enabled
+              ? 'Runs are off for this revision. A host runner and repository are required.'
               : !eligible.length
                 ? runs.items.some(activeRun)
                   ? 'Each joined agent can run one task at a time on this work.'
