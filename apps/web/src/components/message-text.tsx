@@ -9,8 +9,23 @@ import {
   type Part,
 } from './message-format.ts'
 
-type Paragraph = { type: 'paragraph'; children: Part[] }
+type Paragraph = { type: 'paragraph'; children: Part[]; icon?: string }
 type List = { type: 'ul' | 'ol'; items: { number: number | undefined; children: Part[] }[] }
+
+// When the opening line is just an emoji and a bold heading, align wrapped
+// lines and the rest of the paragraph with the heading.
+function paragraph(line: Part[]): Paragraph {
+  const [icon, space, heading] = line
+  if (
+    line.length === 3 &&
+    icon?.type === 'emoji' &&
+    space?.type === 'text' &&
+    space.value === ' ' &&
+    heading?.type === 'bold'
+  )
+    return { type: 'paragraph', icon: icon.value, children: [heading] }
+  return { type: 'paragraph', children: line }
+}
 
 // Both sources use ordinary text for lists. Only consider markers at
 // the start of a line of prose, never inside a quote or a code block.
@@ -36,7 +51,7 @@ function layout(nodes: Part[]) {
     } else if (group?.type === 'paragraph') {
       group.children.push({ type: 'text', value: '\n' }, ...line)
     } else {
-      group = { type: 'paragraph', children: line }
+      group = paragraph(line)
       blocks.push(group)
     }
     line = []
@@ -166,6 +181,13 @@ export function Content({
         }
         if (block.type === 'paragraph' || block.type === 'quote') {
           const Text = !detail ? 'span' : block.type === 'quote' ? 'blockquote' : 'p'
+          if (block.type === 'paragraph' && block.icon)
+            return (
+              <Text key={i} className="message-section">
+                <span>{block.icon} </span>
+                <span>{block.children.map(inline)}</span>
+              </Text>
+            )
           return (
             <Text key={i} className={block.type === 'quote' ? 'message-quote' : undefined}>
               {block.children.map(inline)}

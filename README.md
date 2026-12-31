@@ -33,7 +33,7 @@ In the secondary sidebar, expand **Channels** or **Direct messages** in Slack, o
 
 Slack groups consecutive messages from the same sender in five-minute intervals. Telegram shows topic names alongside their parent chat. The bot views show only received messages. The bot connectors never fetch conversation history or file contents.
 
-Message details render [Slack mrkdwn](https://docs.slack.dev/messaging/formatting-message-text/) and [Telegram message and caption entities](https://core.telegram.org/bots/api#messageentity). Open a message to follow links or reveal spoilers. **Copy text** copies the original text or caption, including Slack markup. Older Telegram receipts without formatting ranges stay plain.
+Message details render [Slack mrkdwn](https://docs.slack.dev/messaging/formatting-message-text/) and [Telegram message and caption entities](https://core.telegram.org/bots/api#messageentity). Slack and Slack Personal display standard emoji using the device’s emoji font. Unknown custom emoji and shortcodes inside code stay as typed. Open a message to follow links or reveal spoilers. **Copy text** copies the original text or caption, including Slack markup. Older Telegram receipts without formatting ranges stay plain.
 
 Sender names and @usernames come from accepted deliveries and the existing bot identity checks. Piteser reuses the latest known name for that ID within the same installation, including on older receipts and Slack mentions. Unknown senders keep their IDs. Original sender IDs remain in **Ingestion details**. No directory access is required.
 

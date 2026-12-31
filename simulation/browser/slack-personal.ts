@@ -8,6 +8,12 @@ import { cookieName, Pairing } from '../../apps/web/server/pairing.ts'
 import manifest from '../../manifest.slack-personal.json' with { type: 'json' }
 import { scenario } from '../harness.ts'
 
+const report = [
+  ':clipboard: *Health Report: 2 Issues*',
+  ':red_circle: *Failed: Receipt collection*\nThe latest scan failed (RECEIPT_EXPORT_INVALID_ID) at 2026-01-01T02:21:55.589Z.',
+  ':large_yellow_circle: *Warning: Processing delay*\nFour requests are still waiting for confirmation.',
+].join('\n\n')
+
 export default scenario(
   'slack-personal',
   async (sim) => {
@@ -60,7 +66,7 @@ export default scenario(
             const text = {
               GTEAM: 'Group plans',
               CPRIVATE: 'Private planning',
-              CPUBLIC: 'Team lunch at noon',
+              CPUBLIC: report,
             }[args.get('channel')!]
             return Response.json({ ok: true, messages: [message(text ?? 'Last year', 3600)] })
           }
@@ -146,7 +152,15 @@ export default scenario(
           .click()
         await page.getByText('Private planning').waitFor()
         await page.getByText('Group plans').waitFor()
-        await page.getByText('Team lunch at noon').waitFor()
+        const alert = page.locator('.message-text').filter({ hasText: 'Health Report' })
+        await alert.waitFor()
+        assert.deepEqual(await alert.locator('p.message-section').allTextContents(), [
+          '📋 Health Report: 2 Issues',
+          '🔴 Failed: Receipt collection\nThe latest scan failed (RECEIPT_EXPORT_INVALID_ID) at 2026-01-01T02:21:55.589Z.',
+          '🟡 Warning: Processing delay\nFour requests are still waiting for confirmation.',
+        ])
+        assert.equal(await alert.locator('strong').count(), 3)
+        assert.ok(await alert.evaluate((el) => el.scrollWidth <= el.clientWidth))
         await page.getByText('@Sam Lee', { exact: true }).waitFor()
         await observe('all')
         await button('Include more conversations').click()
@@ -184,6 +198,7 @@ export default scenario(
         await page.getByText('9 messages · 5 of 5 conversations').waitFor()
         await page.getByText('From last week').waitFor()
         await page.getByText('Last year').waitFor()
+        await alert.getByText('🔴 Failed:').waitFor()
         await observe('saved')
         const saved = page.getByLabel('Search saved history')
         await saved.fill('Ready to go')

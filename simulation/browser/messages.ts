@@ -158,13 +158,14 @@ export default scenario(
       await page.getByRole('dialog').waitFor({ state: 'hidden' })
       const endpoint = 'GET /org/teams/by/:workspace/:uid/review-history'
       const formatted = [
-        '<@UBOT> *Release accepted.* See <#CTEST|updates> &amp; <https://example.org/?a=1&amp;b=2|notes>.',
+        '<@UBOT> :tada: *Release accepted.* See <#CTEST|updates> &amp; <https://example.org/?a=1&amp;b=2|notes>.',
         '',
         '*What changed*',
         '• Added `' + endpoint + '`.',
         '• Based on `7e183ad`; _ready_ for ~another~ review.',
-        '&gt; Keep `*this*` literal.',
-        '```\n*raw* &lt;@UBOT&gt;\n  • not a list\n```',
+        '&gt; Keep `*this* :tada:` literal.',
+        '```\n*raw* &lt;@UBOT&gt; :wave:\n  • not a list\n```',
+        ':thumbsup::skin-tone-4: :+1: :female-technologist::skin-tone-3: :warning: :Team_Custom: :constructor:',
         '3. Check &lt;b&gt; &amp;lt; &lt;@UBOT&gt; and api_key_name.',
         '4. <custom://example|Plain text> and *unfinished',
       ].join('\n')
@@ -178,12 +179,13 @@ export default scenario(
         },
       })
       await advance(5000)
-      await slackBar.getByTitle('@Piteser Release accepted. See #updates & notes.').waitFor()
+      await slackBar.getByTitle('@Piteser 🎉 Release accepted. See #updates & notes.').waitFor()
       const preview = messageRows.locator('.snippet').first()
       await preview.getByText('@Piteser', { exact: true }).waitFor()
       assert.equal(await preview.locator('.tag').first().getAttribute('title'), 'UBOT')
       assert.equal(await preview.locator('a, ul, pre').count(), 0)
       assert.equal(await preview.locator('strong').first().textContent(), 'Release accepted.')
+      assert.match(await preview.innerText(), /🎉 Release accepted/)
       assert.equal(acks, 4)
       assert.deepEqual(await page.locator('.message-row .slack-context').allTextContents(), [
         '#CTEST',
@@ -202,8 +204,13 @@ export default scenario(
       assert.deepEqual(await body.locator('ul li code').allTextContents(), [endpoint, '7e183ad'])
       assert.equal(await body.locator('em').textContent(), 'ready')
       assert.equal(await body.locator('s').textContent(), 'another')
-      assert.equal(await body.locator('blockquote code').textContent(), '*this*')
-      assert.equal(await body.locator('pre code').textContent(), '*raw* <@UBOT>\n  • not a list')
+      assert.equal(await body.locator('blockquote code').textContent(), '*this* :tada:')
+      assert.equal(
+        await body.locator('pre code').textContent(),
+        '*raw* <@UBOT> :wave:\n  • not a list',
+      )
+      assert.match(await body.innerText(), /👍🏽 👍 👩🏼‍💻 ⚠️ :Team_Custom: :constructor:/)
+      assert.equal(await body.locator('.message-section').count(), 0)
       assert.equal(await body.locator('ol li').first().getAttribute('value'), '3')
       assert.match(await body.innerText(), /Check <b> &lt; <@UBOT> and api_key_name/)
       assert.match(await body.innerText(), /Plain text and \*unfinished/)
