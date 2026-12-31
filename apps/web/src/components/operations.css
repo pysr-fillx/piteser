@@ -110,6 +110,73 @@
 }
 .agent-body .ops-grid {
   margin-top: 8px;
+  overflow-wrap: anywhere;
+}
+.agent-work h3,
+.agent-calls,
+.agent-tools > * + .agent-permissions {
+  margin-top: 24px;
+}
+.agent-work h3 {
+  font-size: 14px;
+  margin-bottom: 8px;
+}
+.agent-work p,
+.agent-permissions p {
+  color: var(--quiet);
+  line-height: 1.6;
+}
+.agent-work dt {
+  flex: 1;
+  color: var(--ink);
+  font-weight: 530;
+}
+.agent-work dd {
+  max-width: 50%;
+}
+.agent-work small {
+  display: block;
+  color: var(--muted);
+  margin-top: 3px;
+  font:
+    400 12px/1.5 Geist,
+    system-ui,
+    sans-serif;
+}
+.agent-work a {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 12px;
+  padding-block: 11px;
+  border-top: 1px solid var(--faint);
+  font-weight: 500;
+}
+.agent-work a > svg {
+  color: var(--muted);
+}
+.agent-work a:hover,
+.agent-work a:hover > svg {
+  color: var(--accent);
+}
+.agent-permissions p {
+  display: flex;
+  gap: 10px;
+  margin-top: 13px;
+}
+.agent-permissions p svg {
+  color: var(--muted);
+  margin-top: 2px;
+}
+.agent-calls > p {
+  margin-top: 6px;
+}
+.agent-calls .op-call {
+  font-size: 12px;
+  border-color: var(--faint);
+}
+.agent-body .ask-box .op-hint {
+  min-width: 0;
 }
 .agent-icon {
   --tone: var(--accent);
@@ -268,7 +335,7 @@ a.op-hint {
 }
 @container (max-width:740px) {
   .ops-grid {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
     gap: 24px;
   }
   .agent-tools summary {
@@ -290,5 +357,21 @@ a.op-hint {
   }
   .ops .op-flex {
     flex-wrap: wrap;
+  }
+}
+@container (max-width: 43rem) {
+  .directory:has(.agent-body) .directory-list {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .directory:has(.agent-body) .directory-option {
+    gap: 7px;
+    padding: 8px 6px;
+    font-size: 12px;
+    overflow-wrap: anywhere;
+  }
+  .directory:has(.agent-body) .directory-option .agent-icon {
+    width: 26px;
+    height: 26px;
+    border-radius: 7px;
   }
 }

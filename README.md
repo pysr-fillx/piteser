@@ -69,7 +69,9 @@ Run `npm run demo:web` to try the [sample Requests dashboard](http://127.0.0.1:4
 
 ### Agent participation
 
-Open **Work → Agents** on any item. The tab and sidebar count agents who joined. Select a row to inspect its decision model, explanation and recent decisions. **Pause participation** applies to this agent on this item across edits. **Resume participation** asks the agent to decide again. Existing items without decisions can request their first review here or wait for a change.
+Open **Agents** in the main sidebar to see all six Work roles, including roles marked **Unassigned**. Select a profile to see its projects, decision models, permissions and recent Work decisions. The Deployment investigator also shows private investigation tools when available. The directory works with tools off. Opening it never starts a review or grants access.
+
+Open **Work → Agents** on any item to see its project team. The tab and sidebar count agents who joined. Select a row to inspect its decision model, explanation and recent decisions. **View in Agents** opens the full profile. **Pause participation** applies to this agent on this item across edits. **Resume participation** asks the agent to decide again. Existing items without decisions can request their first review here or wait for a change.
 
 Each [agent](packages/core/src/participation.ts) chooses independently when someone updates open Work in the dashboard. Automatic Telegram Personal triggers never start reviews. A private reply cancels pending decisions for the previous revision. **Join** records an intent to contribute. **Watch** follows changes while waiting for a condition. **Pass** leaves the agent out. Completing or cancelling work ends participation. Reopening it prompts fresh decisions. A decision grants no tools, ownership or messaging rights. Projects with automatic Runs can start a task once the current reviews and discussion have settled.
 

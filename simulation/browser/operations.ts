@@ -4,6 +4,7 @@ import { chromium } from 'playwright'
 import { messagesApp } from '../../apps/web/server/app.ts'
 import { seedOperations } from '../../apps/web/server/example.ts'
 import { labels, seedJournal } from '../../demo/journal.ts'
+import { seedWork } from '../../demo/work.ts'
 import { scenario } from '../harness.ts'
 
 export default scenario(
@@ -17,6 +18,7 @@ export default scenario(
       for (const mobile of [false, true]) {
         const directory = join(sim.directory, mobile ? 'phone' : 'desktop')
         await seedJournal(directory, sim.now())
+        seedWork(directory, sim.now())
         await seedOperations(directory)
         const app = messagesApp(directory, labels)
         const page = await browser.newPage({
@@ -122,7 +124,10 @@ export default scenario(
         const workflow = agentList.getByRole('tab', { name: /Workflow reviewer/ })
         const thread = agentList.getByRole('tab', { name: /Thread summarizer/ })
         await deployment.waitFor()
-        assert.equal(await agentList.getByRole('tab').count(), 3)
+        assert.equal(await agentList.getByRole('tab').count(), 8)
+        assert.equal(await deployment.count(), 1)
+        await agentPanel.getByRole('heading', { name: 'Work permissions' }).waitFor()
+        await agentPanel.getByText(/Deployment review v1/).waitFor()
         assert.equal(await deployment.getAttribute('aria-selected'), 'true')
         const listBox = (await agentList.boundingBox())!
         const panelBox = (await agentPanel.boundingBox())!
@@ -137,7 +142,21 @@ export default scenario(
         await button('Run example').click()
         await main.getByText(/port 3000/).waitFor()
         await main.getByText('4 tool calls', { exact: true }).waitFor()
+        await agentPanel
+          .getByRole('region', { name: 'Recent tool calls' })
+          .getByText(/CloudWatch logs/)
+          .waitFor()
         await observe('investigation')
+        await agentList.getByRole('tab', { name: /Exchange specialist.*Unassigned/ }).click()
+        await agentPanel.getByText('This role has no project or model assigned.').waitFor()
+        assert.equal(await agentPanel.getByRole('textbox').count(), 0)
+        assert.equal(await agentPanel.getByRole('link', { name: 'Inspect access' }).count(), 0)
+        await agentList.getByRole('tab', { name: /Design reviewer/ }).click()
+        await agentPanel.getByText(/Interface review v1/).waitFor()
+        await agentPanel.getByRole('link', { name: /Add sign-in to the product demo/ }).waitFor()
+        await observe('agent-design')
+        await deployment.click()
+        await agentPanel.getByText(/port 3000/).waitFor()
         await deployment.press('ArrowDown')
         await agentPanel.getByRole('heading', { name: 'Workflow reviewer' }).waitFor()
         assert.equal(await workflow.getAttribute('aria-selected'), 'true')
@@ -150,7 +169,9 @@ export default scenario(
         ])
         await button('Run example').click()
         await agentPanel.getByText('2 tool calls', { exact: true }).waitFor()
-        const failedJobs = agentPanel.locator('aside').getByText('Failed jobs', { exact: true })
+        const failedJobs = agentPanel
+          .getByRole('region', { name: 'GitHub' })
+          .getByText('Failed jobs', { exact: true })
         await failedJobs.press('Enter')
         await agentPanel.locator('aside').getByText('github_failed_jobs', { exact: true }).waitFor()
         await agentPanel
@@ -177,6 +198,15 @@ export default scenario(
         await agentPanel.getByRole('link', { name: 'Inspect access' }).click()
         await main.getByRole('status').getByText('Thread summarizer', { exact: true }).waitFor()
         assert.equal(await decisions.getByText('Allowed', { exact: true }).count(), 2)
+        await page.goto(origin + '/operations?tab=agents&agent=design')
+        const design = agentList.getByRole('tab', { name: /Design reviewer/ })
+        await design.waitFor()
+        assert.equal(await design.getAttribute('aria-selected'), 'true')
+        await agentPanel.getByRole('link', { name: /Add sign-in to the product demo/ }).click()
+        await button('Design reviewer, Joined').click()
+        await page.getByRole('link', { name: 'View in Agents' }).click()
+        await agentPanel.getByRole('heading', { name: 'Design reviewer' }).waitFor()
+        assert.equal(new URL(page.url()).searchParams.get('agent'), 'design')
         await navigate('Activity')
         await main.getByText('aws_logs', { exact: true }).waitFor()
         await observe('activity')
