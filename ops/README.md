@@ -52,6 +52,35 @@ sudo launchctl print system/io.github.piteser.bot
 
 The job starts at boot. After an unexpected listener exit, launchd restarts the supervisor, which first loads the saved working release from disk. The host never needs to fetch the application from GitHub to resume a saved release.
 
+## Optional Slack translation on Apple silicon
+
+The [paired Slack viewer](../README.md#automatic-english-translation-for-slack) can use a private MLX service on the same Mac. It loads a fixed local model offline, listens on IPv4 loopback and requires a separate bearer token. It has no upstream provider, access logs or tools. Run the following once as the service user with Python 3.12 and uv installed.
+
+```sh
+umask 077
+dir="$HOME/.local/lib/piteser/translation"
+mkdir -m 700 "$dir"
+cp ops/slack-translation.py "$dir/"
+uv venv --python 3.12 "$dir/venv"
+uv pip install --python "$dir/venv/bin/python" mlx-lm==0.32.0 starlette==1.10.0 uvicorn==0.52.2
+python3 -I -c 'import secrets, sys; open(sys.argv[1], "x").write(secrets.token_urlsafe(32) + "\n")' "$dir/key"
+```
+
+Place a trusted, complete `mlx-community/Qwen3-4B-Instruct-2507-4bit` snapshot in `$dir/model/` with its tokenizer, chat template and weights. The service was tested with revision `50d427756c6b1b2fe0c0a10f67fbda1fc8e82c1b`. Keep the directory outside the release tree. Install the agent in the service user's background domain.
+
+```sh
+mkdir -p "$HOME/Library/LaunchAgents"
+plist="$HOME/Library/LaunchAgents/io.github.piteser.translation.plist"
+python3 -I "$dir/slack-translation.py" --plist > "$plist"
+plutil -lint "$plist"
+launchctl bootstrap "user/$(id -u)" "$plist"
+launchctl print "user/$(id -u)/io.github.piteser.translation"
+```
+
+In the listener's private `slack.env`, set `PITESER_SLACK_TRANSLATION_MODEL` to the model ID above, `PITESER_SLACK_TRANSLATION_URL` to `http://127.0.0.1:48973/v1/chat/completions` and `PITESER_SLACK_TRANSLATION_API_KEY` to the contents of `$dir/key`. Keep both files at mode `0600`. The next listener start picks up the settings. Verify that a paired device shows English below a non-English Slack message. The agent needs the service user's background domain to be active. If it is unavailable, original messages remain readable.
+
+To disable translation, remove all three listener settings and restart the listener. Unload the model with `launchctl bootout "user/$(id -u)/io.github.piteser.translation"` and remove its plist to prevent future starts.
+
 ## Check and recover
 
 Run these checks as the service user.
