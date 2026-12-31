@@ -3,16 +3,18 @@ import { SetupError } from '@piteser/core/errors'
 
 export { SetupError }
 
-const settings = z
-  .object({
-    SLACK_TEAM_ID: z
-      .string()
-      .trim()
-      .regex(/^T[A-Z0-9]+$/),
-    SLACK_OWNER_ID: z
-      .string()
-      .trim()
-      .regex(/^[UW][A-Z0-9]+$/),
+const account = z.object({
+  SLACK_TEAM_ID: z
+    .string()
+    .trim()
+    .regex(/^T[A-Z0-9]+$/),
+  SLACK_OWNER_ID: z
+    .string()
+    .trim()
+    .regex(/^[UW][A-Z0-9]+$/),
+})
+const settings = account
+  .extend({
     SLACK_APP_ID: z
       .string()
       .trim()
@@ -34,6 +36,29 @@ const settings = z
     appToken: env.SLACK_APP_TOKEN,
   }))
   .readonly()
+
+const personal = account.extend({
+  SLACK_USER_TOKEN: z
+    .string()
+    .trim()
+    .regex(/^xoxp-\S+$/),
+})
+
+// A personal grant is never part of the bot or its reply settings.
+export function readSlackPersonalSettings(env: Readonly<Record<string, string | undefined>>) {
+  const mode = env.PITESER_SLACK_PERSONAL?.trim() || 'off'
+  if (mode === 'off') return
+  if (mode !== 'on') throw new SetupError('Set PITESER_SLACK_PERSONAL to on or off.')
+  if (env.PITESER_PAIRED_WEB !== 'on')
+    throw new SetupError('Slack Personal requires the paired HTTPS workspace.')
+  const result = personal.safeParse(env)
+  if (!result.success) throw invalidSetting(result.error)
+  return Object.freeze({
+    teamId: result.data.SLACK_TEAM_ID,
+    ownerId: result.data.SLACK_OWNER_ID,
+    userToken: result.data.SLACK_USER_TOKEN,
+  })
+}
 
 const agent = z
   .object({

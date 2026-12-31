@@ -136,7 +136,10 @@ export function normalize(body: unknown, identity: Identity): Delivery {
   const bots = authorizations.filter((a) => a.is_bot)
   if (bots.length) {
     if (bots.some((a) => a.user_id !== botUserId)) return 'ignored'
-  } else if (!dm && authorizations.length) {
+  } else if (authorizations.length) {
+    // A user-authorized IM may be the owner's message to another person.
+    // It is never a prompt to the bot, even for a verified app.
+    if (dm) return 'ignored'
     // A mention may carry only a user installation. Also require our exact tag below.
     if (authorizations.some((a) => !a.user_id || a.team_id !== teamId)) return 'ignored'
   } else if (!identity.appVerified) return 'ignored'

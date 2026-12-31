@@ -1,4 +1,6 @@
 import { openScribe, type ScribeService } from '@piteser/telegram/personal'
+import type { SlackPersonal } from '@piteser/slack/personal'
+import { SlackArchive, type SlackWorkspace } from '@piteser/slack/archive'
 import { serve } from '@hono/node-server'
 import { once } from 'node:events'
 import { existsSync } from 'node:fs'
@@ -33,6 +35,7 @@ export function listen(
   pairing?: Pairing,
   personal?: ScribeService,
   services?: ReturnType<typeof workServices>,
+  slackPersonal?: SlackWorkspace,
 ) {
   const reviews = pairing && !sample ? (services ?? workServices(directory)) : undefined
   const port = Number(
@@ -41,7 +44,15 @@ export function listen(
   if (!Number.isInteger(port) || port < 1 || port > 65535)
     throw new Error('Choose a valid PITESER_WEB_PORT.')
   const timers = startTimers(directory)
-  const app = messagesApp(directory, sample, timers.refresh, pairing, personal, reviews)
+  const app = messagesApp(
+    directory,
+    sample,
+    timers.refresh,
+    pairing,
+    personal,
+    reviews,
+    slackPersonal,
+  )
   const server = serve({ fetch: app.fetch, hostname: '127.0.0.1', port }, () => {
     console.log('Piteser ' + (sample ? 'sample ' : '') + 'messages at http://127.0.0.1:' + port)
   })
@@ -57,7 +68,7 @@ export function listen(
 
 // The supervisor may switch releases only after the paired server can bind and
 // the listener is connected. The ordinary local server stays a separate command.
-export function pairedWeb(directory: string) {
+export function pairedWeb(directory: string, slackPersonal?: SlackPersonal) {
   const settings = pairingSettings(directory, process.env)
   if (!existsSync(new URL('../dist/index.html', import.meta.url)))
     throw new Error('Missing web build.')
@@ -65,16 +76,21 @@ export function pairedWeb(directory: string) {
   return async () => {
     const pairing = new Pairing(settings)
     const personal = await openScribe(process.env, directory)
+    let archive: SlackArchive | undefined
     async function close() {
       try {
+        archive?.close()
         if (typeof personal === 'object') await personal.close()
       } finally {
         pairing.close()
       }
     }
     try {
-      const server = listen(directory, null, pairing, personal, reviews)
+      if (slackPersonal) archive = new SlackArchive(directory, slackPersonal)
+      const workspace = slackPersonal && archive ? { ...slackPersonal, archive } : undefined
+      const server = listen(directory, null, pairing, personal, reviews, workspace)
       await once(server, 'listening')
+      archive?.startWorker()
       return async () => {
         await Promise.all([new Promise<void>((resolve) => server.close(() => resolve())), close()])
       }

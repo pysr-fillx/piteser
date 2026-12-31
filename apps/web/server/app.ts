@@ -9,7 +9,9 @@ import { readEvents } from './read.ts'
 import { writeJournal } from './local.ts'
 import { providerReader, type StatusCommand } from './providers.ts'
 import type { ScribeService } from '@piteser/telegram/personal'
+import type { SlackWorkspace } from '@piteser/slack/archive'
 import { addPersonal } from './personal.ts'
+import { addSlackPersonal } from './slack-personal.ts'
 import { deviceCookie, deviceToken, sessionId, type Pairing } from './pairing.ts'
 
 export function messagesApi(
@@ -20,6 +22,7 @@ export function messagesApi(
   pairing?: Pairing,
   personal?: ScribeService,
   reviews?: WorkReviews,
+  slackPersonal?: SlackWorkspace,
 ) {
   const app = new Hono()
   app.use('*', async (c, next) => {
@@ -91,6 +94,7 @@ export function messagesApi(
     })
   }
   addPersonal(app, directory, pairing, sample !== null, personal)
+  addSlackPersonal(app, pairing, sample === null ? slackPersonal : undefined)
   addWork(app, directory, sample, pairing && !sample ? reviews : undefined)
   addOperations(app, directory, sample !== null, !!pairing)
   const providers = providerReader(sample !== null, runStatus)
@@ -142,8 +146,18 @@ export function messagesApp(
   pairing?: Pairing,
   personal?: ScribeService,
   reviews?: WorkReviews,
+  slackPersonal?: SlackWorkspace,
 ) {
-  const app = messagesApi(directory, sample, timersChanged, undefined, pairing, personal, reviews)
+  const app = messagesApi(
+    directory,
+    sample,
+    timersChanged,
+    undefined,
+    pairing,
+    personal,
+    reviews,
+    slackPersonal,
+  )
   const root = fileURLToPath(new URL('../dist/', import.meta.url))
   const index = serveStatic({ root, path: 'index.html' })
   if (sample) {

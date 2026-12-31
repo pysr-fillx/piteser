@@ -82,7 +82,7 @@ export function Content({
   sample,
   view = 'preview',
 }: {
-  message: Receipt
+  message: Receipt | { source: 'slack'; text: string; seq: string }
   sample: Names
   view?: 'preview' | 'conversation' | 'detail'
 }) {

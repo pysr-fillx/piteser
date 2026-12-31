@@ -40,7 +40,7 @@ import { Choice, Panel } from './components/ui/controls.tsx'
 import { SidebarProvider, SidebarInset, useSidebar } from './components/ui/sidebar.tsx'
 import { LocalEvents } from './components/local-events.tsx'
 import { TimerSidebar, timerViews, type TimerSelection } from './components/timer-sidebar.tsx'
-import { WorkspaceSidebar } from './components/workspace-sidebar.tsx'
+import { WorkspaceSidebar, type IngestionView } from './components/workspace-sidebar.tsx'
 import { Providers } from './components/providers.tsx'
 import { DevicePairing } from './components/device-pairing.tsx'
 import { PageTitle } from './components/page-title.tsx'
@@ -56,6 +56,7 @@ import { Operations } from './components/operations.tsx'
 import { usePersonalInbox } from './personal/inbox.ts'
 import { useChatFocus, ChatProvider } from './personal/work.tsx'
 import { TelegramPersonal } from './personal/workspace.tsx'
+import { SlackPersonal } from './slack-personal/workspace.tsx'
 import { ActivitySidebar } from './components/activity.tsx'
 import { awsFilters, AwsCoverage } from './components/aws.tsx'
 import { githubFilters } from './components/github.tsx'
@@ -64,7 +65,10 @@ import './messages.css'
 import './work/work.css'
 
 const searchSchema = z.object({
-  source: view.or(z.literal('personal')).optional().catch(undefined),
+  source: view
+    .or(z.enum(['personal', 'slack-personal']))
+    .optional()
+    .catch(undefined),
   target: awsScope.optional().catch(undefined),
   repo: repositoryName.optional().catch(undefined),
   range: period.optional().catch(undefined),
@@ -197,7 +201,7 @@ function Workspace({
   focus,
   openChat,
 }: {
-  active: View | 'personal' | 'work' | 'providers' | Section
+  active: IngestionView | 'work' | 'providers' | Section
   focus?: string | undefined
   openChat?: (version: string) => void
 }) {
@@ -208,6 +212,8 @@ function Workspace({
       <SidebarInset>
         {active === 'personal' ? (
           <TelegramPersonal focus={focus} />
+        ) : active === 'slack-personal' ? (
+          <SlackPersonal />
         ) : active === 'work' ? (
           <WorkDashboard />
         ) : active === 'providers' ? (
@@ -227,10 +233,11 @@ function Workspace({
         <Panel title="About Piteser" onClose={() => setHelp(false)}>
           <div className="prose">
             <p>
-              Slack shows owner direct messages and app mentions. Telegram shows private bot
-              messages from the owner. GitHub polls repositories and organizations using the
-              signed-in gh CLI. AWS reads activity for configured profiles and regions using the AWS
-              CLI. Set up the relevant connection in <code>.env</code>, run{' '}
+              Slack shows owner direct messages and app mentions. Slack Personal lets paired devices
+              read channels, direct messages and threads through your own account. Telegram shows
+              private bot messages from the owner. GitHub polls repositories and organizations using
+              the signed-in gh CLI. AWS reads activity for configured profiles and regions using the
+              AWS CLI. Set up the relevant connection in <code>.env</code>, run{' '}
               <code>npm run doctor</code> and start the listener with <code>npm start</code>.
             </p>
             <p>

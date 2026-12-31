@@ -8,6 +8,7 @@ With Node.js 24 or newer, run `npm ci` and `npm run web`, then open [Piteser](ht
 
 - [**All**](http://127.0.0.1:4173/?source=all) combines Slack, Telegram, GitHub and AWS activity, completed timers and manual entries, newest receipt first. Search or filter by event type and time range. Pending timers stay in **Timer**.
 - **Slack** shows owner direct messages and app mentions. Use the message-type menu to filter these or find messages with files.
+- [**Slack Personal**](docs/slack-personal.md) lets paired devices read public channels, private channels, DMs, group DMs and threads with a separate read-only user grant. Choose [**Saved history → Start backfill**](docs/slack-personal.md#backfill-and-search) to import available history and keep it searchable on your host.
 - **Telegram Bot** shows private messages, documents and photos sent to the bot by its owner.
 - [**GitHub**](http://127.0.0.1:4173/?source=github) shows activity across selected repositories. The sidebar and phone picker group repositories by organization. Expand or collapse an organization, choose a repository, or select **All repositories**. The **Timeline** menu filters pull requests, issues, reviews, comments, commits, CI/CD runs, deployments, releases, branches and tags. Select a row for details and a link to GitHub when available.
 - [**AWS**](http://127.0.0.1:4173/?source=aws) shows account and region timelines. Filter by API activity, Insights, sessions, alarms or ECS services. Expand **Last reported checks** to see the most recent result and time for each profile and stream.
@@ -30,7 +31,7 @@ In the secondary sidebar, expand **Channels** or **Direct messages** in Slack, o
 
 **Telegram Personal → All messages** brings approved chats together with the same grouping controls. Use **Create work** on a message or enable [per-chat work triggers](docs/telegram-personal.md#create-work-from-telegram-personal) in **Permissions**. Proposals go to **Work → All requests**. Only trusted chats should use automatic assignment. Triggers start off, and sending always requires review.
 
-Slack groups consecutive messages from the same sender in five-minute intervals. Telegram shows topic names alongside their parent chat. The ingestion views show only received messages. The bot connectors never fetch conversation history or file contents.
+Slack groups consecutive messages from the same sender in five-minute intervals. Telegram shows topic names alongside their parent chat. The bot views show only received messages. The bot connectors never fetch conversation history or file contents.
 
 Message details render [Slack mrkdwn](https://docs.slack.dev/messaging/formatting-message-text/) and [Telegram message and caption entities](https://core.telegram.org/bots/api#messageentity). Open a message to follow links or reveal spoilers. **Copy text** copies the original text or caption, including Slack markup. Older Telegram receipts without formatting ranges stay plain.
 
@@ -137,6 +138,7 @@ npm run init
 Choose the ingestion sources in the private `.env` file, or set up [Telegram Personal](docs/telegram-personal.md) on its own. [The template](.env.example) lists the settings. Keep unused groups blank. A partially configured source fails startup.
 
 - **Slack** uses Socket Mode. Install the app with [the manifest](manifest.json) and create an app-level token with `connections:write`. Set the workspace, app and human owner IDs, bot token and app token. Ingestion needs only `im:history` and `app_mentions:read`. Invite it to channels where it should receive mentions.
+- **Slack Personal** works alongside the bot or on its own. Follow the [user authorization instructions](docs/slack-personal.md) for the paired HTTPS workspace. Leave the bot's event subscriptions unchanged.
 - **Telegram Bot** uses the Bot API. Set `TELEGRAM_BOT_TOKEN` and the numeric `TELEGRAM_OWNER_ID`. Use a single long poller per token with no active webhook.
 - **GitHub** uses the [signed-in GitHub CLI](#connect-github) to read selected organizations and repositories.
 - **AWS** uses the [AWS CLI](#connect-aws) to read activity for selected profiles and regions.
@@ -211,7 +213,7 @@ An agent error or a five-minute timeout replaces the placeholder with a short fa
 | Timer    | Local text when the delay expires                                                                                  | Local timer ID                                           |
 | Manual   | Text submitted in the web app                                                                                      | Local submission ID                                      |
 
-The adapters check the installation, sender and channel before writing. Slack rejects self-events, wrong workspaces, unrelated channel messages and edits. Telegram rejects groups, forwards, protected messages, bot senders and messages from other users. Neither messaging connector backfills history.
+The adapters check the installation, sender and channel before writing. The Slack bot rejects self-events, wrong workspaces, unrelated channel messages and edits. The Telegram bot rejects groups, forwards, protected messages, bot senders and messages from other users. Neither bot backfills history. Slack Personal reads and saved history stay outside the journal, **All**, Work and agent tools.
 
 The listener saves references to Slack files hosted for the sender and to Telegram documents and photos. It never downloads files. The attachment JSON always has `ref`. Missing `name`, `type` and `size` fields are omitted. A reported zero-byte size stays zero. Telegram photos use the highest available resolution, with byte size as a fallback. The listener labels that variant `photo.jpg` and `image/jpeg`.
 

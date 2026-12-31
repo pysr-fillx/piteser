@@ -5,7 +5,9 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
-    "./installation": "./src/installation.ts"
+    "./installation": "./src/installation.ts",
+    "./personal": "./src/personal.ts",
+    "./archive": "./src/archive.ts"
   },
   "dependencies": {
     "@piteser/core": "0.1.0",
