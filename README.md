@@ -83,6 +83,10 @@ Open **Work → All requests** in the secondary sidebar, or [go straight to Requ
 
 Run `npm run demo:web` to try the [sample Requests dashboard](http://127.0.0.1:4174/work?view=requests). Accept R-12, assign it to the onboarding review, mark it fulfilled, then move it to another item and inspect its history.
 
+### Project intake
+
+[Work → Intake](docs/intake.md) evaluates new events against a per-project policy. It can watch a thread, propose an unassigned Request, suggest a link to open Work or flag something for review. Review links before applying them, especially on projects with automatic Runs. Intake is off by default. Try it offline with `npm run demo:web`.
+
 ### Agent participation
 
 Open **Agents** in the main sidebar to see all six Work roles, including roles marked **Unassigned**. Select a profile to see its projects, decision models, permissions and recent Work decisions. The Deployment investigator also shows private investigation tools when available. The directory works with tools off. Opening it never starts a review or grants access.

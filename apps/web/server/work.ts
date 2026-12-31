@@ -26,6 +26,7 @@ import { workDetail, workList, workQuery, requestQuery } from '../work-contract.
 import { writeJournal } from './local.ts'
 import { hasTable, projectReceipts, readJournal } from './read.ts'
 import { assignment, readWorkDirectory } from './work-agents.ts'
+import type { IntakeWorker } from './intake-worker.ts'
 import type { RunWorker } from './runs.ts'
 
 const joinOrigin = 'e.source=s.source AND e.account_id=s.accountId AND e.event_id=s.eventId'
@@ -149,7 +150,7 @@ function detail(db: DatabaseSync, id: number, sample: Snapshot['sample'], review
     .prepare(`
     WITH origins AS (${origins})
     SELECT max(s.id) AS linkId,coalesce(max(s.role),'request') AS role,
-      min(coalesce(s.linkedAt,assigned.snapshot->>'updatedAt')) AS linkedAt,${receiptFields}
+      min(coalesce(s.linkedAt,assigned.snapshot->>'updatedAt')) AS linkedAt,${receiptFields(db)}
     FROM origins s JOIN events e ON ${joinOrigin}
     LEFT JOIN request_history assigned ON assigned.requestId=s.requestId AND assigned.version=(
       SELECT coalesce(max(h.version),0)+1 FROM request_history h
@@ -200,6 +201,7 @@ export type WorkReviews = {
   models: DecisionModels
   discussionEnabled?: boolean
   runs?: RunWorker
+  intake?: IntakeWorker
   refresh: () => void
 }
 
@@ -276,7 +278,7 @@ export function addWork(
     const id = z.coerce.number().int().positive().safeParse(c.req.param('id'))
     if (!id.success) return c.json({ error: 'Invalid request ID.' }, 400)
     try {
-      const result = read((db) => requestInfo(db, id.data, sample))
+      const result = read((db) => requestInfo(db, id.data, sample, !!sample || !!reviews))
       if (result) return c.json(result)
     } catch (error) {
       if (!(error instanceof MissingReference))

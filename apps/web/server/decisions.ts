@@ -53,14 +53,7 @@ function discussionPrompt(agent: ProjectAgent) {
   ].join('\n')
 }
 
-// Only the paired host may opt individual agents into a provider. Neither a
-// Work command nor an agent's answer can select an endpoint or grant tools.
-export function decisionWorker(
-  directory: string,
-  env: NodeJS.ProcessEnv,
-  transport = globalThis.fetch,
-  onProgress?: () => void,
-) {
+export function workProviderKey(env: NodeJS.ProcessEnv) {
   let key = env.PITESER_WORK_AGENT_API_KEY?.trim()
   const keyFile = env.PITESER_WORK_AGENT_API_KEY_FILE?.trim()
   if (keyFile) {
@@ -72,6 +65,18 @@ export function decisionWorker(
     }
     if (!key || /[\r\n]/.test(key)) throw new Error('Invalid Work provider key file.')
   }
+  return key
+}
+
+// Only the paired host may opt individual agents into a provider. Neither a
+// Work command nor an agent's answer can select an endpoint or grant tools.
+export function decisionWorker(
+  directory: string,
+  env: NodeJS.ProcessEnv,
+  transport = globalThis.fetch,
+  onProgress?: () => void,
+) {
+  const key = workProviderKey(env)
   const models: DecisionModels = {}
   const file = env.PITESER_WORK_PROJECTS_FILE?.trim()
   if (file) {

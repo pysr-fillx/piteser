@@ -20,6 +20,7 @@ import slack from '../slack.png'
 import aws from '@lobehub/icons-static-svg/icons/aws-color.svg'
 import github from '@lobehub/icons-static-svg/icons/github.svg'
 import notion from '@lobehub/icons-static-svg/icons/notion.svg'
+import { useIntakeCount } from '../work/intake-data.ts'
 import { DisconnectDevice } from './device-pairing.tsx'
 import {
   Sidebar,
@@ -79,6 +80,7 @@ export function WorkspaceSidebar({
 }) {
   const { state, toggleSidebar, setOpenMobile } = useSidebar()
   const [open, setOpen] = useState(true)
+  const intake = useIntakeCount()
   const expanded = open && state === 'expanded'
   const [dark, setDark] = useState(() => localStorage.getItem('theme') === 'dark')
   useEffect(() => {
@@ -162,6 +164,11 @@ export function WorkspaceSidebar({
               >
                 <ListChecks size={16} />
                 <span>Work</span>
+                {!!intake.data?.review && (
+                  <span className="intake-count ml-auto" title="Intake decisions awaiting review">
+                    {intake.data.review}
+                  </span>
+                )}
               </SidebarMenuButton>
             </SidebarMenuItem>
             {section.options.map((tab) => {

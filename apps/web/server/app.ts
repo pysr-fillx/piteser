@@ -3,6 +3,8 @@ import { Hono } from 'hono'
 import { bodyLimit } from 'hono/body-limit'
 import { serveStatic } from '@hono/node-server/serve-static'
 import { request, scheduled, submission } from '../contract.ts'
+import { addIntake } from './intake.ts'
+import { sampleIntake } from './intake-worker.ts'
 import { addWork, type WorkReviews } from './work.ts'
 import { addOperations } from './operations.ts'
 import { readEvents } from './read.ts'
@@ -99,7 +101,10 @@ export function messagesApi(
   if (pairing) translator?.register(app, pairing)
   addPersonal(app, directory, pairing, sample !== null, personal)
   addSlackPersonal(app, pairing, sample === null ? slackPersonal : undefined, translator)
-  addWork(app, directory, sample, pairing && !sample ? reviews : undefined)
+  const pairedReviews = pairing && !sample ? reviews : undefined
+  const intake = sample ? sampleIntake(directory) : pairedReviews?.intake
+  addWork(app, directory, sample, pairedReviews)
+  addIntake(app, directory, !!sample, !!pairing, intake, pairedReviews)
   addOperations(app, directory, sample !== null, !!pairing)
   const providers = providerReader(sample !== null, runStatus)
   app.get('/api/providers', async (c) => c.json(await providers()))
@@ -132,10 +137,12 @@ export function messagesApi(
     const event = input.data
     try {
       writeJournal(directory, (store) => {
-        if (event.source === 'manual') store.appendLocal('manual', event.id, event.text)
-        else store.schedule(event.id, event.text, event.delaySeconds)
+        if (event.source === 'manual')
+          store.appendLocal('manual', event.id, event.text, undefined, !!pairing || !!sample)
+        else store.schedule(event.id, event.text, event.delaySeconds, !!pairing || !!sample)
       })
       if (event.source === 'timer') timersChanged?.()
+      else if (sample) await intake?.refresh()
       return c.body(null, 204)
     } catch {
       return c.text('Could not store the event.', 503)

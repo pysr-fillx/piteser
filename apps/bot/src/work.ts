@@ -322,6 +322,11 @@ export function priorCommand(db: DatabaseSync, cmd: { commandId: string }) {
 }
 
 function commit(db: DatabaseSync, cmd: { commandId: string }, apply: () => number) {
+  // Intake records the decision and its command in one transaction.
+  if (db.isTransaction) {
+    install(db)
+    return priorCommand(db, cmd) ?? apply()
+  }
   db.exec('BEGIN IMMEDIATE')
   try {
     install(db)
