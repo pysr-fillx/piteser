@@ -130,6 +130,7 @@ function Timeline({
   const rows = feed.data?.pages.flatMap((page) => page.messages).reverse() ?? []
   const now = feed.data?.pages[0]?.now
   const scroll = useRef<HTMLDivElement>(null)
+  const list = useRef<HTMLUListElement>(null)
   const follow = useRef(true)
   const previous = useRef<number | null>(null)
   const last = rows.at(-1)?.seq
@@ -143,6 +144,18 @@ function Timeline({
       previous.current = null
     } else if (follow.current) box.scrollTop = box.scrollHeight
   }, [first, last, feed.isFetchingNextPage])
+
+  // Translations can expand a message after the timeline has scrolled to the
+  // latest reply. Keep following it unless the reader has scrolled back.
+  useLayoutEffect(() => {
+    const box = scroll.current
+    if (!box || !list.current || room.source !== 'slack') return
+    const observer = new ResizeObserver(() => {
+      if (follow.current && previous.current === null) box.scrollTop = box.scrollHeight
+    })
+    observer.observe(list.current)
+    return () => observer.disconnect()
+  }, [room.source])
 
   return (
     <div
@@ -186,7 +199,7 @@ function Timeline({
           Load older messages
         </Button>
       )}
-      <ul>
+      <ul ref={list}>
         {rows.map((message, index) => {
           const name = sender(message, sample)
           const prior = rows[index - 1]

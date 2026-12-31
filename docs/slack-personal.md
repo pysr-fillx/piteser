@@ -29,7 +29,8 @@ The doctor uses [auth.test](https://docs.slack.dev/reference/methods/auth.test/)
 - **All messages** shows the latest page of messages from each included conversation, sorted by message time. Select **Include more conversations** to add up to four at a time. Slack applies [per-method rate limits](https://docs.slack.dev/apis/web-api/rate-limits/). If a request is limited, wait for the indicated delay before retrying.
 - Find a conversation in the sidebar or phone picker. **More conversations** and **Load more names** continue through Slack’s directory. Expand **Archived** to see archived conversations when available.
 - Open a conversation to read its history. Select **Load older messages** to go back further or a reply count to [read the thread](https://docs.slack.dev/reference/methods/conversations.replies/). A single open page refreshes every minute. Loading additional history pauses that refresh. Search filters the messages already loaded in the current view.
-- Personal reads never post, mark messages as read, download file contents, create Work or send data to an agent. Piteser displays message text and available file metadata. It keeps these results out of the event journal and the global **All** view. Messages independently delivered to the bot still follow the existing bot rules.
+- With [automatic English translation](../README.md#automatic-english-translation-for-slack) enabled, the host’s local model translates non-English messages as you view them, including private DMs, threads and saved results. The English text appears below the original. Search still matches the original.
+- Personal reads never post, mark messages as read, download file contents, create Work or start agent tasks. Piteser displays message text and available file metadata. It keeps these results out of the event journal and the global **All** view. Messages independently delivered to the bot still follow the existing bot rules.
 
 ## Backfill and search
 

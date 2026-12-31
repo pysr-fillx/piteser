@@ -531,6 +531,50 @@
 .message-text > * + * {
   margin-top: 0.9em;
 }
+.message-translation {
+  display: block;
+  margin-top: 6px;
+  padding-left: 9px;
+  border-left: 2px solid color-mix(in srgb, var(--accent) 36%, var(--panel));
+  color: var(--quiet);
+  text-align: left;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  line-height: 1.5;
+}
+.translation-label {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--accent);
+  font-size: 11px;
+  font-weight: 550;
+}
+.full-message > .message-translation {
+  margin-block: -5px 16px;
+  font-size: 15px;
+}
+.snippet:has(> .translation-original) {
+  display: block;
+  min-width: 0;
+}
+.translation-original,
+.snippet > .message-translation {
+  display: block;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.snippet > .message-translation {
+  border: 0;
+  padding: 0;
+  margin-block: 2px;
+}
+.snippet .translation-label {
+  display: inline-flex;
+  margin-right: 6px;
+  vertical-align: middle;
+}
 .message-text > .message-section {
   display: grid;
   grid-template-columns: 1.65em minmax(0, 1fr);

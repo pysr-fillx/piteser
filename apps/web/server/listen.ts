@@ -9,6 +9,7 @@ import { runWorker } from './runs.ts'
 import { messagesApp } from './app.ts'
 import { startTimers } from './local.ts'
 import { Pairing, pairingSettings } from './pairing.ts'
+import { slackTranslator, type SlackTranslator } from './slack-translation.ts'
 
 // Construction validates the private host settings during --doctor. Workers
 // only start once the paired listener has successfully bound its port.
@@ -36,6 +37,7 @@ export function listen(
   personal?: ScribeService,
   services?: ReturnType<typeof workServices>,
   slackPersonal?: SlackWorkspace,
+  translations?: SlackTranslator,
 ) {
   const reviews = pairing && !sample ? (services ?? workServices(directory)) : undefined
   const port = Number(
@@ -52,6 +54,7 @@ export function listen(
     personal,
     reviews,
     slackPersonal,
+    translations,
   )
   const server = serve({ fetch: app.fetch, hostname: '127.0.0.1', port }, () => {
     console.log('Piteser ' + (sample ? 'sample ' : '') + 'messages at http://127.0.0.1:' + port)
@@ -73,6 +76,7 @@ export function pairedWeb(directory: string, slackPersonal?: SlackPersonal) {
   if (!existsSync(new URL('../dist/index.html', import.meta.url)))
     throw new Error('Missing web build.')
   const reviews = workServices(directory)
+  const translations = slackTranslator(process.env)
   return async () => {
     const pairing = new Pairing(settings)
     const personal = await openScribe(process.env, directory)
@@ -88,7 +92,7 @@ export function pairedWeb(directory: string, slackPersonal?: SlackPersonal) {
     try {
       if (slackPersonal) archive = new SlackArchive(directory, slackPersonal)
       const workspace = slackPersonal && archive ? { ...slackPersonal, archive } : undefined
-      const server = listen(directory, null, pairing, personal, reviews, workspace)
+      const server = listen(directory, null, pairing, personal, reviews, workspace, translations)
       await once(server, 'listening')
       archive?.startWorker()
       return async () => {

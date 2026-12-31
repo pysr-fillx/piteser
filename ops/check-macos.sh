@@ -14,3 +14,7 @@ test "$(plutil -extract ProgramArguments.0 raw -o - "$plist")" = "$(command -v n
 test "$(basename "$(plutil -extract ProgramArguments.1 raw -o - "$plist")")" = 'service.mts'
 test -f ops/service.mts
 test "$(plutil -extract Label raw -o - "$plist")" = 'io.github.piteser.bot'
+python3 -I ops/slack-translation.py --plist > "$scratch/translation.plist"
+plutil -lint "$scratch/translation.plist"
+test "$(plutil -extract Label raw -o - "$scratch/translation.plist")" = 'io.github.piteser.translation'
+test "$(plutil -extract LimitLoadToSessionType raw -o - "$scratch/translation.plist")" = 'Background'

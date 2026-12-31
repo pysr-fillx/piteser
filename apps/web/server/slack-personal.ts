@@ -4,6 +4,7 @@ import { z } from 'zod'
 import { slackRead, slackArchiveQuery, SlackReadError } from '@piteser/slack/personal'
 import type { SlackWorkspace } from '@piteser/slack/archive'
 import { deviceToken, type Pairing } from './pairing.ts'
+import type { SlackTranslator } from './slack-translation.ts'
 
 const base = '/api/slack-personal'
 const input = z.strictObject({ account: z.string(), query: slackRead })
@@ -14,7 +15,12 @@ const archiveInput = z.discriminatedUnion('action', [
 
 // The browser never gets the OAuth token or a general Slack API proxy.
 // IDs and cursors stay out of request URLs and access logs.
-export function addSlackPersonal(app: Hono, pairing?: Pairing, client?: SlackWorkspace) {
+export function addSlackPersonal(
+  app: Hono,
+  pairing?: Pairing,
+  client?: SlackWorkspace,
+  translator?: SlackTranslator,
+) {
   app.get(base + '/status', (c) => {
     if (!pairing || !client) return c.json({ status: pairing ? 'off' : 'unpaired' })
     return c.json({
@@ -29,11 +35,21 @@ export function addSlackPersonal(app: Hono, pairing?: Pairing, client?: SlackWor
     const body = archiveInput.safeParse(await c.req.json().catch(() => null))
     if (!body.success) return c.body(null, 400)
     if (body.data.account !== client.account.id) return c.body(null, 409)
-    if (!pairing.active(deviceToken(c.req.header('cookie')))) return c.body(null, 401)
+    const token = deviceToken(c.req.header('cookie'))
+    if (!pairing.active(token)) return c.body(null, 401)
     try {
       if (body.data.action === 'search') {
         if (body.data.thread && !body.data.channel) return c.body(null, 400)
-        return c.json(client.archive.search(body.data))
+        const page = client.archive.search(body.data)
+        if (translator)
+          page.items = await Promise.all(
+            page.items.map(async ({ room, message }) => ({
+              room,
+              message: await translator.offer(message, token),
+            })),
+          )
+        if (!pairing.active(token)) return c.body(null, 401)
+        return c.json(page)
       }
       return c.json(client.archive.control(body.data.action))
     } catch (error) {
@@ -54,12 +70,17 @@ export function addSlackPersonal(app: Hono, pairing?: Pairing, client?: SlackWor
     const token = deviceToken(c.req.header('cookie'))
     const { query } = body.data
     try {
+      if (query.read === 'messages') {
+        const page = await client.messages(query)
+        if (translator)
+          page.items = await Promise.all(page.items.map((m) => translator.offer(m, token)))
+        if (!pairing.active(token)) return c.body(null, 401)
+        return c.json(page)
+      }
       const page =
         query.read === 'rooms'
           ? await client.rooms(query.cursor)
-          : query.read === 'people'
-            ? await client.people(query.cursor)
-            : await client.messages(query)
+          : await client.people(query.cursor)
       if (!pairing.active(token)) return c.body(null, 401)
       return c.json(page)
     } catch (error) {
