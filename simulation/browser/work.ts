@@ -183,6 +183,7 @@ export default scenario(
         const proposal = 'Check the back button after opening a nested screen.'
         const commands: RunCommand[] = []
         const items: WorkRun[] = []
+        let automatic = false
         await page.route(itemUrl, async (route) => {
           const res = await app.request(itemUrl, { headers: route.request().headers() })
           const detail = workDetail.parse(await res.json())
@@ -206,7 +207,16 @@ export default scenario(
               resolvedAt: null,
             })
           await route.fulfill({
-            json: { ...detail, runs: { enabled: true, baseCommit: 'a'.repeat(40), items } },
+            json: {
+              ...detail,
+              runs: {
+                enabled: true,
+                automatic,
+                baseCommit: 'a'.repeat(40),
+                model: 'gpt-6.3-astra',
+                items,
+              },
+            },
           })
         })
         await page.route(discussUrl, async (route) => {
@@ -221,11 +231,14 @@ export default scenario(
           commands.push(cmd)
           if (cmd.action === 'start') {
             assert.equal(cmd.expectedBase, 'a'.repeat(40))
+            assert.equal(cmd.expectedModel, 'gpt-6.3-astra')
             items.push({
               id: 1,
               workId: cmd.id,
               workVersion: cmd.version,
               agentId: cmd.agentId,
+              model: cmd.expectedModel,
+              checks: null,
               task: cmd.task,
               status: 'running',
               createdAt: sim.now(),
@@ -254,6 +267,10 @@ export default scenario(
         assert.equal(commands.length, 0)
         await entries.last().getByRole('button', { name: 'Review run' }).click()
         await page.getByText('a'.repeat(40), { exact: true }).waitFor()
+        await page.getByText('Decision model · gpt-6-luna', { exact: true }).waitFor()
+        await page
+          .getByText('Run model · gpt-6.3-astra · xhigh reasoning', { exact: true })
+          .waitFor()
         assert.equal(await field('Run task').inputValue(), proposal)
         assert.equal(await page.getByLabel('Joined agent').inputValue(), 'design')
         const task = 'Review the mobile layout and document the back button issue.'
@@ -278,6 +295,25 @@ export default scenario(
           commands.map(({ action }) => action),
           ['start', 'cancel'],
         )
+        automatic = true
+        const automated = items[0]!
+        automated.status = 'running'
+        automated.checks = [{ status: 'retry', feedback: 'Include the back button.' }]
+        await button('Refresh work').click()
+        await page.getByText('Automatic · Attempt 2 of 3').waitFor()
+        await page.getByText('gpt-6.3-astra · xhigh', { exact: true }).waitFor()
+        assert.equal(await button('New run').count(), 0)
+        await observe('work-automatic')
+        automated.status = 'succeeded'
+        automated.finishedAt = sim.now()
+        automated.checks.push({ status: 'passed', evidence: ['Back navigation verified.'] })
+        await button('Refresh work').click()
+        await page.getByText('Automatic · All criteria verified').waitFor()
+        const details = page.locator('.work-run-details')
+        if (!(await details.evaluate((el) => el.hasAttribute('open'))))
+          await details.locator('summary').click()
+        await page.getByText('1. Back navigation verified.').waitFor()
+        assert.equal(commands.length, 2)
         await page.unroute(itemUrl)
         await page.unroute(runUrl)
         await page.unroute(discussUrl)

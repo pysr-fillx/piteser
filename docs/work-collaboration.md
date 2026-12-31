@@ -1,13 +1,13 @@
 # Work collaboration
 
-A Work item has one discussion across its revisions. **Agents** explains who joined and why. **Discussion** is where people and joined agents coordinate. **Runs** records approved tasks and their results. Each feature works independently. Posting, resolving a topic, or running a task leaves the Work revision and its acceptance criteria unchanged.
+A Work item has one discussion across its revisions. **Agents** explains who joined and why. **Discussion** is where people and joined agents coordinate. **Runs** shows execution, corrections and evidence. Manual Runs and discussion leave the Work revision unchanged. Automatic Runs can finish Work or put it in Waiting. Neither path changes the acceptance criteria or the status of linked Requests.
 
 ## Try a discussion
 
 1. Open an active item in **Work** and check **Agents**. Only an AI agent whose latest decision was to join this revision can speak. If the team or model changed, request a new review first.
 2. Open **Discussion**. Select **Ask agents** for an existing item, or post a question such as “@design How should we show an unavailable balance?” Type `@` to see project roles and their current status. Mentioning someone gives them priority when eligible and leaves their participation unchanged.
 3. Use **Reply** to connect messages. Select a message type to record a question, proposal, dependency, blocker, commitment or disagreement. Use **Open topics** to find outstanding items, **Resolve** when settled and **Reopen topic** if something changes. Notes stay in the conversation without creating an open topic.
-4. To follow up with an approved task, choose **Review run** on a message or **Runs → New run**. Check the agent, Work revision, base commit and task text before selecting **Approve and start**. The task is editable. If the decision or base commit changes while you review, reopen the form to confirm the new details. Only the approved text and Run identifiers go to the runner.
+4. On an automated project, follow progress in **Runs**. The host can start the task with the browser closed. On a manual project, choose **Review run** on a message or **Runs → New run**. Check the agent, decision model, Run model, revision, base commit and editable task before selecting **Approve and start**. Reopen the form if a decision, model or commit changes.
 
 The standalone and sample dashboards support human discussion. Enabling AI replies or running a task requires the [paired listener](../README.md#paired-https-deployment). Closing Work ends participation and preserves the thread for reading.
 
@@ -27,7 +27,7 @@ PITESER_WORK_DISCUSSION=on
 
 ## Enable Runs for a project
 
-Runs are optional. They work independently of the discussion setting. Use one paired listener per journal. Set `PITESER_WORK_RUNS_FILE` to the absolute path of an owner-only JSON file outside all target repositories. Replace the example paths and commit with values from the host.
+Use one paired listener per journal. Set `PITESER_WORK_RUNS_FILE` to the absolute path of an owner-only JSON file outside all mapped repositories. Each entry with `automation.verifier` authorizes automatic Runs, including **existing eligible Work** at listener startup. Omit the entire `automation` field to keep per-task approval. An unmapped project cannot run.
 
 ```json
 [
@@ -35,18 +35,58 @@ Runs are optional. They work independently of the discussion setting. Use one pa
     "project": "shop",
     "repository": "/srv/src/shop",
     "base": "0123456789abcdef0123456789abcdef01234567",
-    "runner": "/srv/piteser-private/review-shop"
+    "runner": "/srv/piteser-private/edit-shop",
+    "automation": { "verifier": "/srv/piteser-private/check-shop" }
   }
 ]
 ```
 
-- Project matching follows the team rules. For example, `shop #42` matches `shop`. Supply a regular local checkout with a `.git` directory and an exact, available, lowercase 40-character commit ID. Pending changes in the source checkout are excluded.
-- Keep the trusted executable outside all mapped repositories. Use real paths owned by the service user or root. Make the config private (mode `0600`) and the launcher executable (mode `0700`). The repository, its Git directory and the executable cannot be group- or world-writable. Run `npm run doctor` to validate host settings and restart the paired listener after changing them.
-- Git isolation protects the source checkout from ordinary edits. **The runner executes with the operating system permissions of the listener.** Use a trusted launcher and add an OS sandbox if a runner may execute untrusted project code. Git isolation alone cannot restrict filesystem or network access.
+- Configure a project team with `"model": "gpt-6-luna"` for participation and discussion. Luna replies must report that exact ID. The host uses `PITESER_WORK_RUN_MODEL` for execution across projects. It defaults to `gpt-6.3-astra` with `reasoning_effort` set to `xhigh`. To upgrade, choose an exact ID that supports this effort and restart. Each Run pins the model and commit. Piteser never retries with a different model.
+- Project matching follows the team rules. For example, `shop #42` matches `shop`. Supply a regular local checkout with a `.git` directory and an available, lowercase 40-character commit ID. The host excludes uncommitted changes.
+- Add `"work": {"id": 6, "version": 3}` to a project entry to pin a particular review to its own source commit and launchers. An exact project, Work ID and revision match takes precedence over the project default. If the revision changes, only a matching new entry or the project default can run. Without a default, other revisions stay off.
+- Choose separate trusted runner and verifier executables outside all mapped repositories. Use real paths owned by the service user or root. Make the config private (mode `0600`) and launchers executable (mode `0700`). The repository, its Git directory and the executables cannot be group- or world-writable. Run `npm run doctor` to validate the settings, then restart the paired listener.
+- **Executables have the operating system permissions of the listener.** Use a separate OS sandbox for tests or other commands that may run project code. Git isolation alone cannot restrict filesystem or network access.
 
-Each approved Run imports the pinned commit into a private Git repository and creates a detached worktree at `<PITESER_DATA_DIR>/runs/run-XXXXXX/checkout`. It has no shared branches, remotes or source repository hooks. The listener invokes the configured executable in that directory without shell interpolation. It supplies a private home and temporary directory, a minimal system path and restricted Git settings. It does not forward listener credentials.
+### How automatic completion works
 
-The executable reads one JSON object from standard input. Treat the task as untrusted text.
+1. Open or active Work is eligible after decisions and any enabled discussion settle. The first Luna agent in team order with a current **Join** leads one Run for that revision. Pass, Watch, pauses, failed reviews, offline rules and earlier memberships cannot start it. A Work edit invalidates an obsolete Run. A private Telegram reply invalidates the previous revision without starting a new review.
+2. The runner receives the title as its task, the objective, every acceptance criterion and up to six recent unresolved agent messages from this revision and project when discussion is enabled. Each note is limited to 500 characters. Raw receipts, the owner, Request bodies and human posts are excluded. Only use providers approved for the selected material.
+3. A separate executable checks the worktree. It must return one evidence item per criterion to mark Work **Completed**. A correctable failure returns feedback for the next attempt in the same tree. The host allows three attempts total within the Run's 15-minute limit. A blocker, an expired time budget or exhausted attempts move Work to **Waiting** with a reason. Resume with a new active revision after addressing the blocker.
+4. **Cancel run** stops further retries on that revision. Queued automatic work survives a restart if still eligible. An interrupted launch consumes an attempt and leaves its checkout intact. A remaining attempt starts in a fresh checkout. Manual approvals are never replayed.
+5. The host writes the Run result and Work transition together. The dashboard shows the latest 30 Runs with active work first. Two Runs may execute concurrently on the host. Deliverables stay in their worktrees. Completion does not push, merge, deploy, send a reply or mark Requests fulfilled.
+
+### Bundled Astra editor and file verifier
+
+For changes verifiable from file contents, create two launchers outside the checkout. The first, `edit-shop`, selects which tracked files Astra may edit.
+
+```sh
+#!/bin/sh
+exec /opt/node/bin/node --env-file=/srv/piteser-private/review.env \
+  /srv/piteser/ops/review-runner.mts --edit src/cart.json
+```
+
+The second, `check-shop`, independently inspects the finished files.
+
+```sh
+#!/bin/sh
+exec /opt/node/bin/node --env-file=/srv/piteser-private/review.env \
+  /srv/piteser/ops/review-runner.mts --verify src/cart.json
+```
+
+Use absolute paths to Node 24 or newer and a trusted installed copy of Piteser. Keep only `PITESER_WORK_AGENT_URL` and, if needed, `PITESER_WORK_AGENT_API_KEY_FILE` in the private settings file. Use an absolute key file path. Each launcher selects 1–12 tracked UTF-8 files of at most 32 KiB each. The complete JSON prompt must fit 40,000 bytes. Each model call has a five-minute limit and an exact model check.
+
+- `--edit` applies up to 24 exact replacements per attempt in the current checkout. The host rejects unknown paths, links and ambiguous matches. The model has no shell or tools.
+- `--verify` uses a fresh Astra call with the objective, criteria and selected checkout files. It receives no executor summary or prior feedback. The host checks that each cited excerpt is present at a unique location and records the file and line. The judgment is model-based. **Use a project verifier for runtime tests, builds or other evidence that file inspection cannot establish.**
+- For a read-only review, omit the flag. The [review runner](../ops/review-runner.mts) reads pinned Git blobs and writes `piteser-review-<runId>.md` in the checkout. Subsequent attempts append the attempt number to the name. Manual Runs only record their results.
+- To check a review as the deliverable, use `--verify-report` in the second launcher with the same source selection. A separate call compares the current attempt's report with its sources and must cite a unique passage in that report for each criterion. It cannot establish a live result without evidence.
+
+For read-only reviews, both launchers may also set `PITESER_WORK_REVIEW_EVIDENCE_FILE` to an absolute owner-only JSON file outside the checkout. Include `workId`, `workVersion`, the full `baseCommit` and a `text` field for curated observations such as timestamped CI results or selected source excerpts. The host rejects mismatched bindings before sending a prompt. Keep this file under 64 KiB and the text under 30,000 characters. Only include material approved for the provider. With this file set, the source path arguments are optional.
+
+### Custom runner and verifier contract
+
+Each Run imports the pinned commit into a private Git repository and creates a detached worktree at `<PITESER_DATA_DIR>/runs/run-XXXXXX/checkout`. The tree shares no branches, remotes or source repository hooks. The listener invokes the configured executables there without shell interpolation. They get a private home, temporary directory, minimal system path and restricted Git settings. They inherit no listener credentials.
+
+Each executable reads one JSON object on standard input. Treat all task data and feedback as untrusted text. A manual Run omits the `automation` object.
 
 ```json
 {
@@ -54,23 +94,28 @@ The executable reads one JSON object from standard input. Treat the task as untr
   "workId": 6,
   "workVersion": 3,
   "agentId": "engineer",
-  "task": "Review keyboard focus and describe the missing checks.",
-  "baseCommit": "0123456789abcdef0123456789abcdef01234567"
+  "task": "Fix the missing cart total",
+  "baseCommit": "0123456789abcdef0123456789abcdef01234567",
+  "model": "gpt-6.3-astra",
+  "reasoningEffort": "xhigh",
+  "automation": {
+    "objective": "Show an unavailable total accurately.",
+    "acceptanceCriteria": ["A missing total shows Unavailable.", "A zero total still shows Free."],
+    "notes": [],
+    "attempt": 1,
+    "feedback": null
+  }
 }
 ```
 
-Exit successfully with a single JSON object on standard output, such as `{"summary":"The dialog needs a visible focus indicator."}`. Keep the summary within 2,000 characters and omit private data. The server discards standard error and rejects invalid results. Put deliverables in the checkout. The dashboard shows the summary, base commit, relative worktree path and up to 50 changed or untracked non-ignored file paths on success.
+Use the supplied model and reasoning effort. Check the actual provider response before writing a report. Return a single object on standard output with a summary of up to 2,000 characters, such as `{"model":"gpt-6.3-astra","summary":"Updated the cart configuration."}`. Update older custom runners before enabling Runs. The host rejects missing or different model IDs, including summary-only output.
 
-A maximum of two Runs can execute concurrently, with one active Run per agent per Work. Each Run has a 15-minute limit. Cancel it in **Runs**. Revising Work or revoking participation cancels obsolete tasks. After a listener restart, unfinished Runs are marked failed and require fresh approval. The dashboard shows the latest 30 Runs with active work first. The host retains launched worktrees for inspection. Remove a Run's directory only after the process has exited and you have saved any changes you want to keep. Piteser never automatically pushes, merges, deploys or marks Work complete.
+The verifier receives the same input in a new process. It must perform its own checks. Exit successfully with one of these JSON shapes.
 
-### Example Luna reviewer
+| Outcome                                                                       | Verifier output                                                                                    |
+| ----------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
+| All criteria met, one proof per criterion in order, up to 140 characters each | `{"status":"passed","evidence":["Missing total renders Unavailable.","Zero still renders Free."]}` |
+| Correctable problem, up to 800 characters                                     | `{"status":"retry","feedback":"The zero total case regressed."}`                                   |
+| Cannot proceed, up to 800 characters                                          | `{"status":"blocked","feedback":"The required test fixture is missing."}`                          |
 
-The included [review runner](../ops/review-runner.mts) is a tool-free example for text reviews. Place a launcher like this outside your source repository. Use absolute paths to Node 24 or newer, a private settings file and a trusted installed copy of Piteser.
-
-```sh
-#!/bin/sh
-exec /opt/node/bin/node --env-file=/srv/piteser-private/review.env \
-  /srv/piteser/ops/review-runner.mts src/dialog.ts README.md
-```
-
-Keep only `PITESER_WORK_AGENT_URL` and, if needed, `PITESER_WORK_AGENT_API_KEY_FILE` in the private review environment. Use an absolute key file path. Choose only files that the endpoint may receive. The launcher selects 1–12 tracked UTF-8 text files, each at most 32 KiB. The complete JSON prompt, including the task, must fit 40,000 bytes. The reviewer reads committed blobs, ignores local changes and never follows checkout symlinks. It requires the provider to return `gpt-6-luna`, writes `piteser-review-<runId>.md` and returns the same text to the dashboard. It does not edit application files or run project tests.
+Keep private data out of summaries, feedback and evidence. The host discards standard error and rejects malformed results. The dashboard lists up to 50 changed or untracked non-ignored file paths. The host retains launched worktrees for inspection. Remove a Run directory only after the process exits and you have saved any changes you want to keep.

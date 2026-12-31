@@ -188,7 +188,13 @@ function detail(db: DatabaseSync, id: number, sample: Snapshot['sample'], review
     history,
     agents: agentDetails(db, id, item.definition.project, models),
     discussion: readDiscussion(db, item, models, reviews?.discussionEnabled ?? false),
-    runs: reviews?.runs?.detail(db, item) ?? { enabled: false, baseCommit: null, items: [] },
+    runs: reviews?.runs?.detail(db, item) ?? {
+      enabled: false,
+      automatic: false,
+      baseCommit: null,
+      model: null,
+      items: [],
+    },
   })
 }
 

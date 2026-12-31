@@ -70,7 +70,7 @@ Run `npm run demo:web` to try the [sample Requests dashboard](http://127.0.0.1:4
 
 Open **Work → Agents** on any item. The tab and sidebar count agents who joined. Select a row to inspect its decision model, explanation and recent decisions. **Pause participation** applies to this agent on this item across edits. **Resume participation** asks the agent to decide again. Existing items without decisions can request their first review here or wait for a change.
 
-Each [agent](packages/core/src/participation.ts) chooses independently when someone updates open Work in the dashboard. Automatic Telegram Personal triggers never start reviews. A private reply cancels pending decisions for the previous revision. **Join** records an intent to contribute. **Watch** follows changes while waiting for a condition. **Pass** leaves the agent out. Completing or cancelling work ends participation. Reopening it prompts fresh decisions. These decisions cannot change the owner, transition work, grant tools, start runs or send messages.
+Each [agent](packages/core/src/participation.ts) chooses independently when someone updates open Work in the dashboard. Automatic Telegram Personal triggers never start reviews. A private reply cancels pending decisions for the previous revision. **Join** records an intent to contribute. **Watch** follows changes while waiting for a condition. **Pass** leaves the agent out. Completing or cancelling work ends participation. Reopening it prompts fresh decisions. A decision grants no tools, ownership or messaging rights. Projects with automatic Runs can start a task once the current reviews and discussion have settled.
 
 The sample and standalone local dashboard use offline rules. In the [sample onboarding review](http://127.0.0.1:4174/work?id=9&section=agents), Design joins, QA watches and Deployment passes. Choose **Link evidence**, search for **updated screenshots**, select the message and save. QA joins. Unlink it under **Sources** and QA returns to watching.
 
@@ -102,7 +102,7 @@ Matching ignores case and a trailing PR number such as ` #42`. Repository namesp
 
 Model selection checks the project's role override, its team model, the host's `PITESER_WORK_<ROLE>_MODEL` setting and finally the shared model, in that order. Every member of an explicit team needs a model. With no shared model, unlisted projects keep the three offline roles, each of which can opt into AI separately. See [.env.example](.env.example) for all role settings.
 
-Set `requireModelMatch` to `true` when the provider reports the exact requested model ID. The team rejects replies with a different or missing `model` field. This also applies to per-role overrides. After changing models, select **Review with new model** in an agent's details to request a new decision on the same Work revision. The earlier decision keeps its original model in history. Paused agents stay paused.
+Luna always requires the exact response model ID. Set `requireModelMatch` to `true` to enforce this for other models. The team rejects replies with a different or missing `model` field. This also applies to per-role overrides. After changing models, select **Review with new model** in an agent's details to request a new decision on the same Work revision. The earlier decision keeps its original model in history. Paused agents stay paused.
 
 Only enable a provider allowed to receive the Work title, objective, criteria, project, priority, status, counts of evidence and accepted requests, evidence types and recognized outcomes of linked GitHub workflows. Participation reviews exclude raw receipts, owner, request bodies, discussion and other agents' decisions. Each review has a 50-second deadline and no tools. Failed reviews keep previous participation and can be retried from the agent's details. AI failures never fall back to rules. Pending reviews survive a restart. A newer revision or a pause invalidates older answers.
 
@@ -110,7 +110,9 @@ Only enable a provider allowed to receive the Work title, objective, criteria, p
 
 Open **Work → Discussion** to post, reply, mention a teammate with `@`, or track an open topic. On a paired host, `PITESER_WORK_DISCUSSION=on` lets joined AI agents read eligible messages and decide when to contribute. Choose **Ask agents** on previously reviewed Work to start a round.
 
-Use **Review run** on a message or **Runs → New run** to approve a specific task for a joined agent. Each Run has its own Git worktree. Both AI discussion and Runs start disabled. See [Work collaboration](docs/work-collaboration.md) for privacy, setup, the Luna reviewer and the runner contract.
+For hands-free execution, configure [automatic Runs](docs/work-collaboration.md#enable-runs-for-a-project) on the paired host. Luna chooses whether to join and can discuss the Work. After the team settles, GPT-6.3 Astra uses `xhigh` reasoning in a private Git worktree. A separate verifier checks every completion criterion. Piteser sends feedback to Astra for corrections and records the evidence when Work completes. Unresolved blockers go to **Waiting**.
+
+Both AI discussion and Runs start disabled. Set `PITESER_WORK_RUN_MODEL` to change the execution model independently. Projects configured without a verifier keep **Review run** and **Runs → New run** for manual approvals.
 
 ## Providers
 
