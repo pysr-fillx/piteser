@@ -55,8 +55,12 @@ test('Slack Personal is opt-in, requires pairing, and cannot replace the bot ide
   for (const fields of [{ team_id: 'TOTHER' }, { user_id: 'UOTHER' }, { bot_id: 'BBOT' }])
     await assert.rejects(check(fields), /SLACK_OWNER_ID/)
   await assert.rejects(check({}, ''), /verify/)
-  await assert.rejects(check({}, scopes.replace('mpim:history,', '')), /mpim:history/)
-  await assert.rejects(check({}, scopes + ',chat:write'), /read-only/)
+  for (const granted of [scopes, 'identify,' + scopes]) {
+    assert.equal((await check({}, granted)).account.id, 'TTEST:UOWNER')
+    await assert.rejects(check({}, granted.replace('mpim:history,', '')), /mpim:history/)
+    await assert.rejects(check({}, granted + ',chat:write'), /read-only/)
+    await assert.rejects(check({}, granted + ',files:read'), /read-only/)
+  }
   await assert.rejects(check({ ok: false, error: 'xoxp-private' }), {
     message: 'Slack Personal auth.test failed. Check SLACK_USER_TOKEN and the network.',
   })

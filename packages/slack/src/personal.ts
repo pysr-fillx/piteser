@@ -209,7 +209,8 @@ export async function openSlackPersonal(
   const missing = scopes.filter((s) => s !== 'users:read' && !granted.includes(s))
   if (missing.length)
     throw new SetupError('Reinstall Slack Personal with user scopes ' + missing.join(', ') + '.')
-  if (granted.some((s) => !scopes.includes(s)))
+  // Slack can include the implicit identify scope on user grants.
+  if (granted.some((s) => s !== 'identify' && !scopes.includes(s)))
     throw new SetupError('Use only the read-only user scopes in manifest.slack-personal.json.')
 
   const account: SlackAccount = {
