@@ -35,6 +35,7 @@
     "@piteser/aws": "0.1.0",
     "@piteser/core": "0.1.0",
     "@piteser/github": "0.1.0",
+    "@piteser/notion": "0.1.0",
     "@piteser/slack": "0.1.0",
     "@piteser/telegram": "0.1.0",
     "@types/node": "24.19.5",

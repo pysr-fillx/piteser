@@ -4,6 +4,7 @@ import type { Connector } from '@piteser/core'
 import { SetupError } from '@piteser/core/errors'
 import { checkAws, createAwsConnector, readAwsSettings } from '@piteser/aws'
 import { checkGitHub, createGitHubConnector, readGitHubSettings } from '@piteser/github'
+import { checkNotion, createNotionConnector, readNotionSettings } from '@piteser/notion'
 import { checkInstallation, readSettings } from '@piteser/slack/installation'
 import { openSlackPersonal, readSlackPersonalSettings } from '@piteser/slack/personal'
 import { checkTelegram, createTelegramConnector, readTelegramSettings } from '@piteser/telegram'
@@ -62,14 +63,15 @@ try {
     throw new SetupError('Telegram Personal requires the paired HTTPS workspace.')
   const aws = readAwsSettings(env)
   const github = readGitHubSettings(env)
+  const notion = readNotionSettings(env)
   const telegram = readTelegramSettings(env)
   const user = readSlackPersonalSettings(env)
   const hasSlack =
     ['SLACK_APP_ID', 'SLACK_APP_TOKEN', 'SLACK_BOT_TOKEN'].some((key) => env[key]?.trim()) ||
     (!user && !!(env.SLACK_TEAM_ID?.trim() || env.SLACK_OWNER_ID?.trim())) ||
     env.PITESER_SLACK_REPLIES?.trim() === 'on'
-  if (!hasSlack && !user && !telegram && !personal && !github && !aws)
-    throw new SetupError('Configure Slack, Telegram, GitHub or AWS in .env.')
+  if (!hasSlack && !user && !telegram && !personal && !github && !aws && !notion)
+    throw new SetupError('Configure Slack, Telegram, GitHub, AWS or Notion in .env.')
   const slack = hasSlack ? readSettings(env) : undefined
   const directory = env.PITESER_DATA_DIR?.trim() || join(homedir(), '.local/share/piteser/ingest')
   const investigateOwner = await ownerInvestigation(directory, slack)
@@ -133,6 +135,16 @@ try {
             ' Check sign-ins and region access. The listener retries each cycle.',
         )
     }
+    if (notion) {
+      await checkNotion(notion)
+      console.log(
+        'Notion connection verified. Pages: ' +
+          notion.pages.length +
+          ', databases: ' +
+          notion.databases.length +
+          '.',
+      )
+    }
     console.log('No message sent. Start the listener to receive events.')
   } else {
     const { startListener } = await import('./listener.ts')
@@ -144,6 +156,7 @@ try {
     if (telegram) connectors.push(createTelegramConnector(telegram))
     if (github) connectors.push(createGitHubConnector(github))
     if (aws) connectors.push(createAwsConnector(aws))
+    if (notion) connectors.push(createNotionConnector(notion))
     await startListener(directory, connectors, startWeb)
   }
 } catch (error) {
