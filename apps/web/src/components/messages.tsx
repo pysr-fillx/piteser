@@ -27,6 +27,7 @@ import { Panel } from './ui/controls.tsx'
 import { ActivityTimeline } from './activity.tsx'
 import { awsFields, awsSummary, describeAws } from './aws.tsx'
 import { GitHubDetails, githubSummary, describeGitHub } from './github.tsx'
+import { NotionDetails, describeNotion, notionFields } from './notion.tsx'
 
 import {
   Avatar,
@@ -43,6 +44,7 @@ import {
 } from './message-parts.tsx'
 
 function channel(message: Receipt, sample: Names) {
+  if (message.source === 'notion') return message.notion?.database ?? 'Page'
   if (message.source === 'aws') return message.accountId + ' · ' + message.channelId
   if (message.source === 'github') return message.channelId
   if (message.source === 'manual' || message.source === 'timer') return 'Local event'
@@ -133,13 +135,14 @@ export function MessageList({
 }) {
   const local = source === 'manual' || source === 'timer'
   const combined = source === 'all'
-  const noun = local || combined || source === 'github' || source === 'aws' ? 'events' : 'messages'
+  const noun = source === 'slack' || source === 'telegram' ? 'messages' : 'events'
   const empty = {
     all: 'No events yet',
     slack: 'No Slack messages yet',
     telegram: 'No Telegram messages yet',
     aws: 'No AWS activity yet',
     github: 'No GitHub activity yet',
+    notion: 'No Notion activity yet',
     timer: 'No completed timers',
     manual: 'No manual events yet',
   }
@@ -168,23 +171,25 @@ export function MessageList({
           !local && (
             <p>
               {combined
-                ? 'Slack, Telegram, GitHub, AWS, completed timers and manual events will appear here.'
-                : source === 'aws'
-                  ? 'Activity from configured AWS profiles and regions will appear here.'
-                  : source === 'github'
-                    ? 'Activity from repositories configured for the GitHub CLI will appear here.'
-                    : source === 'slack'
-                      ? 'Direct messages and app mentions will appear here when they arrive.'
-                      : 'Private messages to your Telegram bot will appear here when they arrive.'}
+                ? 'Slack, Telegram, GitHub, AWS, Notion, completed timers and manual events will appear here.'
+                : source === 'notion'
+                  ? 'Share pages or databases with the Notion connection and add their IDs to the listener settings.'
+                  : source === 'aws'
+                    ? 'Activity from configured AWS profiles and regions will appear here.'
+                    : source === 'github'
+                      ? 'Activity from repositories configured for the GitHub CLI will appear here.'
+                      : source === 'slack'
+                        ? 'Direct messages and app mentions will appear here when they arrive.'
+                        : 'Private messages to your Telegram bot will appear here when they arrive.'}
             </p>
           )
         )}
       </div>
     )
-  if (source === 'github' || source === 'aws')
+  if (source === 'github' || source === 'aws' || source === 'notion')
     return (
       <ActivityTimeline
-        describe={source === 'aws' ? describeAws : describeGitHub}
+        describe={{ aws: describeAws, github: describeGitHub, notion: describeNotion }[source]}
         rows={rows}
         now={now ?? rows[0]!.receivedAt}
         onSelect={onSelect}
@@ -297,6 +302,10 @@ export function MessageList({
                       awsSummary(message)
                     ) : message.source === 'github' ? (
                       githubSummary(message)
+                    ) : message.source === 'notion' ? (
+                      [message.notion?.database, message.notion?.title ?? message.text]
+                        .filter(Boolean)
+                        .join(' · ')
                     ) : message.text.trim() ? (
                       <Content message={message} sample={sample} />
                     ) : (
@@ -349,6 +358,7 @@ export function Detail({
   const local = message.source === 'manual' || message.source === 'timer'
   const aws = message.source === 'aws'
   const github = message.source === 'github'
+  const notion = message.source === 'notion'
   const fields = [
     ['Source', viewNames[message.source]],
     ['Received', new Date(message.receivedAt).toLocaleString()],
@@ -357,28 +367,32 @@ export function Detail({
         ? 'Scheduled for'
         : message.source === 'manual'
           ? 'Submitted'
-          : github || aws
-            ? 'Occurred'
-            : 'Sent',
+          : notion
+            ? 'Last edited'
+            : github || aws
+              ? 'Occurred'
+              : 'Sent',
       message.occurredAt === null ? 'Unknown' : new Date(message.occurredAt).toLocaleString(),
     ],
     ...(aws
       ? awsFields(message)
-      : github
-        ? [
-            ['Author', message.senderId],
-            ['Object ID', message.messageId],
-            ['GitHub host', message.accountId],
-          ]
-        : !local
+      : notion
+        ? notionFields(message)
+        : github
           ? [
-              ['Sender', message.senderId],
-              [message.source === 'telegram' ? 'Chat' : 'Channel', message.channelId],
-              [message.source === 'telegram' ? 'Topic' : 'Thread', message.threadId],
-              ['Message ID', message.messageId],
-              [message.source === 'slack' ? 'Workspace / app' : 'Bot ID', message.accountId],
+              ['Author', message.senderId],
+              ['Object ID', message.messageId],
+              ['GitHub host', message.accountId],
             ]
-          : []),
+          : !local
+            ? [
+                ['Sender', message.senderId],
+                [message.source === 'telegram' ? 'Chat' : 'Channel', message.channelId],
+                [message.source === 'telegram' ? 'Topic' : 'Thread', message.threadId],
+                ['Message ID', message.messageId],
+                [message.source === 'slack' ? 'Workspace / app' : 'Bot ID', message.accountId],
+              ]
+            : []),
     ['Event ID', message.eventId],
   ]
   async function copyText() {
@@ -392,13 +406,17 @@ export function Detail({
   return (
     <Panel
       title={
-        aws ? 'AWS event' : github ? 'GitHub event' : local ? 'Event details' : 'Message details'
+        aws || github || notion
+          ? viewNames[message.source] + ' event'
+          : local
+            ? 'Event details'
+            : 'Message details'
       }
       drawer
       onClose={onClose}
     >
       <div className="sender-line">
-        {local ? <SourceIcon value={message.source} /> : <Avatar name={name} />}
+        {local || notion ? <SourceIcon value={message.source} /> : <Avatar name={name} />}
         <div>
           <strong>{name}</strong>
           {handle && handle !== name && <span className="sender-handle"> {handle}</span>}
@@ -442,6 +460,7 @@ export function Detail({
         </>
       )}
       {github && <GitHubDetails row={message} sample={!!sample} />}
+      {notion && <NotionDetails row={message} sample={!!sample} />}
       <EventWork message={message} sample={sample} onClose={onClose} />
       <h3>Ingestion details</h3>
       <dl>

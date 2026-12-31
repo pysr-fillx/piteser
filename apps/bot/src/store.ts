@@ -4,6 +4,7 @@ import { DatabaseSync, type StatementSync } from 'node:sqlite'
 import type { Append, Checkpoints, InboundEvent, Source } from '@piteser/core'
 import { awsDetails } from '@piteser/core/aws'
 import { githubDetails } from '@piteser/core/github'
+import { notionDetails } from '@piteser/core/notion'
 import type { WorkCommand } from '@piteser/core/work'
 import type { RequestCommand } from '@piteser/core/request'
 import type { DiscussionCommand, DiscussionResponse } from '@piteser/core/discussion'
@@ -91,6 +92,8 @@ export class EventStore {
           ON events(channel_id) WHERE source = 'github';
         CREATE INDEX IF NOT EXISTS aws_activity
           ON events(coalesce(occurred_at, received_at), seq) WHERE source = 'aws';
+        CREATE INDEX IF NOT EXISTS notion_activity
+          ON events(coalesce(occurred_at, received_at), seq) WHERE source = 'notion';
         CREATE TABLE IF NOT EXISTS checkpoints (
           source TEXT NOT NULL,
           account_id TEXT NOT NULL,
@@ -186,7 +189,9 @@ export class EventStore {
         ? JSON.stringify(githubDetails.parse(event.github))
         : event.source === 'aws'
           ? JSON.stringify(awsDetails.parse(event.aws))
-          : null,
+          : event.source === 'notion'
+            ? JSON.stringify(notionDetails.parse(event.notion))
+            : null,
     )
   }
 

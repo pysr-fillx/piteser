@@ -241,6 +241,56 @@ export async function seedJournal(directory: string, now: number) {
   try {
     const accountId = '123456789012'
     const channelId = 'us-east-1'
+    const database = '57b81342-6720-42bb-8b3a-1dc6c573e11f'
+    for (const [minutes, id, title, body, item] of [
+      [
+        7,
+        '6c57a461-4128-4980-b775-77ee9a48d40c',
+        'Prepare the mobile walkthrough',
+        'Status: In review\n☑ Record the sign-in flow\n☐ Add captions',
+        true,
+      ],
+      [
+        20,
+        '3df1f88a-2640-49ba-b49a-abd0bc94b771',
+        'Research notes',
+        'Three participants tried the new search.\n• Keep recent results within reach.\n• Make the clear button easier to find.',
+        false,
+      ],
+      [
+        1450,
+        'edd718ca-4194-4d2c-83bc-d6ef17d02f42',
+        'Review keyboard navigation',
+        'Status: Done\nChecked focus order in the release preview.',
+        true,
+      ],
+    ] as const) {
+      received = now - minutes * 60_000
+      const root = item ? database : id
+      const name = item ? 'Launch tasks' : title
+      store.checkpoints('notion').write('sample', root, 'target', {
+        name,
+        type: item ? 'database' : 'page',
+        status: 'ok',
+        checked: now - 60_000,
+      })
+      sink.ingest({
+        source: 'notion',
+        accountId: 'sample',
+        channelId: root,
+        kind: item ? 'notion_item' : 'notion_page',
+        eventId: 'sample-' + minutes,
+        threadId: id,
+        messageId: id,
+        senderId: 'UMAYA',
+        senderLabel: labels.UMAYA,
+        senderKind: 'human',
+        occurredAt: received,
+        text: title + '\n' + body,
+        notion: item ? { title, database: name, dataSource: 'Milestones' } : { title },
+        attachments: [],
+      })
+    }
     for (const stream of Object.keys(awsStreams)) {
       store.checkpoints('aws').write(accountId, channelId, 'demo/' + stream, {
         at: now - 60_000,

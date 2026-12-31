@@ -19,6 +19,7 @@ import brand from '../mark.svg'
 import slack from '../slack.png'
 import aws from '@lobehub/icons-static-svg/icons/aws-color.svg'
 import github from '@lobehub/icons-static-svg/icons/github.svg'
+import notion from '@lobehub/icons-static-svg/icons/notion.svg'
 import { DisconnectDevice } from './device-pairing.tsx'
 import {
   Sidebar,
@@ -52,7 +53,16 @@ export function SourceIcon({ value }: { value: IngestionView }) {
     case 'aws':
       return <img src={aws} width="15" height="15" alt="" />
     case 'github':
-      return <img className="github-mark" src={github} width="15" height="15" alt="" />
+    case 'notion':
+      return (
+        <img
+          className="mono-mark"
+          src={value === 'github' ? github : notion}
+          width="15"
+          height="15"
+          alt=""
+        />
+      )
     case 'timer':
       return <Timer size={15} />
     case 'manual':

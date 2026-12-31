@@ -1,5 +1,6 @@
 import type { AwsDetails, AwsKind } from './aws.ts'
 import type { GitHubDetails, GitHubKind } from './github.ts'
+import type { NotionDetails, NotionKind } from './notion.ts'
 export { SetupError } from './errors.ts'
 
 // The web app and downstream consumers use these normalized file fields.
@@ -25,7 +26,7 @@ export function attachment(
   }
 }
 
-export const sources = ['slack', 'telegram', 'github', 'aws', 'timer', 'manual'] as const
+export const sources = ['slack', 'telegram', 'github', 'aws', 'notion', 'timer', 'manual'] as const
 export type Source = (typeof sources)[number]
 
 // Display metadata never participates in routing or authorization.
@@ -72,9 +73,10 @@ export type InboundEvent = Readonly<{
   raw?: Readonly<Record<string, unknown>>
   accountId: string
   eventId: string
-  kind: 'dm' | 'mention' | 'timer' | 'manual' | GitHubKind | AwsKind
+  kind: 'dm' | 'mention' | 'timer' | 'manual' | GitHubKind | AwsKind | NotionKind
   aws?: AwsDetails | undefined
   github?: GitHubDetails | undefined
+  notion?: NotionDetails | undefined
   channelId: string
   threadId: string
   messageId: string
