@@ -272,6 +272,7 @@ export default scenario(
       assert.deepEqual(await links.allTextContents(), [
         'All',
         'Slack',
+        'Slack Personal',
         'Telegram Bot',
         'Telegram Personal',
         'GitHub',

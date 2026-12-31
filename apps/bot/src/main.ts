@@ -5,6 +5,7 @@ import { SetupError } from '@piteser/core/errors'
 import { checkAws, createAwsConnector, readAwsSettings } from '@piteser/aws'
 import { checkGitHub, createGitHubConnector, readGitHubSettings } from '@piteser/github'
 import { checkInstallation, readSettings } from '@piteser/slack/installation'
+import { openSlackPersonal, readSlackPersonalSettings } from '@piteser/slack/personal'
 import { checkTelegram, createTelegramConnector, readTelegramSettings } from '@piteser/telegram'
 
 const env = process.env
@@ -62,21 +63,27 @@ try {
   const aws = readAwsSettings(env)
   const github = readGitHubSettings(env)
   const telegram = readTelegramSettings(env)
+  const user = readSlackPersonalSettings(env)
   const hasSlack =
-    ['SLACK_TEAM_ID', 'SLACK_APP_ID', 'SLACK_APP_TOKEN', 'SLACK_BOT_TOKEN', 'SLACK_OWNER_ID'].some(
-      (key) => env[key]?.trim(),
-    ) || env.PITESER_SLACK_REPLIES?.trim() === 'on'
-  if (!hasSlack && !telegram && !personal && !github && !aws)
+    ['SLACK_APP_ID', 'SLACK_APP_TOKEN', 'SLACK_BOT_TOKEN'].some((key) => env[key]?.trim()) ||
+    (!user && !!(env.SLACK_TEAM_ID?.trim() || env.SLACK_OWNER_ID?.trim())) ||
+    env.PITESER_SLACK_REPLIES?.trim() === 'on'
+  if (!hasSlack && !user && !telegram && !personal && !github && !aws)
     throw new SetupError('Configure Slack, Telegram, GitHub or AWS in .env.')
   const slack = hasSlack ? readSettings(env) : undefined
   const directory = env.PITESER_DATA_DIR?.trim() || join(homedir(), '.local/share/piteser/ingest')
   const investigateOwner = await ownerInvestigation(directory, slack)
+  const slackPersonal = user ? await openSlackPersonal(user) : undefined
   const startWeb =
     env.PITESER_PAIRED_WEB === 'on'
-      ? (await import('../../web/server/listen.ts')).pairedWeb(directory)
+      ? (await import('../../web/server/listen.ts')).pairedWeb(directory, slackPersonal)
       : undefined
 
   if (command === '--doctor') {
+    if (slackPersonal)
+      console.log(
+        'Slack Personal workspace, owner and read-only user scopes verified. No history read.',
+      )
     if (slack) {
       const check = await checkInstallation(slack)
       console.log('Bot and workspace verified through Slack auth.test.')

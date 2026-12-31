@@ -1,0 +1,226 @@
+import assert from 'node:assert/strict'
+import { join } from 'node:path'
+import { chromium } from 'playwright'
+import { openSlackPersonal } from '@piteser/slack/personal'
+import { SlackArchive } from '@piteser/slack/archive'
+import { messagesApp } from '../../apps/web/server/app.ts'
+import { cookieName, Pairing } from '../../apps/web/server/pairing.ts'
+import manifest from '../../manifest.slack-personal.json' with { type: 'json' }
+import { scenario } from '../harness.ts'
+
+export default scenario(
+  'slack-personal',
+  async (sim) => {
+    const origin = 'https://workspace.example'
+    const pairing = new Pairing({ origin, file: join(sim.directory, 'pairing.sqlite') })
+    const actions = new Set<string>()
+    const reader = await openSlackPersonal(
+      { teamId: 'TTEST', ownerId: 'UOWNER', userToken: 'xoxp-fixture' },
+      async (url, init) => {
+        const args = new URLSearchParams(typeof init?.body === 'string' ? init.body : '')
+        const method = new URL(url).pathname
+        actions.add(method)
+        const message = (text: string, seconds: number) => ({
+          type: 'message',
+          user: 'USAM',
+          text,
+          ts: sim.now() / 1000 - seconds + '.001000',
+        })
+        const root = { ...message('Can we ship the *new design* today?', 900), reply_count: 2 }
+        const next = { response_metadata: { next_cursor: 'next' } }
+        switch (method) {
+          case '/api/auth.test':
+            return Response.json(
+              { ok: true, team: 'Design studio', team_id: 'TTEST', user_id: 'UOWNER' },
+              { headers: { 'x-oauth-scopes': manifest.oauth_config.scopes.user.join(',') } },
+            )
+          case '/api/users.list':
+            return Response.json({ ok: true, members: [{ id: 'USAM', real_name: 'Sam Lee' }] })
+          case '/api/conversations.list':
+            return Response.json({
+              ok: true,
+              channels: [
+                { id: 'DDM', user: 'USAM', is_im: true },
+                { id: 'GTEAM', name: 'Studio team', is_mpim: true },
+                { id: 'CPRIVATE', name: 'product', is_private: true },
+                { id: 'CPUBLIC', name: 'general' },
+                { id: 'CARCH', name: 'archive', is_archived: true },
+              ],
+            })
+          case '/api/conversations.history': {
+            if (args.get('channel') === 'DDM') {
+              return Response.json({
+                ok: true,
+                messages: args.has('cursor')
+                  ? [message('From last week', 604800)]
+                  : [{ ...message('I’ll review it with <@USAM>.', 300), user: 'UOWNER' }, root],
+                ...(!args.has('cursor') && next),
+              })
+            }
+            const text = {
+              GTEAM: 'Group plans',
+              CPRIVATE: 'Private planning',
+              CPUBLIC: 'Team lunch at noon',
+            }[args.get('channel')!]
+            return Response.json({ ok: true, messages: [message(text ?? 'Last year', 3600)] })
+          }
+          case '/api/conversations.replies':
+            return Response.json({
+              ok: true,
+              messages: args.has('cursor')
+                ? [message('Ready to go', 10)]
+                : [root, message('The mockups are finished', 250)],
+              ...(!args.has('cursor') && next),
+            })
+          default:
+            throw new Error('Unexpected method')
+        }
+      },
+    )
+    let now = sim.now()
+    const archive = new SlackArchive(sim.directory, reader, () => now)
+    const app = messagesApp(sim.directory, null, undefined, pairing, undefined, undefined, {
+      ...reader,
+      archive,
+    })
+    const browser = await chromium.launch()
+    try {
+      for (const mobile of [false, true]) {
+        const page = await browser.newPage({
+          serviceWorkers: 'block',
+          locale: 'en-US',
+          timezoneId: 'UTC',
+          reducedMotion: 'reduce',
+          viewport: mobile ? { width: 390, height: 844 } : { width: 1360, height: 850 },
+        })
+        page.setDefaultTimeout(5000)
+        await page.clock.setFixedTime(sim.now())
+        const failures: string[] = []
+        page.on('pageerror', (e) => failures.push(e.message))
+        await page.context().addCookies([
+          {
+            name: cookieName,
+            value: pairing.pair(pairing.issue())!,
+            url: origin,
+            secure: true,
+            httpOnly: true,
+          },
+        ])
+        await page.route('**/*', async (route) => {
+          const req = route.request()
+          if (new URL(req.url()).origin !== origin) {
+            failures.push('Unexpected external request')
+            return route.abort()
+          }
+          const response = await app.request(req.url(), {
+            method: req.method(),
+            body: req.postData(),
+            headers: { ...(await req.allHeaders()), 'x-forwarded-proto': 'https' },
+          })
+          await route.fulfill({
+            status: response.status,
+            headers: Object.fromEntries(response.headers),
+            body: Buffer.from(await response.arrayBuffer()),
+          })
+        })
+        const button = (name: string) => page.getByRole('button', { name, exact: true })
+        const observe = async (name: string) => {
+          await page.evaluate(async () => {
+            await document.fonts.ready
+          })
+          const label = 'slack-personal-' + name + (mobile ? '-mobile' : '')
+          assert.equal(
+            await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
+            true,
+            label,
+          )
+          assert.deepEqual(failures, [])
+          sim.step(label, await page.title())
+          if (process.env.PITESER_SIM_CAPTURE)
+            await page.screenshot({ path: join(process.env.PITESER_SIM_CAPTURE, label + '.png') })
+        }
+        await page.goto(origin + '/operations?tab=connections')
+        await page
+          .getByRole('main')
+          .getByRole('link', { name: /Slack Personal.*Open chats/ })
+          .click()
+        await page.getByText('Private planning').waitFor()
+        await page.getByText('Group plans').waitFor()
+        await page.getByText('Team lunch at noon').waitFor()
+        await page.getByText('@Sam Lee', { exact: true }).waitFor()
+        await observe('all')
+        await button('Include more conversations').click()
+        await page.getByText('Last year').waitFor()
+        if (mobile) await button('All messages').click()
+        await page.getByLabel('Find a conversation').fill('sam')
+        await button('Sam Lee').click()
+        await button('Load older messages').click()
+        await page.getByText('From last week').waitFor()
+        await observe('dm')
+        await button('Refresh messages').click()
+        await page.getByText('From last week').waitFor({ state: 'hidden' })
+        await button('Load older messages').click()
+        await page.getByText('From last week').waitFor()
+        const search = page.getByLabel('Search loaded messages')
+        await search.fill('design')
+        await page.getByText('From last week').waitFor({ state: 'hidden' })
+        await button('2 replies').click()
+        const thread = page.getByRole('dialog')
+        await thread.getByText('The mockups are finished').waitFor()
+        await button('Load more replies').click()
+        await thread.getByText('Ready to go').waitFor()
+        await observe('thread')
+        await page.keyboard.press('Escape')
+        await thread.waitFor({ state: 'hidden' })
+        await button('Saved history').click()
+        await observe('before-backfill')
+        await button('Start backfill').click()
+        await button('Pause').waitFor()
+        for (let i = 0; i < 10; i++) {
+          now += 4000
+          await archive.step()
+        }
+        await button('Refresh saved history').click()
+        await page.getByText('9 messages · 5 of 5 conversations').waitFor()
+        await page.getByText('From last week').waitFor()
+        await page.getByText('Last year').waitFor()
+        await observe('saved')
+        const saved = page.getByLabel('Search saved history')
+        await saved.fill('Ready to go')
+        await page.getByText('From last week').waitFor({ state: 'hidden' })
+        await page.getByText('Ready to go').waitFor()
+        await button('Open thread').click()
+        await thread.getByText('The mockups are finished').waitFor()
+        await observe('saved-thread')
+        await page.keyboard.press('Escape')
+        await thread.waitFor({ state: 'hidden' })
+        await button('Pause').click()
+        await button('Resume').click()
+        await button('Pause').click()
+        await button('Remove saved history').click()
+        await button('Delete from host').click()
+        await button('Start backfill').waitFor()
+        assert.equal(archive.status().messages, 0)
+        assert(!page.url().includes('Ready'))
+        assert(!page.url().includes('DDM'))
+        assert.equal(
+          await page.getByRole('button', { name: /send|create work|ask agent/i }).count(),
+          0,
+        )
+        await page.close()
+      }
+      assert.deepEqual([...actions].sort(), [
+        '/api/auth.test',
+        '/api/conversations.history',
+        '/api/conversations.list',
+        '/api/conversations.replies',
+        '/api/users.list',
+      ])
+    } finally {
+      await browser.close()
+      archive.close()
+      pairing.close()
+    }
+  },
+  'browser',
+)

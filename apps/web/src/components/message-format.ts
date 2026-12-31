@@ -18,7 +18,10 @@ const text = (value: string): Part => ({ type: 'text', value })
 
 // Slack stores provider markup. Let the parser distinguish escaped references
 // from actual tags, and use literal values for code and unknown emoji.
-export function slackParts(message: Receipt, sample: Names) {
+export function slackParts(
+  message: Pick<Receipt, 'text'> & Partial<Pick<Receipt, 'profiles' | 'kind'>>,
+  sample: Names,
+) {
   const names = new Map(message.profiles?.map((p) => [p.id, p.username || p.name]))
   // Older journals have no profiles. The router requires an exact tag for our
   // app on every mention, so a single distinct user tag is unambiguous.

@@ -1,0 +1,21 @@
+{
+  "display_information": {
+    "name": "Piteser Personal",
+    "description": "Read your Slack conversations in the paired Piteser workspace."
+  },
+  "oauth_config": {
+    "scopes": {
+      "user": [
+        "channels:read",
+        "channels:history",
+        "groups:read",
+        "groups:history",
+        "im:read",
+        "im:history",
+        "mpim:read",
+        "mpim:history",
+        "users:read"
+      ]
+    }
+  }
+}

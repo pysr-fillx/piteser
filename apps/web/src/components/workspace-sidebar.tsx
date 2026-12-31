@@ -35,14 +35,16 @@ import {
   useSidebar,
 } from './ui/sidebar.tsx'
 
-const ingestion = view.options.flatMap<View | 'personal'>((item) =>
-  item === 'telegram' ? [item, 'personal'] : [item],
+export type IngestionView = View | 'personal' | 'slack-personal'
+const ingestion = view.options.flatMap<IngestionView>((item) =>
+  item === 'telegram' ? [item, 'personal'] : item === 'slack' ? [item, 'slack-personal'] : [item],
 )
-export function SourceIcon({ value }: { value: View | 'personal' }) {
+export function SourceIcon({ value }: { value: IngestionView }) {
   switch (value) {
     case 'all':
       return <Layers size={15} />
     case 'slack':
+    case 'slack-personal':
       return <img src={slack} width="15" height="15" alt="" />
     case 'personal':
     case 'telegram':
@@ -62,7 +64,7 @@ export function WorkspaceSidebar({
   active,
   onHelp,
 }: {
-  active: View | 'personal' | 'work' | 'providers' | Section
+  active: IngestionView | 'work' | 'providers' | Section
   onHelp: () => void
 }) {
   const { state, toggleSidebar, setOpenMobile } = useSidebar()
@@ -125,7 +127,9 @@ export function WorkspaceSidebar({
                             ? 'Telegram Bot'
                             : value === 'personal'
                               ? 'Telegram Personal'
-                              : viewNames[value]}
+                              : value === 'slack-personal'
+                                ? 'Slack Personal'
+                                : viewNames[value]}
                         </span>
                       </SidebarMenuSubButton>
                     </SidebarMenuSubItem>
