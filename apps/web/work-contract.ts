@@ -109,6 +109,7 @@ export const requestList = z.object({
 export type RequestRow = z.infer<typeof requestList>['rows'][number]
 export const requestDetail = z.object({
   item: request,
+  intakeProject: z.string().optional(),
   event: receipt,
   sample: snapshot.shape.sample,
   workTitle: z.string().nullable(),

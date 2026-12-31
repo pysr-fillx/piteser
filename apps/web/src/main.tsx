@@ -102,7 +102,7 @@ const workRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/work',
   validateSearch: z.object({
-    view: z.literal('requests').optional().catch(undefined),
+    view: z.enum(['requests', 'intake']).optional().catch(undefined),
     section: z
       .enum(['requests', 'discussion', 'agents', 'runs', 'sources', 'history'])
       .optional()

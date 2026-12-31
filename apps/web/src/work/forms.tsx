@@ -33,11 +33,17 @@ import { excerpt, requestLabels, stamp } from './parts.tsx'
 export function WorkForm({
   item,
   request,
+  intakeProject,
   message,
   sample,
   onClose,
   onSaved,
-}: DialogProps & { item?: Work; message?: Receipt; request?: Request }) {
+}: DialogProps & {
+  item?: Work
+  message?: Receipt
+  request?: Request
+  intakeProject?: string | undefined
+}) {
   const save = useSaveWork(onSaved)
   const [issue, setIssue] = useState('')
   const initial = item?.definition
@@ -153,10 +159,16 @@ export function WorkForm({
               name="project"
               placeholder="Optional"
               maxLength={80}
-              defaultValue={initial?.project}
+              defaultValue={initial?.project ?? intakeProject}
             />
           </label>
         </div>
+        {intakeProject && (
+          <p>
+            Intake suggested this project. Check it before creating Work. Enabled projects may start
+            an automatic Run.
+          </p>
+        )}
         <details open={!!initial?.owner || !!initial?.period}>
           <summary>Owner and reporting period</summary>
           <label>

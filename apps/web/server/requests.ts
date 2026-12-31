@@ -3,13 +3,16 @@ import type { z } from 'zod'
 import { getRequest, requestFromRow } from '../../bot/src/requests.ts'
 import type { Snapshot } from '../contract.ts'
 import { requestDetail, requestList, type requestQuery } from '../work-contract.ts'
-import { projectReceipts } from './read.ts'
+import { hasTable, projectReceipts } from './read.ts'
 
-export const receiptFields = `
+export function receiptFields(db: DatabaseSync) {
+  const details = db.prepare("SELECT 1 FROM pragma_table_info('events') WHERE name='details'").get()
+  return `
   e.seq,e.source,e.kind,e.account_id AS accountId,e.event_id AS eventId,
   e.channel_id AS channelId,e.thread_id AS threadId,e.message_id AS messageId,
   e.sender_id AS senderId,e.sender_kind AS senderKind,e.sender_label AS senderLabel,
-  e.occurred_at AS occurredAt,e.received_at AS receivedAt,e.text,e.attachments,e.entities,e.details`
+  e.occurred_at AS occurredAt,e.received_at AS receivedAt,e.text,e.attachments,e.entities${details ? ',e.details' : ''}`
+}
 const join = `FROM work_requests r JOIN events e
   ON e.source=r.source AND e.account_id=r.accountId AND e.event_id=r.eventId
   LEFT JOIN work w ON w.id=r.workId`
@@ -90,15 +93,35 @@ export function requests(
   })
 }
 
-export function requestInfo(db: DatabaseSync, id: number, sample: Snapshot['sample']) {
+export function requestInfo(
+  db: DatabaseSync,
+  id: number,
+  sample: Snapshot['sample'],
+  includeIntake = false,
+) {
   const item = getRequest(db, id)
   const row = db
-    .prepare(`SELECT ${receiptFields},w.definition->>'title' AS workTitle ${join} WHERE r.id=?`)
+    .prepare(`SELECT ${receiptFields(db)},w.definition->>'title' AS workTitle ${join} WHERE r.id=?`)
     .get(id)!
   const [event] = projectReceipts(db, [row])
   const history = db
     .prepare('SELECT note,snapshot FROM request_history WHERE requestId=? ORDER BY version DESC')
     .all(id)
     .map((h) => ({ note: h.note, snapshot: JSON.parse(String(h.snapshot)) }))
-  return requestDetail.parse({ item, event, workTitle: row.workTitle, sample, history })
+  const intakeProject =
+    includeIntake && hasTable(db, 'intake_proposals')
+      ? db
+          .prepare(
+            'SELECT d.project FROM intake_proposals p JOIN intake_decisions d ON d.id=p.decisionId WHERE p.requestId=?',
+          )
+          .get(id)?.project
+      : undefined
+  return requestDetail.parse({
+    item,
+    event,
+    intakeProject,
+    workTitle: row.workTitle,
+    sample,
+    history,
+  })
 }

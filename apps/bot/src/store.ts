@@ -118,13 +118,21 @@ export class EventStore {
             `ALTER TABLE events ADD COLUMN ${name} TEXT CHECK (${name} IS NULL OR json_valid(${name}))`,
           )
       }
+      // Only standalone entries submitted by a paired user opt into intake.
+      // Work's synthetic manual receipts and legacy timers stay passive.
+      for (const table of ['events', 'timers']) {
+        if (
+          !this.db.prepare("SELECT 1 FROM pragma_table_info(?) WHERE name='user_input'").get(table)
+        )
+          this.db.exec('ALTER TABLE ' + table + ' ADD COLUMN user_input INTEGER NOT NULL DEFAULT 0')
+      }
       upgradeRequests(this.db)
       this.db.exec('COMMIT')
       this.insert = this.db.prepare(`
         INSERT INTO events (
           source, account_id, event_id, kind, channel_id, thread_id, message_id,
-          sender_id, sender_kind, sender_label, occurred_at, received_at, text, attachments, entities, raw, details
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          sender_id, sender_kind, sender_label, occurred_at, received_at, text, attachments, entities, raw, details, user_input
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(source, account_id, event_id) DO NOTHING
       `)
       this.profile = this.db.prepare(`
@@ -165,7 +173,7 @@ export class EventStore {
     }
   }
 
-  private insertEvent(event: InboundEvent) {
+  private insertEvent(event: InboundEvent, userInput = false) {
     return this.insert.run(
       event.source,
       event.accountId,
@@ -192,6 +200,7 @@ export class EventStore {
           : event.source === 'notion'
             ? JSON.stringify(notionDetails.parse(event.notion))
             : null,
+      Number(userInput),
     )
   }
 
@@ -214,21 +223,32 @@ export class EventStore {
     }
   }
 
-  appendLocal(source: 'manual' | 'timer', id: string, text: string, occurredAt = this.now()) {
-    return this.append({
-      source,
-      accountId: 'local',
-      eventId: id,
-      kind: source,
-      channelId: source,
-      threadId: id,
-      messageId: id,
-      senderId: source === 'manual' ? 'owner' : 'timer',
-      senderKind: source === 'manual' ? 'owner' : 'system',
-      occurredAt,
-      text,
-      attachments: [],
-    })
+  appendLocal(
+    source: 'manual' | 'timer',
+    id: string,
+    text: string,
+    occurredAt = this.now(),
+    userInput = false,
+  ) {
+    return this.insertEvent(
+      {
+        source,
+        accountId: 'local',
+        eventId: id,
+        kind: source,
+        channelId: source,
+        threadId: id,
+        messageId: id,
+        senderId: source === 'manual' ? 'owner' : 'timer',
+        senderKind: source === 'manual' ? 'owner' : 'system',
+        occurredAt,
+        text,
+        attachments: [],
+      },
+      userInput,
+    ).changes === 1
+      ? ('stored' as const)
+      : ('duplicate' as const)
   }
 
   personalWork(signal: WorkSignal) {
@@ -283,16 +303,16 @@ export class EventStore {
     return finishDiscussion(this.db, job, result, this.now())
   }
 
-  schedule(id: string, text: string, delaySeconds: number) {
+  schedule(id: string, text: string, delaySeconds: number, userInput = false) {
     // Retrying a lost response must never reset the countdown or refire a timer.
     this.db
       .prepare(`
-      INSERT INTO timers(id, text, due_at)
-      SELECT ?, ?, ? WHERE NOT EXISTS (
+      INSERT INTO timers(id, text, due_at, user_input)
+      SELECT ?, ?, ?, ? WHERE NOT EXISTS (
         SELECT 1 FROM events WHERE source = 'timer' AND account_id = 'local' AND event_id = ?
       ) ON CONFLICT(id) DO NOTHING
     `)
-      .run(id, text, this.now() + delaySeconds * 1000, id)
+      .run(id, text, this.now() + delaySeconds * 1000, Number(userInput), id)
   }
 
   cancelTimer(id: string) {
@@ -308,7 +328,13 @@ export class EventStore {
         .prepare('SELECT * FROM timers WHERE due_at <= ? ORDER BY due_at, id')
         .all(now)
       for (const row of rows)
-        this.appendLocal('timer', String(row.id), String(row.text), Number(row.due_at))
+        this.appendLocal(
+          'timer',
+          String(row.id),
+          String(row.text),
+          Number(row.due_at),
+          Boolean(row.user_input),
+        )
       this.db.prepare('DELETE FROM timers WHERE due_at <= ?').run(now)
       this.db.exec('COMMIT')
     } catch (error) {

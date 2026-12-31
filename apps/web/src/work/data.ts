@@ -17,7 +17,7 @@ import {
 } from '../../work-contract.ts'
 import { checkResponse } from '../data.ts'
 
-async function read<T>(url: string, signal: AbortSignal, schema: z.ZodType<T>) {
+export async function read<T>(url: string, signal: AbortSignal, schema: z.ZodType<T>) {
   const response = await fetch(url, {
     signal,
     cache: 'no-store',

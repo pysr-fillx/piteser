@@ -39,9 +39,13 @@ export default scenario(
             !(
               req.method() === 'GET' ||
               (req.method() === 'POST' &&
-                ['/api/work', '/api/requests', '/api/participation', '/api/discussion'].some(
-                  (path) => req.url() === origin + path,
-                ))
+                [
+                  '/api/work',
+                  '/api/requests',
+                  '/api/participation',
+                  '/api/discussion',
+                  '/api/intake',
+                ].some((path) => req.url() === origin + path))
             )
           ) {
             errors.push('Unexpected request ' + req.method())
@@ -474,6 +478,55 @@ export default scenario(
         await title('Draft an internal update.').waitFor()
         await button('Request status, Proposed').waitFor()
         await observe('request-manual')
+        if (mobile) {
+          await button('Back to requests').click()
+          await button('Work views, All requests').click()
+        }
+        await button('Intake').click()
+        await button('Set up intake').click()
+        await button('New policy').click()
+        await page.getByRole('combobox', { name: 'Project', exact: true }).fill('Checkout')
+        await field('What deserves attention?').fill(
+          'Review explicit requests for checkout changes.',
+        )
+        await page.getByLabel('Share event text with the intake model').check()
+        await observe('intake-new-policy')
+        await button('Save paused').click()
+        await button('Enable').click()
+        await button('Enable policy').click()
+        await button('Pause').waitFor()
+        await button('Close').click()
+        const entry = await app.request(origin + '/api/events', {
+          method: 'POST',
+          headers: { origin, 'content-type': 'application/json', 'x-piteser': 'messages' },
+          body: JSON.stringify({
+            source: 'manual',
+            id: 'a2f03e92-2be5-4ed3-bd01-5f94bf793830',
+            text: 'Check the mobile checkout flow.',
+          }),
+        })
+        assert.equal(entry.status, 204)
+        await button('Refresh intake').click()
+        await page.getByText('Check the mobile checkout flow.', { exact: true }).waitFor()
+        await observe('intake-decisions')
+        await button('Original event').click()
+        await page.getByRole('dialog', { name: 'Decision sources' }).waitFor()
+        await page.getByText('Open details').click()
+        await page.getByRole('dialog', { name: 'Event details' }).waitFor()
+        await button('Close').click()
+        await button('Close').click()
+        await button('Useful').click()
+        await page.getByText('Nothing needs review.').waitFor()
+        if (mobile) await button('Work views, Needs review').click()
+        await button('All decisions').click()
+        await page.getByText(/Marked useful/).waitFor()
+        await page.getByRole('button', { name: /^Open R-/ }).click()
+        await title('Check the mobile checkout flow.').waitFor()
+        await button('Request status, Proposed').waitFor()
+        await page.getByText('Intake · Checkout').waitFor()
+        await button('Create work').click()
+        assert.equal(await field('Project').inputValue(), 'Checkout')
+        await button('Cancel').click()
         assert.deepEqual(errors, [])
         await page.close()
       }

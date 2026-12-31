@@ -95,6 +95,7 @@ export function RequestInspector({ data }: { data: RequestDetail }) {
         <ChevronRight size={13} />
         <SourceIcon value={event.source} />
         <span>{sender(event, sample)}</span>
+        {data.intakeProject && <span>Intake · {data.intakeProject}</span>}
         <span className="grow" />
         <Button
           size="small"
@@ -187,7 +188,12 @@ export function RequestInspector({ data }: { data: RequestDetail }) {
         (dialog.mode === 'edit' ? (
           <RequestForm request={dialog.request} message={event} sample={sample} {...props} />
         ) : dialog.mode === 'create' ? (
-          <WorkForm request={dialog.request} onClose={close} onSaved={openWork} />
+          <WorkForm
+            intakeProject={data.intakeProject}
+            request={dialog.request}
+            onClose={close}
+            onSaved={openWork}
+          />
         ) : (
           <AssignForm request={dialog.request} unassign={dialog.mode === 'unassign'} {...props} />
         ))}

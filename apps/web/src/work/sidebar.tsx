@@ -1,4 +1,6 @@
 import { useNavigate } from '@tanstack/react-router'
+import { useIntakeCount } from './intake-data.ts'
+import { ListFilter } from 'lucide-react'
 import { requestStatus } from '@piteser/core/request'
 import { useState } from 'react'
 import {
@@ -99,6 +101,7 @@ export function WorkSidebar({
 }) {
   const [picker, setPicker] = useState(false)
   const navigate = useNavigate()
+  const intake = useIntakeCount()
   const list = requestMode ? requests : work
   const page = list.data?.pages[0]
   const workCounts = work.data?.pages[0]?.counts
@@ -159,6 +162,15 @@ export function WorkSidebar({
     <nav aria-label="Work views" className="work-views">
       {workView('all')}
       {requestView('all')}
+      <button
+        className="room"
+        onClick={() => void navigate({ to: '/work', search: { view: 'intake' } })}
+      >
+        <ListFilter size={15} /> Intake
+        {!!intake.data?.review && (
+          <span className="work-total intake-count">{intake.data.review}</span>
+        )}
+      </button>
       {requestMode ? requestView('unassigned') : workView('followup')}
       <h3>Status</h3>
       {requestMode ? requestStatus.options.map(requestView) : workStatus.options.map(workView)}

@@ -7,6 +7,7 @@ import { Button } from '../components/ui/button.tsx'
 import { useSidebar } from '../components/ui/sidebar.tsx'
 import { PageTitle } from '../components/page-title.tsx'
 import { useWorkItem, useWorkList, useRequestItem, useRequestList } from './data.ts'
+import { Intake } from './intake.tsx'
 import { WorkForm } from './forms.tsx'
 import { WorkInspector } from './inspector.tsx'
 import { WorkSidebar } from './sidebar.tsx'
@@ -15,6 +16,7 @@ import { RequestInspector } from './request-inspector.tsx'
 
 export function WorkDashboard() {
   const { view } = useSearch({ from: '/work' })
+  if (view === 'intake') return <Intake />
   return <Workspace key={view ?? 'work'} />
 }
 

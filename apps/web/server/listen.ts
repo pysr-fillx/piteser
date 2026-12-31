@@ -5,6 +5,7 @@ import { serve } from '@hono/node-server'
 import { once } from 'node:events'
 import { existsSync } from 'node:fs'
 import { decisionWorker } from './decisions.ts'
+import { configuredIntake, sampleIntake } from './intake-worker.ts'
 import { runWorker } from './runs.ts'
 import { messagesApp } from './app.ts'
 import { startTimers } from './local.ts'
@@ -15,15 +16,19 @@ import { slackTranslator, type SlackTranslator } from './slack-translation.ts'
 // only start once the paired listener has successfully bound its port.
 export function workServices(directory: string, env = process.env, transport = globalThis.fetch) {
   const reviews = decisionWorker(directory, env, transport, () => runs.refresh())
+  const intake = configuredIntake(directory, env, transport)
   const runs = runWorker(directory, env, reviews.models)
   return {
     ...reviews,
+    ...(intake && { intake }),
     runs,
     start: () => {
+      intake?.start()
       runs.refresh()
       void reviews.refresh()
     },
     stop: () => {
+      intake?.stop()
       reviews.stop()
       runs.stop()
     },
@@ -46,6 +51,7 @@ export function listen(
   if (!Number.isInteger(port) || port < 1 || port > 65535)
     throw new Error('Choose a valid PITESER_WEB_PORT.')
   const timers = startTimers(directory)
+  const demoIntake = sample ? sampleIntake(directory) : undefined
   const app = messagesApp(
     directory,
     sample,
@@ -63,6 +69,11 @@ export function listen(
     server.once('listening', reviews.start)
     server.once('close', reviews.stop)
     server.once('error', reviews.stop)
+  }
+  if (demoIntake) {
+    server.once('listening', demoIntake.start)
+    server.once('close', demoIntake.stop)
+    server.once('error', demoIntake.stop)
   }
   server.once('close', timers.stop)
   server.once('error', timers.stop)
