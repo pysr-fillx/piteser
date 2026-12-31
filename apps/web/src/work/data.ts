@@ -1,7 +1,8 @@
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useRef } from 'react'
+import { useEffect, useRef } from 'react'
 import { z } from 'zod'
 import { workCommand, type WorkCommand } from '@piteser/core/work'
+import { participationCommand, type ParticipationCommand } from '@piteser/core/participation'
 import { requestCommand, type RequestCommand } from '@piteser/core/request'
 import {
   workDetail,
@@ -53,24 +54,46 @@ export function useRequestList(filter: RequestFilter, q: string, event?: number,
   return useList('requests', requestList, filter, q, event, enabled)
 }
 
-function useItem<T>(resource: string, schema: z.ZodType<T>, id: number | undefined) {
-  return useQuery({
+function useItem<T>(
+  resource: string,
+  schema: z.ZodType<T>,
+  id: number | undefined,
+  pending?: (data: T) => boolean,
+) {
+  return useQuery<T>({
     queryKey: ['work', resource, 'item', id],
     enabled: !!id,
+    refetchInterval: ({ state }) => (state.data && pending?.(state.data) ? 1500 : false),
     retry: false,
     gcTime: 0,
     queryFn: ({ signal }) => read('/api/' + resource + '/' + id, signal, schema),
   })
 }
 export function useWorkItem(id: number | undefined) {
-  return useItem('work', workDetail, id)
+  const client = useQueryClient()
+  const result = useItem('work', workDetail, id, (data) =>
+    data.agents.some((agent) => agent.history[0]?.action === 'pending'),
+  )
+  const joined = result.data?.agents.filter((a) => a.participation?.status === 'joined').length
+  const previous = useRef<{ id: number | undefined; joined: number | undefined }>(undefined)
+  useEffect(() => {
+    if (
+      previous.current &&
+      previous.current.id === id &&
+      previous.current.joined !== undefined &&
+      previous.current.joined !== joined
+    )
+      void client.invalidateQueries({ queryKey: ['work', 'work', 'list'] })
+    previous.current = { id, joined }
+  }, [id, joined, client])
+  return result
 }
 export function useRequestItem(id: number | undefined) {
   return useItem('requests', requestDetail, id)
 }
 
 type Action<T> = T extends { commandId: string } ? Omit<T, 'commandId'> : never
-function useSave<T extends WorkCommand | RequestCommand>(
+function useSave<T extends WorkCommand | RequestCommand | ParticipationCommand>(
   resource: string,
   schema: z.ZodType<T>,
   saved?: (id: number) => void,
@@ -113,4 +136,8 @@ export function useSaveWork(saved?: (id: number) => void) {
 }
 export function useSaveRequest(saved?: (id: number) => void) {
   return useSave<RequestCommand>('requests', requestCommand, saved)
+}
+
+export function useSaveParticipation(saved?: (id: number) => void) {
+  return useSave<ParticipationCommand>('participation', participationCommand, saved)
 }

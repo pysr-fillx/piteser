@@ -3,6 +3,12 @@ import type { Append } from '@piteser/core'
 import type { WorkSignal, WorkResult } from '@piteser/telegram/personal'
 import type { DatabaseSync } from 'node:sqlite'
 import { canTransition, closed, work, workCommand, type WorkCommand } from '@piteser/core/work'
+import {
+  participationCommand,
+  type ParticipationCommand,
+  type DecisionModels,
+} from '@piteser/core/participation'
+import { installParticipation, reviewWork, changeParticipation } from './participation.ts'
 import { requestCommand, type RequestCommand } from '@piteser/core/request'
 import {
   changeRequest,
@@ -50,6 +56,7 @@ function install(db: DatabaseSync) {
     ) STRICT;
   `)
   installRequests(db)
+  installParticipation(db)
 }
 
 export function getWork(db: DatabaseSync, id: number) {
@@ -69,6 +76,7 @@ function logWork(
   commandId: string,
   command: string,
   note: string,
+  models: DecisionModels | null,
 ) {
   const result = db
     .prepare('UPDATE work SET version=version+1,updatedAt=? WHERE id=? RETURNING version')
@@ -77,6 +85,12 @@ function logWork(
   db.prepare(
     'INSERT INTO work_history(workId,version,at,commandId,command,note) VALUES(?,?,?,?,?,?)',
   ).run(id, Number(result.version), at, commandId, command, note)
+  // Private chat activity invalidates stale reviews. It must never send
+  // shared Work fields to a provider or start a new review on its own.
+  if (models === null) {
+    db.prepare(`UPDATE agent_decisions SET action='superseded',reason='A newer change replaced this review.'
+      WHERE workId=? AND action='pending'`).run(id)
+  } else reviewWork(db, getWork(db, id), at, note, models)
 }
 
 function update(
@@ -140,7 +154,13 @@ function manual(append: AppendManual, commandId: string, text: string) {
   return { source: 'manual' as const, accountId: 'local', eventId: commandId }
 }
 
-function saveWork(db: DatabaseSync, cmd: WorkCommand, at: number, append: AppendManual) {
+function saveWork(
+  db: DatabaseSync,
+  cmd: WorkCommand,
+  at: number,
+  append: AppendManual,
+  models: DecisionModels | null,
+) {
   let id: number
   let note: string
   if (cmd.action === 'create' || cmd.action === 'fromRequest') {
@@ -171,11 +191,17 @@ function saveWork(db: DatabaseSync, cmd: WorkCommand, at: number, append: Append
     id = cmd.id
     note = update(db, cmd, at)
   }
-  logWork(db, id, at, cmd.commandId, JSON.stringify(cmd), note)
+  logWork(db, id, at, cmd.commandId, JSON.stringify(cmd), note, models)
   return id
 }
 
-function saveRequest(db: DatabaseSync, cmd: RequestCommand, at: number, append: AppendManual) {
+function saveRequest(
+  db: DatabaseSync,
+  cmd: RequestCommand,
+  at: number,
+  append: AppendManual,
+  models: DecisionModels,
+) {
   if (cmd.action === 'create') {
     const origin = cmd.origin ?? manual(append, cmd.commandId, cmd.description)
     return createRequest(db, origin, null, cmd, at, cmd)
@@ -208,19 +234,25 @@ function saveRequest(db: DatabaseSync, cmd: RequestCommand, at: number, append: 
         description: cmd.action === 'edit' ? cmd.description : previous.description,
       }),
       'R-' + cmd.id + ' · ' + note,
+      models,
     )
   }
   return cmd.id
 }
 
-function commit(db: DatabaseSync, cmd: WorkCommand | RequestCommand, apply: () => number) {
+function commit(
+  db: DatabaseSync,
+  cmd: WorkCommand | RequestCommand | ParticipationCommand,
+  apply: () => number,
+) {
   db.exec('BEGIN IMMEDIATE')
   try {
     install(db)
     const prior = db
       .prepare(`SELECT workId AS id,command FROM work_history WHERE commandId=?
-      UNION ALL SELECT requestId AS id,command FROM request_history WHERE commandId=?`)
-      .get(cmd.commandId, cmd.commandId)
+      UNION ALL SELECT requestId AS id,command FROM request_history WHERE commandId=?
+      UNION ALL SELECT workId AS id,command FROM agent_decisions WHERE commandId=?`)
+      .get(cmd.commandId, cmd.commandId, cmd.commandId)
     if (prior && prior.command !== JSON.stringify(cmd))
       throw new WorkConflict('That action ID was already used.')
     const id = prior ? Number(prior.id) : apply()
@@ -232,18 +264,38 @@ function commit(db: DatabaseSync, cmd: WorkCommand | RequestCommand, apply: () =
   }
 }
 
-export function commitWork(db: DatabaseSync, input: WorkCommand, at: number, append: AppendManual) {
+export function commitWork(
+  db: DatabaseSync,
+  input: WorkCommand,
+  at: number,
+  append: AppendManual,
+  models: DecisionModels = {},
+) {
   const cmd = workCommand.parse(input)
-  return commit(db, cmd, () => saveWork(db, cmd, at, append))
+  return commit(db, cmd, () => saveWork(db, cmd, at, append, models))
 }
 export function commitRequest(
   db: DatabaseSync,
   input: RequestCommand,
   at: number,
   append: AppendManual,
+  models: DecisionModels = {},
 ) {
   const cmd = requestCommand.parse(input)
-  return commit(db, cmd, () => saveRequest(db, cmd, at, append))
+  return commit(db, cmd, () => saveRequest(db, cmd, at, append, models))
+}
+
+export function commitParticipation(
+  db: DatabaseSync,
+  input: ParticipationCommand,
+  at: number,
+  models: DecisionModels,
+) {
+  const cmd = participationCommand.parse(input)
+  return commit(db, cmd, () => {
+    changeParticipation(db, getWork(db, cmd.id), cmd, at, models)
+    return cmd.id
+  })
 }
 
 // One generic receipt per private conversation thread. No Telegram account,
@@ -275,6 +327,7 @@ export function commitPersonal(db: DatabaseSync, signal: WorkSignal, at: number,
             'telegram-reply:' + key,
             JSON.stringify({ requestId: item.id }),
             'New Telegram Personal reply on R-' + item.id,
+            null,
           )
         }
         result = { requestId: item.id, workId: item.workId }
@@ -323,6 +376,7 @@ export function commitPersonal(db: DatabaseSync, signal: WorkSignal, at: number,
           () => {
             throw new MissingReference()
           },
+          null,
         )
       }
       result = { requestId, workId }

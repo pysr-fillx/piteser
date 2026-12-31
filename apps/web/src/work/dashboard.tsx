@@ -19,7 +19,7 @@ export function WorkDashboard() {
 }
 
 function Workspace() {
-  const { view, id } = useSearch({ from: '/work' })
+  const { view, id, section } = useSearch({ from: '/work' })
   const { isMobile } = useSidebar()
   const navigate = useNavigate()
   const client = useQueryClient()
@@ -39,7 +39,7 @@ function Workspace() {
   const requestItem = useRequestItem(requestMode ? current : undefined)
   const detail = requestMode ? requestItem : workItem
   const choose = (next?: number) =>
-    void navigate({ to: '/work', search: { view, id: next }, replace: !!id })
+    void navigate({ to: '/work', search: { view, id: next, section }, replace: !!id })
   function change(q: string) {
     setText(q)
     if (id) choose()

@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import { priority, sourceRole, work, workStatus } from '@piteser/core/work'
+import { decisionEntry, participation, workAgentId } from '@piteser/core/participation'
 import { request, requestStatus } from '@piteser/core/request'
 import { receipt, snapshot, source } from './contract.ts'
 
@@ -21,6 +22,7 @@ const row = z.object({
   status: workStatus,
   updatedAt: count,
   sources: z.array(source),
+  joined: count,
   pending: count,
   requests: count,
 })
@@ -34,6 +36,19 @@ export const workList = z.object({
 })
 export const workDetail = z.object({
   item: work,
+  agents: z.array(
+    z.object({
+      id: workAgentId,
+      project: z.string().nullable(),
+      focus: z.string().nullable(),
+      name: z.string(),
+      instructions: z.string(),
+      model: z.string(),
+      local: z.boolean(),
+      participation: participation.nullable(),
+      history: z.array(decisionEntry),
+    }),
+  ),
   sample: snapshot.shape.sample,
   requests: z.array(request),
   sources: z.array(

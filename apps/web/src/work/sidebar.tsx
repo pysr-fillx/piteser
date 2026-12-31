@@ -2,6 +2,7 @@ import { useNavigate } from '@tanstack/react-router'
 import { requestStatus } from '@piteser/core/request'
 import { useState } from 'react'
 import {
+  Bot,
   Inbox,
   MessageSquare,
   BellDot,
@@ -48,6 +49,15 @@ function Row({
           </span>
         )}
         <span className="work-sources">
+          {row.joined > 0 && (
+            <span
+              className="work-joined"
+              title={row.joined + (row.joined === 1 ? ' agent joined' : ' agents joined')}
+            >
+              <Bot size={14} />
+              {row.joined}
+            </span>
+          )}
           {row.sources.map((s) => (
             <SourceIcon value={s} key={s} />
           ))}

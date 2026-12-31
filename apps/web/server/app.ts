@@ -3,7 +3,7 @@ import { Hono } from 'hono'
 import { bodyLimit } from 'hono/body-limit'
 import { serveStatic } from '@hono/node-server/serve-static'
 import { request, scheduled, submission } from '../contract.ts'
-import { addWork } from './work.ts'
+import { addWork, type WorkReviews } from './work.ts'
 import { addOperations } from './operations.ts'
 import { readEvents } from './read.ts'
 import { writeJournal } from './local.ts'
@@ -19,6 +19,7 @@ export function messagesApi(
   runStatus?: StatusCommand,
   pairing?: Pairing,
   personal?: ScribeService,
+  reviews?: WorkReviews,
 ) {
   const app = new Hono()
   app.use('*', async (c, next) => {
@@ -90,7 +91,7 @@ export function messagesApi(
     })
   }
   addPersonal(app, directory, pairing, sample !== null, personal)
-  addWork(app, directory, sample)
+  addWork(app, directory, sample, pairing && !sample ? reviews : undefined)
   addOperations(app, directory, sample !== null, !!pairing)
   const providers = providerReader(sample !== null, runStatus)
   app.get('/api/providers', async (c) => c.json(await providers()))
@@ -140,8 +141,9 @@ export function messagesApp(
   timersChanged?: () => void,
   pairing?: Pairing,
   personal?: ScribeService,
+  reviews?: WorkReviews,
 ) {
-  const app = messagesApi(directory, sample, timersChanged, undefined, pairing, personal)
+  const app = messagesApi(directory, sample, timersChanged, undefined, pairing, personal, reviews)
   const root = fileURLToPath(new URL('../dist/', import.meta.url))
   const index = serveStatic({ root, path: 'index.html' })
   if (sample) {

@@ -3,7 +3,13 @@ import type { Hono } from 'hono'
 import { bodyLimit } from 'hono/body-limit'
 import { z } from 'zod'
 import { workCommand } from '@piteser/core/work'
+import {
+  agentsForProject,
+  participationCommand,
+  type DecisionModels,
+} from '@piteser/core/participation'
 import { requestCommand } from '@piteser/core/request'
+import type { EventStore } from '../../bot/src/store.ts'
 import { getWork } from '../../bot/src/work.ts'
 import {
   requestFromRow,
@@ -24,7 +30,12 @@ const origins = `SELECT workId,source,accountId,eventId,id,role,linkedAt,NULL AS
     WHERE removedAt IS NULL AND role!='request'
   UNION ALL SELECT workId,source,accountId,eventId,NULL,NULL,NULL,id FROM work_requests WHERE workId IS NOT NULL`
 const counts = { all: 0, open: 0, active: 0, waiting: 0, completed: 0, cancelled: 0, followup: 0 }
-function list(db: DatabaseSync, query: z.infer<typeof workQuery>, sample: boolean) {
+function list(
+  db: DatabaseSync,
+  query: z.infer<typeof workQuery>,
+  sample: boolean,
+  models: DecisionModels,
+) {
   const params: (number | string)[] = []
   const where: string[] = []
   if (query.event) {
@@ -41,8 +52,11 @@ function list(db: DatabaseSync, query: z.infer<typeof workQuery>, sample: boolea
   }
   // Fulfillment and completion have independent filters. A closed outcome
   // with an outstanding request still appears under Follow-up.
+  const joined = hasTable(db, 'work_participation')
+    ? "(SELECT json_group_array(agentId) FROM work_participation p WHERE p.workId=w.id AND p.status='joined')"
+    : "'[]'"
   const base = `WITH origins AS (${origins}), items AS (
-    SELECT w.id,w.version,w.updatedAt,w.state->>'status' AS status,
+    SELECT w.id,w.version,w.updatedAt,${joined} AS joined,w.state->>'status' AS status,
       w.definition->>'title' AS title,w.definition->>'priority' AS priority,
       w.definition->>'project' AS project,
       (SELECT json_group_array(DISTINCT s.source) FROM origins s WHERE s.workId=w.id) AS sources,
@@ -72,7 +86,17 @@ function list(db: DatabaseSync, query: z.infer<typeof workQuery>, sample: boolea
         ` SELECT * FROM items WHERE ${whereStatus} ORDER BY updatedAt DESC,id DESC LIMIT 40 OFFSET ?`,
     )
     .all(...params, offset)
-    .map((r) => ({ ...r, sources: JSON.parse(String(r.sources)) }))
+    .map((r) => {
+      // Changing the host's team configuration does not create a new Work revision.
+      // Count the same agent identities the inspector can currently display.
+      const active = new Set<string>(JSON.parse(String(r.joined)))
+      const team = agentsForProject(typeof r.project === 'string' ? r.project : undefined, models)
+      return {
+        ...r,
+        joined: team.filter((agent) => active.has(agent.key)).length,
+        sources: JSON.parse(String(r.sources)),
+      }
+    })
   return workList.parse({
     now: Date.now(),
     sample,
@@ -82,7 +106,40 @@ function list(db: DatabaseSync, query: z.infer<typeof workQuery>, sample: boolea
   })
 }
 
-function detail(db: DatabaseSync, id: number, sample: Snapshot['sample']) {
+function agentDetails(
+  db: DatabaseSync,
+  workId: number,
+  projectName: string | undefined,
+  models: DecisionModels,
+) {
+  const installed = hasTable(db, 'agent_decisions')
+  return agentsForProject(projectName, models).map(
+    ({ id, key, name, instructions, decisionModel, model, project, focus }) => {
+      return {
+        id,
+        name,
+        instructions,
+        project,
+        focus: focus ?? null,
+        model: model ?? decisionModel!.name,
+        local: !model,
+        participation: installed
+          ? (db
+              .prepare('SELECT status,since FROM work_participation WHERE workId=? AND agentId=?')
+              .get(workId, key) ?? null)
+          : null,
+        history: installed
+          ? db
+              .prepare(`SELECT id,workVersion,at,model,action,reason,trigger FROM agent_decisions
+        WHERE workId=? AND agentId=? ORDER BY id DESC LIMIT 12`)
+              .all(workId, key)
+          : [],
+      }
+    },
+  )
+}
+
+function detail(db: DatabaseSync, id: number, sample: Snapshot['sample'], models: DecisionModels) {
   const item = getWork(db, id)
   // A request may have left this item and returned. Its current assignment
   // starts one revision after its last different (or null) workId.
@@ -118,12 +175,26 @@ function detail(db: DatabaseSync, id: number, sample: Snapshot['sample']) {
     WHERE h.workId=? ORDER BY h.version DESC
   `)
     .all(id)
-  return workDetail.parse({ item, sample, sources, requests: assigned, history })
+  return workDetail.parse({
+    item,
+    sample,
+    sources,
+    requests: assigned,
+    history,
+    agents: agentDetails(db, id, item.definition.project, models),
+  })
 }
 
+export type WorkReviews = { models: DecisionModels; refresh: () => void }
+
 // Registered behind the same session and origin checks as the journal.
-// No dependency on tool grants, agent providers, or outbound transports.
-export function addWork(app: Hono, directory: string, sample: Snapshot['sample']) {
+export function addWork(
+  app: Hono,
+  directory: string,
+  sample: Snapshot['sample'],
+  reviews?: WorkReviews,
+) {
+  const models = reviews?.models ?? {}
   // Upgrade only journals that already have the previous Work schema.
   // Empty and ingestion-only journals stay untouched on a dashboard read.
   if (directory !== ':memory:' && readJournal(directory, legacyRequests))
@@ -141,7 +212,7 @@ export function addWork(app: Hono, directory: string, sample: Snapshot['sample']
     if (!query.success) return c.json({ error: 'Invalid work filter.' }, 400)
     try {
       return c.json(
-        read((db) => list(db, query.data, !!sample)) ?? {
+        read((db) => list(db, query.data, !!sample, models)) ?? {
           now: Date.now(),
           sample: !!sample,
           counts,
@@ -157,7 +228,7 @@ export function addWork(app: Hono, directory: string, sample: Snapshot['sample']
     const id = z.coerce.number().int().positive().safeParse(c.req.param('id'))
     if (!id.success) return c.json({ error: 'Invalid work ID.' }, 400)
     try {
-      const result = read((db) => detail(db, id.data, sample))
+      const result = read((db) => detail(db, id.data, sample, models))
       if (result) return c.json(result)
     } catch (error) {
       if (!(error instanceof MissingReference))
@@ -188,20 +259,30 @@ export function addWork(app: Hono, directory: string, sample: Snapshot['sample']
     }
     return c.json({ error: 'Request not found.' }, 404)
   })
-  for (const path of ['/api/work', '/api/requests'])
+  function save(apply: (store: EventStore) => number) {
+    const id = writeJournal(directory, apply)
+    reviews?.refresh()
+    return { id }
+  }
+  for (const path of ['/api/work', '/api/requests', '/api/participation'])
     app.post(path, bodyLimit({ maxSize: 98_304 }), async (c) => {
       if (c.req.header('content-type')?.split(';')[0] !== 'application/json')
         return c.body(null, 415)
       const body: unknown = await c.req.json().catch(() => null)
       try {
+        if (path === '/api/participation') {
+          const parsed = participationCommand.safeParse(body)
+          if (!parsed.success) return c.json({ error: 'Check the agent and work details.' }, 400)
+          return c.json(save((store) => store.saveParticipation(parsed.data, models)))
+        }
         if (path === '/api/requests') {
           const parsed = requestCommand.safeParse(body)
           if (!parsed.success) return c.json({ error: 'Check the request details.' }, 400)
-          return c.json({ id: writeJournal(directory, (store) => store.saveRequest(parsed.data)) })
+          return c.json(save((store) => store.saveRequest(parsed.data, models)))
         }
         const parsed = workCommand.safeParse(body)
         if (!parsed.success) return c.json({ error: 'Check the work details.' }, 400)
-        return c.json({ id: writeJournal(directory, (store) => store.saveWork(parsed.data)) })
+        return c.json(save((store) => store.saveWork(parsed.data, models)))
       } catch (error) {
         if (error instanceof MissingReference)
           return c.json({ error: 'The item or source is unavailable.' }, 404)

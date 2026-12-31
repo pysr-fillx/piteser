@@ -1,6 +1,12 @@
 import type { AgentModel } from './runner.ts'
 
-type ChatSettings = Readonly<{ url: string; model: string; key?: string }>
+type ChatSettings = Readonly<{
+  url: string
+  model: string
+  key?: string
+  system?: string
+  requireModelMatch?: boolean
+}>
 
 const instructions = [
   'Answer the request concisely in its language. Refer to evidence by its source when available.',
@@ -39,7 +45,7 @@ function decode(response: unknown) {
   throw new Error('Invalid chat response.')
 }
 
-async function completion(response: Response) {
+async function completion(response: Response, expectedModel?: string) {
   if (!response.ok || !response.body) throw new Error('Chat provider failed.')
   const chunks: Uint8Array[] = []
   let size = 0
@@ -48,11 +54,14 @@ async function completion(response: Response) {
     if (size > 128 * 1024) throw new Error('Chat response exceeds budget.')
     chunks.push(chunk)
   }
-  return decode(JSON.parse(Buffer.concat(chunks).toString('utf8')))
+  const data: unknown = JSON.parse(Buffer.concat(chunks).toString('utf8'))
+  if (expectedModel && (!record(data) || data.model !== expectedModel))
+    throw new Error('Unexpected chat model.')
+  return decode(data)
 }
 
 export function createChatModel(
-  { url, model, key }: ChatSettings,
+  { url, model, key, system = instructions, requireModelMatch }: ChatSettings,
   fetchImpl: typeof fetch = globalThis.fetch,
 ): AgentModel {
   const endpoint = URL.parse(url)
@@ -70,7 +79,7 @@ export function createChatModel(
 
   return async ({ prompt, tools, steps }, signal) => {
     const messages = [
-      { role: 'system', content: instructions },
+      { role: 'system', content: system },
       { role: 'user', content: prompt },
       ...steps.flatMap(({ id, call, result }) => [
         {
@@ -112,7 +121,7 @@ export function createChatModel(
         },
         body,
       })
-      const reply = await completion(response)
+      const reply = await completion(response, requireModelMatch ? model : undefined)
       if (key && JSON.stringify(reply).includes(key)) throw new Error('Invalid chat response.')
       return reply
     } catch {

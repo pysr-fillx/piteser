@@ -64,7 +64,47 @@ Open **Work → All requests** in the secondary sidebar, or [go straight to Requ
 - From an event, **Create work** and **Link to work → Request** create a new accepted request directly. Use **Context** or **Evidence** to link an event without adding a request. Unlinking that source leaves its requests intact.
 - Completing work requires a result and evidence. Cancelling it requires a reason. Reopen either kind of closed item to revise the outcome. **Follow-up** lists closed items with accepted requests still pending. Closing work leaves request statuses unchanged.
 
-These actions never send replies, start agents or modify automations. Run `npm run demo:web` to try the [sample Requests dashboard](http://127.0.0.1:4174/work?view=requests). Accept R-12, assign it to the onboarding review, mark it fulfilled, then move it to another item and inspect its history.
+These actions leave replies, execution and automations alone. Run `npm run demo:web` to try the [sample Requests dashboard](http://127.0.0.1:4174/work?view=requests). Accept R-12, assign it to the onboarding review, mark it fulfilled, then move it to another item and inspect its history.
+
+### Agent participation
+
+Open **Work → Agents** on any item. The tab and sidebar count agents who joined. Select a row to inspect its decision model, explanation and recent decisions. **Pause participation** applies to this agent on this item across edits. **Resume participation** asks the agent to decide again. Existing items without decisions can request their first review here or wait for a change.
+
+Each [agent](packages/core/src/participation.ts) chooses independently when someone updates open Work in the dashboard. Automatic Telegram Personal triggers never start reviews. A private reply cancels pending decisions for the previous revision. **Join** records an intent to contribute. **Watch** follows changes while waiting for a condition. **Pass** leaves the agent out. Completing or cancelling work ends participation. Reopening it prompts fresh decisions. These decisions cannot change the owner, transition work, grant tools, start runs or send messages.
+
+The sample and standalone local dashboard use offline rules. In the [sample onboarding review](http://127.0.0.1:4174/work?id=9&section=agents), Design joins, QA watches and Deployment passes. Choose **Link evidence**, search for **updated screenshots**, select the message and save. QA joins. Unlink it under **Sources** and QA returns to watching.
+
+#### Project teams and AI decisions
+
+On the paired web server, set `PITESER_WORK_AGENT_URL` to a trusted HTTPS or loopback Chat Completions endpoint. If it requires authentication, use `PITESER_WORK_AGENT_API_KEY` or point `PITESER_WORK_AGENT_API_KEY_FILE` to a private file containing only the key. Set `PITESER_WORK_AGENT_MODEL` in the listener's private configuration to give each project a software engineer, design reviewer, QA reviewer and deployment investigator. They make separate calls with role-specific instructions. Restart the listener after changing settings.
+
+To tailor the team, point `PITESER_WORK_PROJECTS_FILE` at a private JSON file like this one. Replace model names with IDs served by your endpoint.
+
+```json
+[
+  {
+    "project": "shop",
+    "focus": "Checkout and account linking",
+    "agents": ["engineer", "exchange", "design", "qa", "investigator"],
+    "models": { "qa": "review-model" }
+  },
+  {
+    "project": "shop-ios",
+    "focus": "Native checkout and device behavior",
+    "agents": ["mobile", "design", "qa", "investigator"],
+    "model": "gpt-6-luna",
+    "requireModelMatch": true
+  }
+]
+```
+
+Matching ignores case and a trailing PR number such as ` #42`. Repository namespaces stay distinct. The dashboard shows the project's focus. The agent uses its role instructions and the current Work to decide. Moving Work to another team retires the old memberships and pending reviews.
+
+Model selection checks the project's role override, its team model, the host's `PITESER_WORK_<ROLE>_MODEL` setting and finally the shared model, in that order. Every member of an explicit team needs a model. With no shared model, unlisted projects keep the three offline roles, each of which can opt into AI separately. See [.env.example](.env.example) for all role settings.
+
+Set `requireModelMatch` to `true` when the provider reports the exact requested model ID. The team rejects replies with a different or missing `model` field. This also applies to per-role overrides. After changing models, select **Review with new model** in an agent's details to request a new decision on the same Work revision. The earlier decision keeps its original model in history. Paused agents stay paused.
+
+Only enable a provider allowed to receive the Work title, objective, criteria, project, priority, status, counts of evidence and accepted requests, evidence types and recognized outcomes of linked GitHub workflows. The provider receives no raw receipts, owner, request bodies or other agents' decisions. Each review has a 20-second deadline and no tools. Failed reviews keep previous participation and can be retried from the agent's details. AI failures never fall back to rules. Pending reviews survive a restart. A newer revision or a pause invalidates older answers.
 
 ## Providers
 
@@ -192,7 +232,7 @@ The default file is `~/.local/share/piteser/ingest/events.sqlite`. Set `PITESER_
 
 The listener adds a nullable activity metadata column and a separate checkpoints table to existing journals on startup. The [events table](apps/bot/src/store.ts) records source, account, provider event ID, message and thread IDs, sender, original text, attachment metadata and timestamps in Unix milliseconds. `seq` is local insertion order. Pending timers live in the same database. Recording a timer event and removing it from the queue share one transaction. Treat the database and its journals as private message data. Rows are retained until you remove them. Use SQLite-aware backups.
 
-The first Work or Request write adds five tables for [work, sources and work history](apps/bot/src/work.ts) and [requests and request history](apps/bot/src/requests.ts) in the same journal. Each request references its receipt by source, account and provider event ID. Moving a request updates it and both Work histories in a single transaction. Retrying an identical command ID returns its original ID. A stale edit requires a refresh. Older linked requests retain their IDs and recorded status changes during upgrade. Previously unlinked requests appear under Unassigned.
+The first Work or Request write adds tables for [work, sources and work history](apps/bot/src/work.ts), [requests and request history](apps/bot/src/requests.ts) and [agent participation and decisions](apps/bot/src/participation.ts) in the same journal. Each request references its receipt by source, account and provider event ID. Moving a request updates it and both Work histories in a single transaction. Retrying an identical command ID returns its original ID. A stale edit requires a refresh. Older linked requests retain their IDs and recorded status changes during upgrade. Previously unlinked requests appear under Unassigned.
 
 For each accepted Slack or Telegram delivery, `events.raw` stores the Slack event callback or individual Telegram update as JSON. Slack token fields, response URLs and private file URLs are omitted. This JSON can include profiles, blocks, attachment details and other fields beyond those shown in the app. The web API, logs and reply prompts exclude `raw`. Retries preserve the first stored payload.
 
