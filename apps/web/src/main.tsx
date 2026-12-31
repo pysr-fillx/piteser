@@ -50,7 +50,7 @@ import { ContentPicker, GroupPicker } from './components/grouping.tsx'
 import { Conversations } from './components/conversations.tsx'
 import { roomKey, ConversationSidebar } from './components/chat-list.tsx'
 import { isSection, section, type Section } from './sections.ts'
-import { agent } from '../agents.ts'
+import { directoryAgent } from '../agents.ts'
 import { WorkDashboard } from './work/dashboard.tsx'
 import { Operations } from './components/operations.tsx'
 import { usePersonalInbox } from './personal/inbox.ts'
@@ -114,7 +114,7 @@ const operations = createRoute({
   path: '/operations',
   validateSearch: z.object({
     tab: section.catch('agents'),
-    agent: agent.optional().catch(undefined),
+    agent: directoryAgent.optional().catch(undefined),
   }),
   component: OperationsRoute,
 })

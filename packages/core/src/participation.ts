@@ -10,14 +10,16 @@ const modelName = z.string().trim().min(1).max(120)
 
 // Work imported from a pull request may have a display suffix such as "shop #42".
 // Keep namespace prefixes so similarly named repositories stay independent.
-export function projectKey(name?: string) {
+export function projectName(name?: string) {
   return (
     name
       ?.trim()
       .replace(/\s+#\d+$/, '')
-      .trim()
-      .toLowerCase() ?? ''
+      .trim() ?? ''
   )
+}
+export function projectKey(name?: string) {
+  return projectName(name).toLowerCase()
 }
 
 export const projectTeams = z

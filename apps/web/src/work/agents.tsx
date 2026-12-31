@@ -1,6 +1,8 @@
 import { useState } from 'react'
+import { Link } from '@tanstack/react-router'
 import {
   ArrowRight,
+  ArrowUpRight,
   ChevronRight,
   GitBranch,
   Code2,
@@ -28,7 +30,7 @@ const icons = {
   mobile: Smartphone,
   exchange: ArrowLeftRight,
 }
-const actions = {
+export const actions = {
   join: 'Joined',
   watch: 'Watching',
   pass: 'Passed',
@@ -38,11 +40,11 @@ const actions = {
   paused: 'Paused',
   ended: 'Ended',
 }
-export function AgentIcon({ id }: { id: Agent['id'] }) {
+export function AgentIcon({ id, size = 17 }: { id: Agent['id']; size?: number }) {
   const Icon = icons[id]
   return (
     <span className={'agent-icon ' + id}>
-      <Icon size={17} />
+      <Icon size={size} />
     </span>
   )
 }
@@ -194,6 +196,10 @@ function AgentPanel({
             </dd>
           </div>
         </dl>
+        <Link to="/operations" search={{ tab: 'agents', agent: agent.id }} className="op-hint">
+          View in Agents
+          <ArrowUpRight size={14} />
+        </Link>
         <p>Joining signals that the agent can help. Tool access and runs stay separate.</p>
         {!closed(item.state.status) && (
           <div className="agent-controls">

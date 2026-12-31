@@ -8,6 +8,7 @@ import { activeRun, runCommand, type RunCommand } from '@piteser/core/runs'
 import { requestCommand, type RequestCommand } from '@piteser/core/request'
 import {
   workDetail,
+  workDirectory,
   workList,
   requestList,
   requestDetail,
@@ -45,6 +46,15 @@ function useList<T extends { next: number | null }>(
       return read('/api/' + resource + '?' + params, signal, schema)
     },
     getNextPageParam: (last) => last.next,
+    retry: false,
+    gcTime: 0,
+  })
+}
+export function useWorkDirectory(enabled: boolean) {
+  return useQuery({
+    queryKey: ['work', 'agents'],
+    enabled,
+    queryFn: ({ signal }) => read('/api/work/agents', signal, workDirectory),
     retry: false,
     gcTime: 0,
   })
