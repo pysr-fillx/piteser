@@ -2,14 +2,14 @@ import { useEffect, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { ArrowLeft, History, Pause, Play, RefreshCw, Search, Trash2, X } from 'lucide-react'
 import type { ArchiveStatus } from '@piteser/slack/archive'
-import type { SlackAccount, SlackRoom } from '@piteser/slack/personal'
+import type { SlackRoom } from '@piteser/slack/personal'
 import { PageTitle } from '../components/page-title.tsx'
 import { Button } from '../components/ui/button.tsx'
 import { Panel } from '../components/ui/controls.tsx'
-import { useArchiveControl, useArchiveSearch } from './api.ts'
+import { useArchiveControl, useArchiveSearch, type ReplyAccount } from './api.ts'
 import { List, type Entry } from './messages.tsx'
 
-type Props = { account: SlackAccount; status: ArchiveStatus }
+type Props = { account: ReplyAccount; status: ArchiveStatus }
 
 export function SavedHistory({ account, status, live }: Props & { live: () => void }) {
   const cache = useQueryClient()
@@ -168,7 +168,7 @@ export function SavedHistory({ account, status, live }: Props & { live: () => vo
   )
 }
 
-function ArchiveResults({ account, running }: { account: SlackAccount; running: boolean }) {
+function ArchiveResults({ account, running }: { account: ReplyAccount; running: boolean }) {
   const [value, setValue] = useState('')
   const [search, setSearch] = useState('')
   const [room, setRoom] = useState<SlackRoom>()
@@ -238,7 +238,7 @@ function SavedList({
   open,
   choose,
 }: {
-  account: SlackAccount
+  account: ReplyAccount
   running: boolean
   search: string
   room: SlackRoom | undefined
@@ -259,6 +259,7 @@ function SavedList({
   names[account.ownerId] = 'You'
   return (
     <List
+      account={account}
       archived
       names={names}
       rows={rows}

@@ -1,5 +1,6 @@
 import { openScribe, type ScribeService } from '@piteser/telegram/personal'
 import type { SlackPersonal } from '@piteser/slack/personal'
+import type { SlackDm } from '@piteser/slack/direct'
 import { SlackArchive, type SlackWorkspace } from '@piteser/slack/archive'
 import { serve } from '@hono/node-server'
 import { once } from 'node:events'
@@ -82,7 +83,7 @@ export function listen(
 
 // The supervisor may switch releases only after the paired server can bind and
 // the listener is connected. The ordinary local server stays a separate command.
-export function pairedWeb(directory: string, slackPersonal?: SlackPersonal) {
+export function pairedWeb(directory: string, slackPersonal?: SlackPersonal, dm?: SlackDm) {
   const settings = pairingSettings(directory, process.env)
   if (!existsSync(new URL('../dist/index.html', import.meta.url)))
     throw new Error('Missing web build.')
@@ -102,7 +103,8 @@ export function pairedWeb(directory: string, slackPersonal?: SlackPersonal) {
     }
     try {
       if (slackPersonal) archive = new SlackArchive(directory, slackPersonal)
-      const workspace = slackPersonal && archive ? { ...slackPersonal, archive } : undefined
+      const workspace =
+        slackPersonal && archive ? { ...slackPersonal, archive, ...(dm && { dm }) } : undefined
       const server = listen(directory, null, pairing, personal, reviews, workspace, translations)
       await once(server, 'listening')
       archive?.startWorker()

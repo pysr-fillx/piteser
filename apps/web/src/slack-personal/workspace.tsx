@@ -12,13 +12,13 @@ import {
   Users,
   X,
 } from 'lucide-react'
-import type { SlackAccount, SlackRoom } from '@piteser/slack/personal'
+import type { SlackRoom } from '@piteser/slack/personal'
 import { Avatar } from '../components/message-parts.tsx'
 import { PageTitle } from '../components/page-title.tsx'
 import { Button } from '../components/ui/button.tsx'
 import { Panel } from '../components/ui/controls.tsx'
 import { useSidebar } from '../components/ui/sidebar.tsx'
-import { useSlackPages, useSlackStatus } from './api.ts'
+import { useSlackPages, useSlackStatus, type ReplyAccount } from './api.ts'
 import { SlackSetup } from './connection.tsx'
 import { Messages } from './messages.tsx'
 import { SavedHistory } from './saved.tsx'
@@ -65,7 +65,7 @@ function Browser({
   refresh,
   history,
 }: {
-  account: SlackAccount
+  account: ReplyAccount
   refresh: () => void
   history: (() => void) | undefined
 }) {
@@ -204,7 +204,7 @@ function Browser({
             <div className="flex items-center gap-1">
               <span className="hidden items-center gap-1 text-xs text-muted md:flex">
                 <LockKeyhole size={13} />
-                Read-only
+                {account.dmSender ? 'Review before sending' : 'Read-only'}
               </span>
               {history && (
                 <Button size="small" onClick={history}>

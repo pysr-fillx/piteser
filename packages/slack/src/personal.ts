@@ -17,6 +17,13 @@ type Settings = NonNullable<ReturnType<typeof readSlackPersonalSettings>>
 const scopes = manifest.oauth_config.scopes.user
 const stamp = z.string().regex(/^\d{1,12}\.\d{1,9}$/)
 const channel = z.string().regex(/^[CDG][A-Z0-9]{1,127}$/)
+export const dmSource = z.strictObject({
+  channel: z.string().regex(/^D[A-Z0-9]{1,127}$/),
+  message: stamp,
+  thread: stamp,
+  sender: z.string().regex(/^[UW][A-Z0-9]{1,127}$/),
+})
+export type DmSource = z.infer<typeof dmSource>
 export const slackArchiveQuery = z.strictObject({
   search: z
     .string()
@@ -180,12 +187,8 @@ function nextPage(result: WebAPICallResult) {
   return cursor ? { next: { cursor } } : {}
 }
 
-export async function openSlackPersonal(
-  settings: Settings,
-  fetchImpl: SlackFetch = globalThis.fetch,
-) {
-  const { teamId, ownerId, userToken } = settings
-  const api = new WebClient(userToken, {
+export function privateClient(token: string, fetchImpl: SlackFetch) {
+  return new WebClient(token, {
     ...apiOptions(fetchImpl),
     allowAbsoluteUrls: false,
     // The SDK can log response_metadata.messages verbatim, even at ERROR.
@@ -199,6 +202,14 @@ export async function openSlackPersonal(
       getLevel: () => LogLevel.ERROR,
     },
   })
+}
+
+export async function openSlackPersonal(
+  settings: Settings,
+  fetchImpl: SlackFetch = globalThis.fetch,
+) {
+  const { teamId, ownerId, userToken } = settings
+  const api = privateClient(userToken, fetchImpl)
   const auth = await api.auth.test().catch(() => {
     throw new SetupError('Slack Personal auth.test failed. Check SLACK_USER_TOKEN and the network.')
   })
@@ -317,11 +328,49 @@ export async function openSlackPersonal(
     return { items }
   }
 
+  // A saved row, its display name and the browser's sender ID are not proof
+  // of the recipient. Resolve the exact original message with the reader.
+  async function dmTarget(source: DmSource) {
+    const { channel, message, thread, sender } = source
+    if (sender === ownerId || sender === 'USLACKBOT') return
+    const { channel: dm } = await request('info', () => api.conversations.info({ channel }))
+    if (
+      dm?.id !== channel ||
+      dm.is_im !== true ||
+      dm.is_mpim ||
+      dm.is_archived ||
+      !('user' in dm) ||
+      dm.user !== sender
+    )
+      return
+    const range = { channel, inclusive: true, oldest: message, latest: message, limit: 2 }
+    const page =
+      thread === message
+        ? await request('history', () => api.conversations.history(range))
+        : await request('replies', () => api.conversations.replies({ ...range, ts: thread }))
+    const original = page.messages?.find((m) => m.ts === message)
+    if (!original || original.user !== sender || (original.thread_ts ?? original.ts) !== thread)
+      return
+    const [row] = project(original)
+    if (!row) return
+    const user = account.people
+      ? (await request('user', () => api.users.info({ user: sender }))).user
+      : undefined
+    if (account.people && (!user || user.id !== sender || user.deleted)) return
+    return {
+      id: sender,
+      name: displayName(user?.profile?.display_name || user?.real_name || user?.name) || sender,
+      bot: Boolean(user?.is_bot || user?.is_app_user || original.bot_id),
+      text: row.text,
+    }
+  }
+
   return {
     account,
     rooms,
     people,
     messages,
+    dmTarget,
     get revoked() {
       return revoked
     },

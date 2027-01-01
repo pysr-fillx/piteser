@@ -1,15 +1,16 @@
 import { useState, type ReactNode } from 'react'
-import { ChevronRight, MessagesSquare, Search, X } from 'lucide-react'
-import type { SlackAccount, SlackMessage, SlackRoom } from '@piteser/slack/personal'
+import { ChevronRight, MessagesSquare, Reply, Search, X } from 'lucide-react'
+import type { SlackMessage, SlackRoom } from '@piteser/slack/personal'
 import { Avatar, DayDivider, FileLabel, LocalTime } from '../components/message-parts.tsx'
 import { Content } from '../components/message-text.tsx'
 import { Button } from '../components/ui/button.tsx'
 import { Panel } from '../components/ui/controls.tsx'
-import { useRecent, useSlackPages } from './api.ts'
+import { useRecent, useSlackPages, type ReplyAccount } from './api.ts'
+import { DmComposer, canReply } from './dm.tsx'
 
 export type Entry = { message: SlackMessage & { translationKey?: string }; room: SlackRoom }
 type Props = {
-  account: SlackAccount
+  account: ReplyAccount
   names: Record<string, string>
   choose: (room: SlackRoom) => void
 }
@@ -52,7 +53,14 @@ function Recent({ account, rooms, pending, more, ...props }: Props & Directory &
   const failed = feeds.filter((feed) => feed.isError)
   const remaining = rooms.length > size
   return (
-    <List {...props} rows={rows} loading={loading} failed={!!failed.length} overview>
+    <List
+      {...props}
+      account={account}
+      rows={rows}
+      loading={loading}
+      failed={!!failed.length}
+      overview
+    >
       <div className="flex flex-wrap items-center gap-2 px-1 py-2 text-xs text-muted">
         <span>
           Recent messages from {feeds.filter((feed) => feed.isSuccess).length} of {rooms.length}
@@ -103,6 +111,7 @@ function History({
   return (
     <List
       {...props}
+      account={account}
       rows={items.map((message) => ({ room, message }))}
       loading={feed.pending}
       failed={!!feed.error}
@@ -127,6 +136,7 @@ function History({
 }
 
 export function List({
+  account,
   names,
   choose,
   rows,
@@ -138,7 +148,7 @@ export function List({
   children,
   open,
   archived,
-}: Omit<Props, 'account'> & {
+}: Props & {
   rows: Entry[]
   overview?: boolean
   loading: boolean
@@ -150,6 +160,7 @@ export function List({
   archived?: boolean
 }) {
   const [search, setSearch] = useState('')
+  const [reply, setReply] = useState<Entry>()
   const [count, setCount] = useState(100)
   const query = search.trim().toLowerCase()
   const author = (m: SlackMessage) => m.senderLabel || names[m.senderId] || m.senderId
@@ -213,6 +224,16 @@ export function List({
                         </button>
                       )}
                       <LocalTime at={m.createdAt} />
+                      {canReply(account, room, m) && (
+                        <button
+                          className="ml-auto inline-flex min-h-6 items-center gap-1 rounded px-1 text-xs text-muted hover:bg-panel hover:text-ink"
+                          aria-label={'Reply by DM to ' + name}
+                          title="Reply by DM"
+                          onClick={() => setReply({ room, message: m })}
+                        >
+                          <Reply size={14} /> Reply
+                        </button>
+                      )}
                     </div>
                     <div className="chat-copy chat-text" dir="auto">
                       {m.text ? (
@@ -287,6 +308,14 @@ export function List({
           </div>
         )}
       </div>
+      {reply && (
+        <DmComposer
+          account={account}
+          entry={reply}
+          name={author(reply.message)}
+          close={() => setReply(undefined)}
+        />
+      )}
     </>
   )
 }

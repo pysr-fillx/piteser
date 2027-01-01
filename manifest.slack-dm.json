@@ -1,0 +1,11 @@
+{
+  "display_information": {
+    "name": "Piteser DM Replies",
+    "description": "Send reviewed replies as your own Slack account in existing direct messages."
+  },
+  "oauth_config": {
+    "scopes": {
+      "user": ["chat:write"]
+    }
+  }
+}
