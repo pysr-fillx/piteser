@@ -6,6 +6,7 @@
   "exports": {
     ".": "./src/index.ts",
     "./installation": "./src/installation.ts",
+    "./direct": "./src/direct.ts",
     "./personal": "./src/personal.ts",
     "./archive": "./src/archive.ts"
   },

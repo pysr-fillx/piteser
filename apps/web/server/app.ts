@@ -86,6 +86,7 @@ export function messagesApi(
       const token = deviceToken(c.req.header('cookie'))
       if (token) {
         pairing.revoke(token)
+        slackPersonal?.dm?.forget(sessionId(token))
         if (typeof personal === 'object') personal.forget(sessionId(token))
       }
       c.header('Set-Cookie', deviceCookie(''))

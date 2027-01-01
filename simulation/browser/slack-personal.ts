@@ -3,6 +3,7 @@ import { join } from 'node:path'
 import { chromium } from 'playwright'
 import { normalize } from '@piteser/slack'
 import { openSlackPersonal } from '@piteser/slack/personal'
+import { openSlackDm } from '@piteser/slack/direct'
 import { SlackArchive } from '@piteser/slack/archive'
 import { EventStore } from '../../apps/bot/src/store.ts'
 import { messagesApp } from '../../apps/web/server/app.ts'
@@ -44,6 +45,8 @@ export default scenario(
           ts: sim.now() / 1000 - seconds + '.001000',
         })
         const root = { ...message(korean, 900), reply_count: 2 }
+        const ready = { ...message('Ready to go', 10), thread_ts: root.ts }
+        const mockups = { ...message('The mockups are finished', 250), thread_ts: root.ts }
         const next = { response_metadata: { next_cursor: 'next' } }
         switch (method) {
           case '/api/auth.test':
@@ -53,6 +56,13 @@ export default scenario(
             )
           case '/api/users.list':
             return Response.json({ ok: true, members: [{ id: 'USAM', real_name: 'Sam Lee' }] })
+          case '/api/users.info':
+            return Response.json({
+              ok: true,
+              user: { id: 'USAM', real_name: 'Sam Lee', is_bot: true },
+            })
+          case '/api/conversations.info':
+            return Response.json({ ok: true, channel: { id: 'DDM', user: 'USAM', is_im: true } })
           case '/api/conversations.list':
             return Response.json({
               ok: true,
@@ -82,11 +92,14 @@ export default scenario(
             return Response.json({ ok: true, messages: [message(text ?? 'Last year', 3600)] })
           }
           case '/api/conversations.replies':
+            if (args.get('inclusive') === 'true')
+              return Response.json({
+                ok: true,
+                messages: [ready, mockups].filter((m) => m.ts === args.get('oldest')),
+              })
             return Response.json({
               ok: true,
-              messages: args.has('cursor')
-                ? [message('Ready to go', 10)]
-                : [root, message('The mockups are finished', 250)],
+              messages: args.has('cursor') ? [ready] : [root, mockups],
               ...(!args.has('cursor') && next),
             })
           default:
@@ -95,18 +108,57 @@ export default scenario(
       },
     )
     let now = sim.now()
+    const sent: string[] = []
+    const dmReplies = await openSlackDm(
+      {
+        PITESER_PAIRED_WEB: 'on',
+        PITESER_SLACK_DM_REPLIES: 'on',
+        SLACK_DM_USER_TOKEN: 'xoxp-writer',
+      },
+      reader,
+      async (url, init) => {
+        assert.equal(new Headers(init?.headers).get('authorization'), 'Bearer xoxp-writer')
+        if (new URL(url).pathname === '/api/auth.test')
+          return Response.json(
+            { ok: true, user_id: 'UOWNER', user: 'Taylor', team_id: 'TTEST' },
+            { headers: { 'x-oauth-scopes': 'chat:write' } },
+          )
+        assert.equal(new URL(url).pathname, '/api/chat.postMessage')
+        const args = new URLSearchParams(typeof init?.body === 'string' ? init.body : '')
+        assert.equal(args.get('channel'), 'DDM')
+        sent.push(args.get('text')!)
+        return Response.json({
+          ok: true,
+          channel: 'DDM',
+          ts: '1790000010.001000',
+          message: { user: 'UOWNER' },
+        })
+      },
+    )
+    assert.ok(dmReplies)
     const archive = new SlackArchive(sim.directory, reader, () => now)
     const prompts: string[] = []
+    const drafts: string[] = []
     const translator = slackTranslator(
       {
         PITESER_SLACK_TRANSLATION_URL: 'http://127.0.0.1:8080/v1/chat/completions',
         PITESER_SLACK_TRANSLATION_MODEL: 'local',
+        PITESER_SLACK_DM_REPLIES: 'on',
+        PITESER_SLACK_DM_DRAFTS: 'on',
       },
       async (_, init) => {
         assert.ok(typeof init?.body === 'string')
-        const text: string = JSON.parse(init.body).messages[1].content
-        prompts.push(text)
-        const content = text === receipt.text ? 'The meeting starts at 10 a.m. tomorrow.' : english
+        const { messages, tools } = JSON.parse(init.body)
+        assert.equal(tools, undefined)
+        const text: string = messages[1].content
+        const drafting = messages[0].content.startsWith('Draft')
+        if (drafting) drafts.push(text)
+        else prompts.push(text)
+        const content = drafting
+          ? 'I can review it this afternoon.'
+          : text === receipt.text
+            ? 'The meeting starts at 10 a.m. tomorrow.'
+            : english
         return Response.json({
           choices: [{ finish_reason: 'stop', message: { role: 'assistant', content } }],
         })
@@ -122,6 +174,7 @@ export default scenario(
       {
         ...reader,
         archive,
+        dm: dmReplies,
       },
       translator,
     )
@@ -129,6 +182,7 @@ export default scenario(
     try {
       for (const mobile of [false, true]) {
         prompts.length = 0
+        drafts.length = 0
         const page = await browser.newPage({
           serviceWorkers: 'block',
           locale: 'en-US',
@@ -203,6 +257,7 @@ export default scenario(
         await translated.waitFor()
         await page.getByText('새 디자인', { exact: true }).waitFor()
         assert.deepEqual(prompts, ['오늘 새 디자인 배포해도 될까요?'])
+        assert.equal(await page.getByRole('button', { name: /Reply by DM to/ }).count(), 1)
         await observe('all')
         await button('Include more conversations').click()
         await page.getByText('Last year').waitFor()
@@ -219,6 +274,33 @@ export default scenario(
         const search = page.getByLabel('Search loaded messages')
         await search.fill('디자인')
         await page.getByText('From last week').waitFor({ state: 'hidden' })
+        const count = sent.length
+        await button('Reply by DM to Sam Lee').click()
+        const reply = page.getByRole('textbox', { name: 'Your reply' })
+        assert.ok(await button('Review DM').isDisabled())
+        assert.equal(drafts.length, 0)
+        await observe('dm-start')
+        await button('Draft with Piteser').click()
+        await page.getByRole('button', { name: 'Review DM', disabled: false }).waitFor()
+        assert.deepEqual(drafts, ['오늘 새 디자인 배포해도 될까요?'])
+        assert.equal(await reply.inputValue(), 'I can review it this afternoon.')
+        await button('Review DM').click()
+        const review = page.getByRole('dialog', { name: 'Review DM' })
+        await review.getByText('Taylor').waitFor()
+        await review.getByText('App', { exact: true }).waitFor()
+        await review.getByText('I can review it this afternoon.').waitFor()
+        await observe('dm-review')
+        await button('Edit draft').click()
+        assert.equal(await reply.inputValue(), 'I can review it this afternoon.')
+        await reply.fill('I can review it at 3 pm.')
+        await observe('dm-compose')
+        await button('Review DM').click()
+        await review.getByText('I can review it at 3 pm.').waitFor()
+        assert.equal(sent.length, count)
+        await button('Send as me').click()
+        await page.getByText('Sent from your Slack account.').waitFor()
+        assert.deepEqual(sent.slice(count), ['I can review it at 3 pm.'])
+        await button('Done').click()
         await button('2 replies').click()
         const thread = page.getByRole('dialog')
         await thread.getByText('The mockups are finished').waitFor()
@@ -226,6 +308,10 @@ export default scenario(
         await button('Load more replies').click()
         await thread.getByText('Ready to go').waitFor()
         await observe('thread')
+        await thread.getByRole('button', { name: 'Reply by DM to Sam Lee' }).first().click()
+        await reply.fill('Draft only')
+        await button('Cancel').click()
+        assert.equal(sent.length, count + 1)
         await page.keyboard.press('Escape')
         await thread.waitFor({ state: 'hidden' })
         await button('Saved history').click()
@@ -243,6 +329,14 @@ export default scenario(
         await alert.getByText('🔴 Failed:').waitFor()
         await translated.waitFor()
         await observe('saved')
+        await button('Reply by DM to Sam Lee').first().click()
+        await reply.fill('Cancel this review')
+        await button('Review DM').click()
+        await review.getByText('Cancel this review').waitFor()
+        await review.getByText('Replies in this DM thread.').waitFor()
+        await page.keyboard.press('Escape')
+        await review.waitFor({ state: 'hidden' })
+        assert.equal(sent.length, count + 1)
         const saved = page.getByLabel('Search saved history')
         await saved.fill('Ready to go')
         await page.getByText('From last week').waitFor({ state: 'hidden' })
@@ -277,6 +371,7 @@ export default scenario(
         await page.keyboard.press('Escape')
         await thread.waitFor({ state: 'hidden' })
         assert.equal(prompts.length, 2)
+        assert.equal(drafts.length, 1)
         await page.goto(origin + '/?source=all')
         await page.getByText(meeting).waitFor()
         await observe('journal-all')
@@ -285,8 +380,10 @@ export default scenario(
       assert.deepEqual([...actions].sort(), [
         '/api/auth.test',
         '/api/conversations.history',
+        '/api/conversations.info',
         '/api/conversations.list',
         '/api/conversations.replies',
+        '/api/users.info',
         '/api/users.list',
       ])
     } finally {

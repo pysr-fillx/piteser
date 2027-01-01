@@ -12,16 +12,20 @@ import type {
   ArchiveStatus,
 } from '@piteser/slack/archive'
 import type {
+  DmSource,
   SlackAccount,
   SlackMessage,
   SlackPage,
   SlackRead,
   SlackRoom,
 } from '@piteser/slack/personal'
+import type { DmCommand, DmPreview, DmResult, DmSender } from '@piteser/slack/direct'
 
 const base = '/api/slack-personal'
+export class ReviewError extends Error {}
+export type ReplyAccount = SlackAccount & { dmSender?: DmSender; dmDrafts?: boolean }
 type Status =
-  | { status: 'ready'; account: SlackAccount; archive?: ArchiveStatus }
+  | { status: 'ready'; account: ReplyAccount; archive?: ArchiveStatus }
   | { status: 'off' | 'unpaired' }
 
 async function request<T>(signal: AbortSignal | undefined, body?: object, path = ''): Promise<T> {
@@ -36,6 +40,7 @@ async function request<T>(signal: AbortSignal | undefined, body?: object, path =
   if (!result.ok) {
     const delay = result.headers.get('Retry-After')
     const failure = await result.json().catch(() => null)
+    if (result.status === 422 && failure?.error) throw new ReviewError(failure.error)
     throw new Error(
       delay
         ? 'Slack is busy. Try again in ' + delay + ' seconds.'
@@ -43,6 +48,26 @@ async function request<T>(signal: AbortSignal | undefined, body?: object, path =
     )
   }
   return result.json()
+}
+
+export function draftDm(account: string, source: DmSource) {
+  return request<{ text: string }>(
+    AbortSignal.timeout(75000),
+    { account, command: { action: 'draft', source } },
+    '/dm',
+  )
+}
+
+export function reviewDm(account: string, command: Extract<DmCommand, { action: 'review' }>) {
+  return request<DmPreview>(AbortSignal.timeout(50000), { account, command }, '/dm')
+}
+
+export function decideDm(account: string, revision: string, action: 'send' | 'cancel') {
+  return request<DmResult>(
+    AbortSignal.timeout(65000),
+    { account, command: { action, revision } },
+    '/dm',
+  )
 }
 
 export function useSlackStatus() {

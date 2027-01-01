@@ -1,4 +1,5 @@
 import type { DatabaseSync } from 'node:sqlite'
+import type { SlackDm } from './direct.ts'
 import {
   SlackReadError,
   type SlackMessage,
@@ -15,7 +16,7 @@ import {
 } from './archive-store.ts'
 
 export type { ArchivePage, ArchiveQuery } from './archive-store.ts'
-export type SlackWorkspace = SlackPersonal & { archive?: SlackArchive }
+export type SlackWorkspace = SlackPersonal & { archive?: SlackArchive; dm?: SlackDm }
 export type ArchiveAction = 'start' | 'pause' | 'resume' | 'clear'
 export type ArchiveStatus = {
   mode: 'off' | 'running' | 'paused' | 'blocked'

@@ -6,6 +6,7 @@ import { checkAws, createAwsConnector, readAwsSettings } from '@piteser/aws'
 import { checkGitHub, createGitHubConnector, readGitHubSettings } from '@piteser/github'
 import { checkNotion, createNotionConnector, readNotionSettings } from '@piteser/notion'
 import { checkInstallation, readSettings } from '@piteser/slack/installation'
+import { openSlackDm } from '@piteser/slack/direct'
 import { openSlackPersonal, readSlackPersonalSettings } from '@piteser/slack/personal'
 import { checkTelegram, createTelegramConnector, readTelegramSettings } from '@piteser/telegram'
 
@@ -76,12 +77,14 @@ try {
   const directory = env.PITESER_DATA_DIR?.trim() || join(homedir(), '.local/share/piteser/ingest')
   const investigateOwner = await ownerInvestigation(directory, slack)
   const slackPersonal = user ? await openSlackPersonal(user) : undefined
+  const dm = await openSlackDm(env, slackPersonal)
   const startWeb =
     env.PITESER_PAIRED_WEB === 'on'
-      ? (await import('../../web/server/listen.ts')).pairedWeb(directory, slackPersonal)
+      ? (await import('../../web/server/listen.ts')).pairedWeb(directory, slackPersonal, dm)
       : undefined
 
   if (command === '--doctor') {
+    if (dm) console.log('Reviewed DM replies verified for the Slack Personal owner.')
     if (slackPersonal)
       console.log(
         'Slack Personal workspace, owner and read-only user scopes verified. No history read.',
